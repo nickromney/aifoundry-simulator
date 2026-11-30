@@ -190,3 +190,67 @@ def test_language_redacts_email_in_a_json_body_with_one_asterisk_per_character(s
     assert "*" * len(email) in echoed
     assert "Email me at" in echoed
     assert "please" in echoed
+
+
+# The tests below pin what the sibling's semantic cache and core-pii-response checks rely
+# on. Those checks are on the sibling's branch ``core-token-limit-and-semantic-cache``
+# (commit e43e7cc, not merged and not on GitHub when this was written, 2026-11-30).
+
+# apim.foundry.json: backend foundry-embeddings url and header_credentials api-key.
+# app/policy_semantic_cache.py in the sibling: EMBEDDINGS_API_VERSION and the {"input": text} body.
+EMBEDDINGS_PATH = "/openai/deployments/text-embedding-demo/embeddings?api-version=2024-10-21"
+
+
+def _embedding(client: TestClient, text: str) -> list[float]:
+    response = client.post(EMBEDDINGS_PATH, headers={"api-key": DEMO_KEY}, json={"input": text})
+    assert response.status_code == 200, response.text
+    # app/policy_semantic_cache.py in the sibling reads response.json()["data"][0]["embedding"].
+    return response.json()["data"][0]["embedding"]
+
+
+@pytest.mark.contract("PAIRING-APIM-FRAGMENTS")
+def test_embeddings_deployment_the_gateway_cache_calls_is_deterministic(shipped):
+    # smoke_foundry.py check_semantic_cache: the lookup embeds the prompt through the
+    # foundry-embeddings backend; a repeat of the same prompt must score as a hit
+    # (the smoke reports score 0.0), so the same text must give the same vector.
+    prompt = "What is the time off policy for 0123456789abcdef?"
+    vector = _embedding(shipped, prompt)
+    assert len(vector) > 0
+    assert all(isinstance(value, float) for value in vector)
+    assert _embedding(shipped, prompt) == vector
+    assert _embedding(shipped, "A different question entirely") != vector
+
+
+@pytest.mark.contract("PAIRING-APIM-FRAGMENTS")
+def test_unfiltered_deployment_has_no_service_side_cache(shipped):
+    # smoke_foundry.py check_semantic_cache: "The deployment has no service-side cache,
+    # so a hit can only come from the gateway."
+    config = json.loads(SHIPPED_CONFIG.read_text(encoding="utf-8"))
+    deployment = next(item for item in config["deployments"] if item["name"] == DEPLOYMENT)
+    assert deployment["semantic_cache"]["enabled"] is False
+    prompt = "What is the time off policy for 0123456789abcdef?"
+    for _ in range(2):
+        response = _chat(shipped, prompt)
+        assert response.status_code == 200
+        assert response.headers.get("x-semantic-cache") != "hit"
+
+
+@pytest.mark.contract("PAIRING-APIM-FRAGMENTS")
+def test_each_model_call_mints_a_new_completion_id(shipped):
+    # smoke_foundry.py check_semantic_cache: "Each Foundry model call mints a new
+    # completion id, so the same id means no second model call."
+    prompt = "What is the time off policy for 0123456789abcdef?"
+    first = _chat(shipped, prompt).json()
+    second = _chat(shipped, prompt).json()
+    assert first["id"] != second["id"]
+    assert first["choices"][0]["message"]["content"] == second["choices"][0]["message"]["content"]
+
+
+@pytest.mark.contract("PAIRING-APIM-FRAGMENTS")
+def test_completion_echoes_an_email_address_for_the_response_screen(shipped):
+    # smoke_foundry.py check_pii_response: the prompt is not screened on those APIs, so
+    # the model must return the address for core-pii-response to mask or refuse.
+    email = "jane.doe@example.com"
+    echoed = _completion(shipped, f"Please write to {email} soon")
+    assert email in echoed
+    assert "Please write to" in echoed and "soon" in echoed

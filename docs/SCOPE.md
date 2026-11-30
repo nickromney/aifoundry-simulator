@@ -130,7 +130,10 @@ observation, with no new HTTP surface or hosted-agent capability. See the
   pins the service-side values the sibling's `core-pii` and `core-content-safety`
   fragment smoke depends on (deployment `gpt-nofilter`, demo key, echo text,
   `system_fingerprint`, Violence 4/6 for the directives, Prompt Shields,
-  asterisk redaction). It does not run the gateway; the fragments and their
+  asterisk redaction) and, for its unmerged semantic cache and
+  `core-pii-response` checks, the deterministic `text-embedding-demo`
+  embeddings, no service-side cache on `gpt-nofilter`, a new completion id per
+  model call and an email address echoed in the completion. It does not run the gateway; the fragments and their
   smoke are owned by the sibling
   (https://github.com/nickromney/apim-simulator/tree/main/examples/policy-fragments)
 
