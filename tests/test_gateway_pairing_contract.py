@@ -2,9 +2,8 @@
 
 The sibling https://github.com/nickromney/apim-simulator runs its ``core-pii`` and
 ``core-content-safety`` policy fragments in front of this simulator
-(``examples/policy-fragments`` in
-https://github.com/nickromney/apim-simulator/pull/109, an open pull request on branch
-``zero-one-many-and-foundry-stack``). Its ``smoke_foundry.py`` asserts on values this
+(``examples/policy-fragments``, added by
+https://github.com/nickromney/apim-simulator/pull/109). Its ``smoke_foundry.py`` asserts on values this
 repo produces. These tests load the shipped ``examples/foundry.json`` and pin exactly
 those values, so a change here that would break the pairing fails ``make test``
 without needing the gateway. They do not run the gateway or any fragment: the

@@ -142,9 +142,9 @@ policies are "deferred", and that they "could target" this backend "later". The 
 [capability matrix](https://github.com/nickromney/apim-simulator/blob/main/docs/CAPABILITY-MATRIX.md),
 with this simulator as the local backend. Its `core-pii` and `core-content-safety`
 fragments running in front of this simulator, with a seven-check smoke, are in
-the sibling's open
-[pull request 109](https://github.com/nickromney/apim-simulator/pull/109)
-(not merged at the time of writing). Fragments are owned and tested by the
+the sibling's
+[examples/policy-fragments](https://github.com/nickromney/apim-simulator/tree/main/examples/policy-fragments)
+(added by its pull request 109, merged 2026-11-30). Fragments are owned and tested by the
 sibling; this repo pins the service-side values they rely on in
 `tests/test_gateway_pairing_contract.py` (contract `PAIRING-APIM-FRAGMENTS`).
 See [examples/apim-integration](../../examples/apim-integration/README.md).

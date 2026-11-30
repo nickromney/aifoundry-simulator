@@ -145,18 +145,22 @@ refusing a completion.
 The sibling gateway's `llm-content-safety` policy and its `core-pii` and
 `core-content-safety` policy fragments run against this simulator as the service
 behind them. That pairing, with a seven-check smoke, lives in the sibling's
-`examples/policy-fragments` directory, added by
-[apim-simulator pull request 109](https://github.com/nickromney/apim-simulator/pull/109).
-**That pull request is open, not merged**: `apim.foundry.json`,
-`smoke_foundry.py` and the `up-foundry`/`smoke-foundry` Makefile targets exist
-only on its branch `zero-one-many-and-foundry-stack` (checked with the GitHub API
-on 2026-11-30; they return 404 on the sibling's `main`). The `core-pii` and
-`core-content-safety` fragments themselves are already on the sibling's `main`.
+[examples/policy-fragments](https://github.com/nickromney/apim-simulator/tree/main/examples/policy-fragments)
+directory, added by
+[apim-simulator pull request 109](https://github.com/nickromney/apim-simulator/pull/109)
+(merged 2026-11-30): `apim.foundry.json`, `smoke_foundry.py` and the
+`up-foundry`/`smoke-foundry` Makefile targets.
 Fragments are owned and tested by the sibling, not by this repo; this repo
 copies none of them.
 
-What the sibling pairing expects from this repo (read from the files on the
-pull request branch):
+The pairing was run end to end on 2026-11-30, this simulator behind the sibling
+gateway at commit `4de1c1f`: the sibling smoke passed 7 of 7. A clean prompt
+carrying `[simulate:output-violence=6]` was also refused by the gateway's
+outbound pass on the default `assistant` API (403 after the request was
+forwarded), which the sibling smoke does not yet check.
+
+What the sibling pairing expects from this repo (read from the sibling's files
+at that commit):
 
 | Expectation | Value | Sibling source |
 | --- | --- | --- |
@@ -175,7 +179,7 @@ This repo pins the service-side values in
 (contract `PAIRING-APIM-FRAGMENTS`), which load the shipped
 [examples/foundry.json](../foundry.json) in process. A change here that would
 break the pairing fails `make test`; the gateway is not started. The tests copy
-the sibling's expectations as of the pull request branch and are not a
+the sibling's expectations as of that commit and are not a
 substitute for running the sibling's smoke, so they can drift if the sibling
 changes.
 

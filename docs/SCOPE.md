@@ -131,8 +131,8 @@ observation, with no new HTTP surface or hosted-agent capability. See the
   fragment smoke depends on (deployment `gpt-nofilter`, demo key, echo text,
   `system_fingerprint`, Violence 4/6 for the directives, Prompt Shields,
   asterisk redaction). It does not run the gateway; the fragments and their
-  smoke are owned by the sibling (open pull request
-  https://github.com/nickromney/apim-simulator/pull/109)
+  smoke are owned by the sibling
+  (https://github.com/nickromney/apim-simulator/tree/main/examples/policy-fragments)
 
 ## Deferred
 

@@ -213,10 +213,9 @@ owns a forwarding lab: once the sibling gateway image is built, run
 gateway policy fragment runs and it never asserts a gateway 403.
 
 The sibling's `core-pii` and `core-content-safety` fragments in front of this
-simulator, with a seven-check smoke, are owned and tested by the sibling. They
-are in its open
-[pull request 109](https://github.com/nickromney/apim-simulator/pull/109), not
-yet merged. What that pairing expects from this repo (deployment
+simulator, with a seven-check smoke, are owned and tested by the sibling, in its
+[examples/policy-fragments](https://github.com/nickromney/apim-simulator/tree/main/examples/policy-fragments)
+directory. What that pairing expects from this repo (deployment
 `gpt-nofilter`, the demo key, the echo text, Language redaction) and the
 contract test that pins it here:
 [examples/apim-integration](examples/apim-integration/README.md#gateway-policy-fragments-the-sibling-owned-pairing).
