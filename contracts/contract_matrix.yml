@@ -792,4 +792,8 @@ contracts:
       - tests/test_gateway_pairing_contract.py::test_analyze_scores_violence_directives_in_the_echoed_completion
       - tests/test_gateway_pairing_contract.py::test_shield_prompt_flags_the_sibling_attack_prompt
       - tests/test_gateway_pairing_contract.py::test_language_redacts_email_in_a_json_body_with_one_asterisk_per_character
+      - tests/test_gateway_pairing_contract.py::test_embeddings_deployment_the_gateway_cache_calls_is_deterministic
+      - tests/test_gateway_pairing_contract.py::test_unfiltered_deployment_has_no_service_side_cache
+      - tests/test_gateway_pairing_contract.py::test_each_model_call_mints_a_new_completion_id
+      - tests/test_gateway_pairing_contract.py::test_completion_echoes_an_email_address_for_the_response_screen
     assertion_kind: http-json
