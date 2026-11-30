@@ -91,6 +91,13 @@ Attributes and defaults follow the config file, with two differences:
   deployment without `content_filter` gets `default`. Terraform cannot tell
   an omitted attribute from `null`, so the provider treats both as no
   filter. Set `content_filter = "default"` for the built-in policy.
+  The acceptance test `TestAccOmittedContentFilterMeansNoFilter` pins this
+  against the simulator. The provider sends an explicit JSON `null` for the
+  omitted attribute (`TestBodySendsExplicitNullForOmittedContentFilter`) and
+  the simulator stores no filter. A raw management `PUT` whose body leaves the
+  `content_filter` key out gets `default`, as the config file does. The
+  difference is between an omitted key and an explicit `null`, and the
+  provider always sends the `null`.
 - **Inherited cache settings.** Leave `semantic_cache` out and the
   deployment uses the config file's root defaults. Inside the block, an
   attribute you leave out takes the root default. Removing one attribute
@@ -98,6 +105,78 @@ Attributes and defaults follow the config file, with two differences:
   Remove the whole block to inherit all of them again.
 
 A deployment write flushes the simulator's semantic cache.
+
+## Zero, one or many
+
+Every resource kind can be declared zero, one or several times, with `count`
+or `for_each`. Adding an instance creates it, and removing one deletes it.
+
+```hcl
+resource "foundrysim_blocklist" "codenames" {
+  count = 2
+  name  = "codenames-${count.index}"
+}
+
+resource "foundrysim_content_filter" "strict" {
+  count      = 2
+  name       = "strict-${count.index}"
+  blocklists = [foundrysim_blocklist.codenames[count.index].name]
+}
+
+resource "foundrysim_deployment" "chat" {
+  for_each       = toset(["alpha", "beta"])
+  name           = "chat-${each.key}"
+  model          = "gpt-4.1-mini"
+  content_filter = foundrysim_content_filter.strict[0].name
+}
+```
+
+Set `count = 0`, or remove the keys from `for_each`, and the resources are
+deleted. A configuration with none of them leaves the simulator as it was.
+
+**Delete order.** The simulator refuses to delete a content filter that a
+deployment uses, and a blocklist that a content filter uses. When the
+configuration references them (`foundrysim_content_filter.strict[0].name`),
+Terraform deletes the deployment, then the filter, then the blocklist, so
+removing a whole chain in one apply works. `TestAccSeveralCrossReferencedChains`
+does this with two chains of blocklist, two items, filter and deployment. If you
+write the names as plain strings instead of references, Terraform does not
+know the dependency and can delete in the wrong order.
+
+**A refused delete is an error.** If something outside Terraform still uses
+a resource, the apply fails and shows the simulator's reason:
+
+```text
+Error: Cannot delete blocklists/codenames-0
+
+DELETE blocklists/codenames-0: HTTP 409: Conflict: Blocklist 'codenames-0' is
+used by content filter(s) ['made-by-hand'].
+```
+
+The resource stays in state. Remove the user (or the reference) and apply
+again. `TestAccRefusedDeleteIsAnError` creates that situation on purpose.
+
+**The built-in `default` filter.** You can apply a `foundrysim_content_filter`
+named `default`, which replaces the built-in filter's settings. The simulator
+refuses `DELETE` of the built-in `default` content filter with 409, so
+destroying (or removing from configuration) such a resource fails with a
+refused delete as above. Leave `default` out of Terraform unless you mean to
+keep it. The 409 is pinned by the simulator's own tests
+(`test_built_in_default_filter_cannot_be_deleted`), not by a provider
+acceptance test.
+
+**Known gaps.**
+
+- There are no data sources, so a configuration cannot read resources it
+  does not manage. Import them instead.
+- `for_each` works with the provider, but `terraform-plugin-testing` cannot
+  run configurations that use it: its state shim stops with
+  `for_each is not supported`. The acceptance test for `for_each`
+  (`TestAccForEachViaCLI`) therefore drives the `terraform` CLI directly
+  with a dev override. The `count` tests use the normal harness.
+- Terraform does not know about resources made through the management API.
+  Nothing lists the simulator's content filters or blocklists for you to
+  adopt, apart from `terraform import` by name.
 
 ## Develop
 

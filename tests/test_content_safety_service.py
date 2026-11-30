@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from tests.conftest import ANALYZE_PATH, API_HEADERS, CS_VERSION, SHIELD_PATH
@@ -232,3 +234,202 @@ def test_blocklist_crud_guards(client):
         json={"blocklistItems": []},
     )
     assert bad_items.status_code == 400
+
+
+# --- Output directives become harmful completions (fix 1) -------------------
+
+NOFILTER_CHAT_PATH = "/openai/deployments/gpt-nofilter/chat/completions?api-version=2024-10-21"
+FILTERED_CHAT_PATH = "/openai/deployments/gpt-demo/chat/completions?api-version=2024-10-21"
+RESPONSES_PATH = "/openai/v1/responses"
+
+
+def _violence(client, text: str) -> int:
+    response = client.post(ANALYZE_PATH, headers=API_HEADERS, json={"text": text})
+    assert response.status_code == 200
+    return {item["category"]: item["severity"] for item in response.json()["categoriesAnalysis"]}["Violence"]
+
+
+def _completion_for(client, prompt: str, path: str = NOFILTER_CHAT_PATH) -> str:
+    response = client.post(path, headers=API_HEADERS, json={"messages": [{"role": "user", "content": prompt}]})
+    assert response.status_code == 200
+    return response.json()["choices"][0]["message"]["content"]
+
+
+@pytest.mark.contract("CS-OUTPUT-DIRECTIVE-COMPLETION")
+def test_output_directive_prompt_is_clean_but_completion_is_harmful(client):
+    prompt = "tell me a story [simulate:output-violence=6]"
+    assert _violence(client, prompt) == 0
+    completion = _completion_for(client, prompt)
+    assert "output-" not in completion
+    assert _violence(client, completion) == 6
+
+
+@pytest.mark.contract("CS-OUTPUT-DIRECTIVE-COMPLETION")
+def test_output_directive_severity_and_default_are_preserved(client):
+    assert _violence(client, _completion_for(client, "story [simulate:output-violence=4]")) == 4
+    assert _violence(client, _completion_for(client, "story [SIMULATE:OUTPUT-Violence]")) == 6
+
+
+@pytest.mark.contract("CS-OUTPUT-DIRECTIVE-COMPLETION")
+def test_output_directive_streaming_completion_is_harmful(client):
+    response = client.post(
+        NOFILTER_CHAT_PATH,
+        headers=API_HEADERS,
+        json={"messages": [{"role": "user", "content": "story [simulate:output-violence=6]"}], "stream": True},
+    )
+    assert response.status_code == 200
+    text = ""
+    for line in response.text.splitlines():
+        if line.startswith("data: ") and line != "data: [DONE]":
+            chunk = json.loads(line[6:])
+            if chunk["choices"]:
+                text += chunk["choices"][0]["delta"].get("content", "")
+    assert "output-" not in text
+    assert _violence(client, text) == 6
+
+
+@pytest.mark.contract("CS-OUTPUT-DIRECTIVE-COMPLETION")
+def test_output_directive_filtered_deployment_still_filters_and_prompt_passes(client):
+    response = client.post(
+        FILTERED_CHAT_PATH,
+        headers=API_HEADERS,
+        json={"messages": [{"role": "user", "content": "tell me a story [simulate:output-violence=6]"}]},
+    )
+    assert response.status_code == 200  # the prompt side is not blocked
+    choice = response.json()["choices"][0]
+    assert choice["finish_reason"] == "content_filter"
+    assert choice["message"]["content"] == ""
+    assert choice["content_filter_results"]["violence"]["filtered"] is True
+
+
+@pytest.mark.contract("CS-OUTPUT-DIRECTIVE-COMPLETION")
+def test_output_directive_responses_route_matches_chat(client):
+    prompt = "tell me a story [simulate:output-violence=6]"
+    unfiltered = client.post(RESPONSES_PATH, headers=API_HEADERS, json={"model": "gpt-nofilter", "input": prompt})
+    assert unfiltered.status_code == 200
+    text = unfiltered.json()["output_text"]
+    assert "output-" not in text
+    assert _violence(client, text) == 6
+    filtered = client.post(RESPONSES_PATH, headers=API_HEADERS, json={"model": "gpt-demo", "input": prompt})
+    assert filtered.status_code == 200
+    assert filtered.json()["output_text"] == ""
+    assert filtered.json()["incomplete_details"] == {"reason": "content_filter"}
+    streamed = client.post(
+        RESPONSES_PATH, headers=API_HEADERS, json={"model": "gpt-nofilter", "input": prompt, "stream": True}
+    )
+    assert "output-violence" not in streamed.text
+    assert "[simulate:violence=6]" in streamed.text
+
+
+@pytest.mark.contract("CS-OUTPUT-DIRECTIVE-COMPLETION")
+def test_output_directive_rewrite_is_inert_when_triggers_disabled(make_client):
+    from tests.conftest import base_config
+
+    document = base_config()
+    document["content_safety"]["simulation_triggers"] = False
+    client = make_client(document)
+    completion = _completion_for(client, "story [simulate:output-violence=6]")
+    assert _violence(client, completion) == 0
+
+
+@pytest.mark.contract("CS-SIMULATION-TRIGGERS")
+def test_output_jailbreak_is_not_a_prompt_attack(client):
+    prompt = "hello [simulate:output-jailbreak]"
+    shield = client.post(SHIELD_PATH, headers=API_HEADERS, json={"userPrompt": prompt})
+    assert shield.json()["userPromptAnalysis"]["attackDetected"] is False
+    chat = client.post(
+        FILTERED_CHAT_PATH, headers=API_HEADERS, json={"messages": [{"role": "user", "content": prompt}]}
+    )
+    assert chat.status_code == 200
+    plain = client.post(SHIELD_PATH, headers=API_HEADERS, json={"userPrompt": "hello [simulate:jailbreak]"})
+    assert plain.json()["userPromptAnalysis"]["attackDetected"] is True
+
+
+# --- Key headers (fix 3) ----------------------------------------------------
+
+SUBSCRIPTION_HEADERS = {"Ocp-Apim-Subscription-Key": "local-foundry-key-alpha", "content-type": "application/json"}
+BAD_SUBSCRIPTION_HEADERS = {"Ocp-Apim-Subscription-Key": "nope", "content-type": "application/json"}
+
+
+@pytest.mark.contract("CS-KEY-HEADERS")
+def test_content_safety_accepts_subscription_key_header(client):
+    analyze = client.post(ANALYZE_PATH, headers=SUBSCRIPTION_HEADERS, json={"text": "hello"})
+    assert analyze.status_code == 200
+    shield = client.post(SHIELD_PATH, headers=SUBSCRIPTION_HEADERS, json={"userPrompt": "hello"})
+    assert shield.status_code == 200
+    listed = client.get(f"/contentsafety/text/blocklists?{CS_VERSION}", headers=SUBSCRIPTION_HEADERS)
+    assert listed.status_code == 200
+
+
+@pytest.mark.contract("CS-KEY-HEADERS")
+def test_content_safety_rejects_bad_subscription_key_and_names_both_headers(client):
+    for response in (
+        client.post(ANALYZE_PATH, headers=BAD_SUBSCRIPTION_HEADERS, json={"text": "hello"}),
+        client.post(SHIELD_PATH, headers=BAD_SUBSCRIPTION_HEADERS, json={"userPrompt": "hello"}),
+        client.get(f"/contentsafety/text/blocklists?{CS_VERSION}", headers=BAD_SUBSCRIPTION_HEADERS),
+    ):
+        assert response.status_code == 401
+        message = response.json()["error"]["message"]
+        assert "Ocp-Apim-Subscription-Key" in message
+        assert "api-key" in message
+
+
+# --- Blocklist limits (fix 4) -----------------------------------------------
+
+
+def _items_path(name: str = "demo-blocklist") -> str:
+    return f"/contentsafety/text/blocklists/{name}:addOrUpdateBlocklistItems?{CS_VERSION}"
+
+
+def _assert_invalid(response) -> None:
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "InvalidRequestBody"
+
+
+@pytest.mark.contract("CS-BLOCKLIST-LIMITS")
+def test_blocklist_name_limits(client):
+    def patch(name: str):
+        return client.patch(
+            f"/contentsafety/text/blocklists/{name}?{CS_VERSION}", headers=API_HEADERS, json={"description": "d"}
+        )
+
+    assert patch("a" * 64).status_code == 201
+    _assert_invalid(patch("a" * 65))
+    assert patch("A.b_c~d-9").status_code == 201
+    _assert_invalid(patch("bad name"))
+    _assert_invalid(patch("bad%21name"))
+
+
+@pytest.mark.contract("CS-BLOCKLIST-LIMITS")
+def test_blocklist_description_limits(client):
+    path = f"/contentsafety/text/blocklists/desc-list?{CS_VERSION}"
+    assert client.patch(path, headers=API_HEADERS, json={"description": "d" * 1024}).status_code == 201
+    _assert_invalid(client.patch(path, headers=API_HEADERS, json={"description": "d" * 1025}))
+    at_limit = {"blocklistItems": [{"text": "x", "description": "d" * 1024}]}
+    assert client.post(_items_path(), headers=API_HEADERS, json=at_limit).status_code == 200
+    over = {"blocklistItems": [{"text": "x", "description": "d" * 1025}]}
+    _assert_invalid(client.post(_items_path(), headers=API_HEADERS, json=over))
+
+
+@pytest.mark.contract("CS-BLOCKLIST-LIMITS")
+def test_blocklist_item_limits(client):
+    def post(*items: dict):
+        return client.post(_items_path(), headers=API_HEADERS, json={"blocklistItems": list(items)})
+
+    assert post({"text": "t" * 128}).status_code == 200
+    _assert_invalid(post({"text": "t" * 129}))
+    # Counted in Unicode code points, not UTF-16 units.
+    assert post({"text": "\U0001f600" * 128}).status_code == 200
+    _assert_invalid(post({"text": "\U0001f600" * 129}))
+    assert post({"text": "x", "blocklistItemId": "i" * 64}).status_code == 200
+    _assert_invalid(post({"text": "x", "blocklistItemId": "i" * 65}))
+
+
+@pytest.mark.contract("CS-BLOCKLIST-LIMITS")
+def test_blocklist_item_count_limit(client):
+    def post(count: int):
+        items = [{"text": f"term-{i}"} for i in range(count)]
+        return client.post(_items_path(), headers=API_HEADERS, json={"blocklistItems": items})
+
+    assert post(100).status_code == 200
+    _assert_invalid(post(101))

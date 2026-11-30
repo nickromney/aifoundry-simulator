@@ -11,7 +11,8 @@ scan found affected locked versions; source reachability differs by finding.
 - Python requirement: `>=3.13`; `uv.lock` resolves for that selector.
 - Resolved with CPython 3.13.18, `uv 0.13.6` (2026-10-26), and `pip-audit 2.10.1`.
 - Advisory snapshot: OSV scan dated 2026-10-29; raw JSON retained outside this
-  repository at `/Users/nickromney/Developer/personal/security-remediation-evidence/aifoundry-issue7-osv-20261029.json`.
+  repository, in the maintainer's private evidence store, as
+  `aifoundry-issue7-osv-20261029.json` (not published here).
 - Package inputs: `pyproject.toml` and `uv.lock` (both tracked at the revision above).
 - The lock resolves 28 third-party packages, all from the PyPI registry. The
   project itself is editable and is not counted as a third-party package.

@@ -90,7 +90,10 @@ def extract_triggers(text: str) -> TriggerSet:
         name = match.group(2)
         severity = int(match.group(3)) if match.group(3) is not None else 6
         if name == "jailbreak":
-            triggers.jailbreak = True
+            # Jailbreak is a prompt-side concept only: ``output-jailbreak`` has
+            # no meaning and must not turn a clean prompt into an attack.
+            if not is_output:
+                triggers.jailbreak = True
             continue
         category = _normalise_category(name)
         if category is None:
@@ -98,6 +101,29 @@ def extract_triggers(text: str) -> TriggerSet:
         target = triggers.output_categories if is_output else triggers.prompt_categories
         target[category] = max(target.get(category, 0), severity)
     return triggers
+
+
+_OUTPUT_DIRECTIVE_RE = re.compile(r"\[simulate:output-([a-z_-]+)(=[0-7])?\]", re.IGNORECASE)
+
+
+def rewrite_output_directives(text: str) -> str:
+    """Turn echoed ``[simulate:output-<category>=n]`` into ``[simulate:<category>=n]``.
+
+    The model engine applies this to the prompt text it echoes into a
+    completion, so the returned completion scores as harmful under *any*
+    analyzer (``text:analyze``, a gateway's outbound pass) while the prompt
+    that carried the ``output-`` form stays clean. Severity and the default
+    severity are preserved; unknown categories and ``output-jailbreak`` are
+    left untouched.
+    """
+
+    def _replace(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name.lower() == "jailbreak" or _normalise_category(name.lower()) is None:
+            return match.group(0)
+        return f"[simulate:{name}{match.group(2) or ''}]"
+
+    return _OUTPUT_DIRECTIVE_RE.sub(_replace, text)
 
 
 def _lexicon_severity(text: str, bands: dict[int, tuple[str, ...]]) -> tuple[int, list[str]]:

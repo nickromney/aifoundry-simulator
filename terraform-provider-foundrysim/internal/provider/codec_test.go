@@ -91,6 +91,28 @@ func TestBodySendsNullsSkipsUnknownsAndLeavesOutPathAndReadOnly(t *testing.T) {
 
 // Inside an object, null and unknown attributes are left out so the server
 // fills them from its defaults.
+// An omitted content_filter reaches the provider as null, and the body sends
+// it as an explicit JSON null, which the simulator stores as "no filter". A
+// body without the key would get the config file's "default".
+func TestBodySendsExplicitNullForOmittedContentFilter(t *testing.T) {
+	r := resources[0]().(*managedResource[deploymentModel])
+	m := &deploymentModel{
+		Name:          types.StringValue("d"),
+		Model:         types.StringValue("m"),
+		ContentFilter: types.StringNull(),
+	}
+
+	body, err := r.codec.body(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	value, present := body["content_filter"]
+	if !present || value != nil {
+		t.Fatalf("content_filter in body = %#v (present %v), want an explicit null", value, present)
+	}
+}
+
 func TestBodySendsOnlyKnownObjectAttributes(t *testing.T) {
 	m := &childModel{
 		Parent:   types.StringValue("p"),

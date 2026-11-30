@@ -1,6 +1,6 @@
 # ADR 0001: Simulate the services the APIM simulator defers to
 
-- Status: accepted
+- Status: accepted (see the 2026-11-30 amendment at the end)
 - Date: 2026-07-17
 - Deciders: repo maintainer (goal set), implementation session (detail decisions)
 
@@ -132,3 +132,19 @@ or failure semantics.
   material detection, groundedness, tool/function calling, multimodal and
   agent runtime features, an external vector store, and Entra ID token
   validation.
+
+## Amendment, 2026-11-30: the deferred policies now exist in the sibling
+
+This ADR records the situation on 2026-07-17 and the decision above stands. Two
+statements in it are dated: that the sibling's semantic-cache and content-safety
+policies are "deferred", and that they "could target" this backend "later". The sibling now documents `llm-semantic-cache-lookup/-store` and
+`llm-content-safety` as implemented and adapted in its
+[capability matrix](https://github.com/nickromney/apim-simulator/blob/main/docs/CAPABILITY-MATRIX.md),
+with this simulator as the local backend. Its `core-pii` and `core-content-safety`
+fragments running in front of this simulator, with a seven-check smoke, are in
+the sibling's
+[examples/policy-fragments](https://github.com/nickromney/apim-simulator/tree/main/examples/policy-fragments)
+(added by its pull request 109, merged 2026-11-30). Fragments are owned and tested by the
+sibling; this repo pins the service-side values they rely on in
+`tests/test_gateway_pairing_contract.py` (contract `PAIRING-APIM-FRAGMENTS`).
+See [examples/apim-integration](../../examples/apim-integration/README.md).

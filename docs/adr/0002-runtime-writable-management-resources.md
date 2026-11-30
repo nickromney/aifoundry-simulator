@@ -54,6 +54,14 @@ manage blocklists.
    returns 409. Unknown body fields return 422. A body may repeat its own
    path identifier (`name`, `item_id`), so GET, edit, PUT works.
 
+   Two rules follow from keeping the state one the config file could
+   produce. The built-in `default` content filter cannot be deleted (409):
+   the config file always has it, and a deployment that omits
+   `content_filter` means `default`; PUT replaces its settings. A deployment
+   may be deleted down to zero deployments, and a config file may declare
+   none. A conflict message names the resources that use the target
+   (`... is used by deployment(s) [...]`), from one shared lookup.
+
 5. **A deployment write flushes the semantic cache.** Cached answers belong to
    a deployment's previous model, settings and embeddings dimensions.
 

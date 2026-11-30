@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 
 from app import errors
 from app.auth import authorize
-from app.config import Blocklist, BlocklistItem
+from app.config import Blocklist, BlocklistItem, referrers
 from app.content_safety import (
     AZURE_CATEGORY_NAMES,
     analyze_text,
@@ -31,6 +31,16 @@ router = APIRouter(prefix="/contentsafety")
 
 MAX_TEXT_LENGTH = 10_000
 
+# Data-plane blocklist limits from the 2024-09-01 reference for
+# "Text Blocklists - Add Or Update Blocklist Items" / "Create Or Update Text
+# Blocklist". The error code for a violation was not verified against Azure.
+MAX_BLOCKLIST_ITEMS_PER_REQUEST = 100
+MAX_BLOCKLIST_NAME_LENGTH = 64
+MAX_BLOCKLIST_ITEM_TEXT_LENGTH = 128
+MAX_BLOCKLIST_DESCRIPTION_LENGTH = 1024
+MAX_BLOCKLIST_ITEM_ID_LENGTH = 64
+_BLOCKLIST_NAME_RE = re.compile(r"[0-9A-Za-z._~-]+")
+
 
 def _state(request: Request) -> AppState:
     return request.app.state.foundry
@@ -38,14 +48,15 @@ def _state(request: Request) -> AppState:
 
 async def _gates(request: Request) -> JSONResponse | None:
     state = _state(request)
-    failure = await authorize(request, state.config, state.jwks, "content_safety")
+    failure = await authorize(request, state.config, state.jwks, "content_safety", subscription_key_header=True)
     if failure is not None and failure.kind != "key":
         return errors.content_safety_error(401, failure.code, failure.message)
     if failure is not None:
         return errors.content_safety_error(
             401,
             "Unauthorized",
-            "Access denied due to invalid subscription key. Provide a valid key in the 'api-key' header.",
+            "Access denied due to invalid subscription key. Provide a valid key in the "
+            "'Ocp-Apim-Subscription-Key' header (or 'api-key' / 'Authorization: Bearer').",
         )
     if not request.query_params.get("api-version"):
         return errors.content_safety_error(
@@ -197,6 +208,12 @@ async def add_or_update_blocklist_items(name: str, request: Request) -> Response
         return errors.content_safety_error(
             400, "InvalidRequestBody", "'blocklistItems' is required and must be a non-empty list."
         )
+    if len(items_raw) > MAX_BLOCKLIST_ITEMS_PER_REQUEST:
+        return errors.content_safety_error(
+            400,
+            "InvalidRequestBody",
+            f"You can add or update at most {MAX_BLOCKLIST_ITEMS_PER_REQUEST} blocklistItems in one request.",
+        )
     parsed: list[BlocklistItem] = []
     seen_ids: set[str] = set()
     for item_raw in items_raw:
@@ -214,10 +231,22 @@ async def add_or_update_blocklist_items(name: str, request: Request) -> Response
             return errors.content_safety_error(
                 400, "InvalidRequestBody", "Each blocklist item must have a non-empty string 'text'."
             )
+        if len(text) > MAX_BLOCKLIST_ITEM_TEXT_LENGTH:
+            return errors.content_safety_error(
+                400,
+                "InvalidRequestBody",
+                f"Blocklist item 'text' must be at most {MAX_BLOCKLIST_ITEM_TEXT_LENGTH} characters.",
+            )
         item_id = item_raw.get("blocklistItemId")
         if item_id is not None and (not isinstance(item_id, str) or item_id == ""):
             return errors.content_safety_error(
                 400, "InvalidRequestBody", "'blocklistItemId' must be a non-empty string."
+            )
+        if item_id is not None and len(item_id) > MAX_BLOCKLIST_ITEM_ID_LENGTH:
+            return errors.content_safety_error(
+                400,
+                "InvalidRequestBody",
+                f"'blocklistItemId' must be at most {MAX_BLOCKLIST_ITEM_ID_LENGTH} characters.",
             )
         if item_id is not None and item_id in seen_ids:
             return errors.content_safety_error(400, "InvalidRequestBody", "'blocklistItemId' values must be unique.")
@@ -229,6 +258,12 @@ async def add_or_update_blocklist_items(name: str, request: Request) -> Response
         description = item_raw.get("description", "")
         if not isinstance(description, str):
             return errors.content_safety_error(400, "InvalidRequestBody", "'description' must be a string.")
+        if len(description) > MAX_BLOCKLIST_DESCRIPTION_LENGTH:
+            return errors.content_safety_error(
+                400,
+                "InvalidRequestBody",
+                f"'description' must be at most {MAX_BLOCKLIST_DESCRIPTION_LENGTH} characters.",
+            )
         if is_regex:
             try:
                 re.compile(text)
@@ -311,9 +346,21 @@ async def create_or_update_blocklist(name: str, request: Request) -> Response:
     body = await _json_body(request)
     if isinstance(body, JSONResponse):
         return body
+    if len(name) > MAX_BLOCKLIST_NAME_LENGTH or not _BLOCKLIST_NAME_RE.fullmatch(name):
+        return errors.content_safety_error(
+            400,
+            "InvalidRequestBody",
+            f"'blocklistName' must be 1-{MAX_BLOCKLIST_NAME_LENGTH} characters of [0-9A-Za-z._~-].",
+        )
     description = body.get("description", "")
     if not isinstance(description, str):
         return errors.content_safety_error(400, "InvalidRequestBody", "'description' must be a string.")
+    if len(description) > MAX_BLOCKLIST_DESCRIPTION_LENGTH:
+        return errors.content_safety_error(
+            400,
+            "InvalidRequestBody",
+            f"'description' must be at most {MAX_BLOCKLIST_DESCRIPTION_LENGTH} characters.",
+        )
     existing = state.blocklists.get(name)
     if existing is None:
         state.blocklists[name] = Blocklist(name=name, description=description)
@@ -330,7 +377,7 @@ async def delete_blocklist(name: str, request: Request) -> Response:
     state = _state(request)
     if name not in state.blocklists:
         return errors.content_safety_error(404, "NotFound", f"Blocklist '{name}' was not found.")
-    referencing = [policy.name for policy in state.config.content_filters.values() if name in policy.blocklists]
+    referencing = referrers(state.config, "blocklist", name)
     if referencing:
         return errors.content_safety_error(
             409,

@@ -17,6 +17,7 @@ import time
 import uuid
 from typing import Any
 
+from app.content_safety import rewrite_output_directives
 from app.embeddings import embed_text
 
 
@@ -73,7 +74,9 @@ def completion_result(
     max_tokens: int | None,
     stop: str | list[str] | None = None,
 ) -> tuple[str, str]:
-    prompt = last_user_message(messages).strip() or "(empty prompt)"
+    # The completion echoes the prompt; output-side directives are rewritten to
+    # the prompt-side form so any analyzer scores the completion as harmful.
+    prompt = rewrite_output_directives(last_user_message(messages).strip()) or "(empty prompt)"
     text = (
         f"Simulated completion from '{model}'. You asked: \"{prompt}\". "
         "This deterministic reply exists so semantic caching and content safety can be exercised locally."

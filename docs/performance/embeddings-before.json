@@ -2,7 +2,7 @@
   "scenario": "embeddings",
   "requests": 5000,
   "entries": 0,
-  "source_root": "/Users/nickromney/Developer/personal/aifoundry-simulator/.run/baseline",
+  "source_root": ".run/baseline",
   "source_sha256": "4a05134574aea7a5fb91cd152d9f0f4837d68c489b8c624b90cf73eff2da008a",
   "elapsed_seconds": 0.20232195800053887,
   "operations_per_second": 24713.086258223553,

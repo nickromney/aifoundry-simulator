@@ -49,7 +49,7 @@ contracts:
     module: app/config.py
     doc_refs: [docs/SCOPE.md]
     owner_tests:
-      - tests/test_config.py::test_deployments_required
+      - tests/test_config.py::test_deployments_must_still_be_a_list
       - tests/test_config.py::test_duplicate_deployment_rejected
       - tests/test_config.py::test_unknown_content_filter_reference_rejected
       - tests/test_config.py::test_cache_requires_embeddings_deployment
@@ -58,6 +58,38 @@ contracts:
       - tests/test_config.py::test_api_keys_required_without_anonymous
       - tests/test_config.py::test_unknown_blocklist_reference_rejected
       - tests/test_config.py::test_unknown_category_rejected
+    assertion_kind: python-unit
+
+  - id: CONFIG-ZERO-RESOURCES
+    status: supported
+    surface: config
+    module: app/config.py
+    doc_refs: [docs/SCOPE.md]
+    owner_tests:
+      - tests/test_config.py::test_zero_deployments_load
+      - tests/test_config.py::test_fully_empty_project_loads
+    assertion_kind: python-unit
+
+  - id: CONFIG-ENTRA-ROLES
+    status: supported
+    surface: config
+    module: app/config.py
+    doc_refs: [docs/SCOPE.md]
+    owner_tests:
+      - tests/test_config.py::test_unknown_entra_role_rejected_with_the_known_ones_listed
+      - tests/test_config.py::test_every_known_entra_role_loads
+      - tests/test_config.py::test_shipped_examples_still_load
+    assertion_kind: python-unit
+
+  - id: CONFIG-CACHE-REFERENCES
+    status: supported
+    surface: config
+    module: app/config.py
+    doc_refs: [docs/SCOPE.md]
+    owner_tests:
+      - tests/test_config.py::test_root_embeddings_deployment_must_exist_and_be_embeddings
+      - tests/test_config.py::test_deployment_embeddings_deployment_must_exist_and_be_embeddings
+      - tests/test_config.py::test_root_embeddings_deployment_without_any_deployment_is_rejected
     assertion_kind: python-unit
 
   - id: CONFIG-DEFAULT-FILTER
@@ -383,6 +415,7 @@ contracts:
     owner_tests:
       - tests/test_content_safety_service.py::test_analyze_simulation_trigger
       - tests/test_content_safety_service.py::test_triggers_can_be_disabled
+      - tests/test_content_safety_service.py::test_output_jailbreak_is_not_a_prompt_attack
     assertion_kind: http-json
 
   - id: CS-OUTPUT-TYPE
@@ -427,6 +460,42 @@ contracts:
     module: app/routes/content_safety_api.py
     doc_refs: [docs/CONTENT-SAFETY.md, docs/SCOPE.md]
     owner_tests: [tests/test_content_safety_service.py::test_blocklist_upsert_validates_types_and_honours_ids]
+    assertion_kind: http-json
+
+  - id: CS-OUTPUT-DIRECTIVE-COMPLETION
+    status: adapted
+    surface: content-safety
+    module: app/engine.py
+    doc_refs: [docs/CONTENT-SAFETY.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_content_safety_service.py::test_output_directive_prompt_is_clean_but_completion_is_harmful
+      - tests/test_content_safety_service.py::test_output_directive_severity_and_default_are_preserved
+      - tests/test_content_safety_service.py::test_output_directive_streaming_completion_is_harmful
+      - tests/test_content_safety_service.py::test_output_directive_filtered_deployment_still_filters_and_prompt_passes
+      - tests/test_content_safety_service.py::test_output_directive_responses_route_matches_chat
+      - tests/test_content_safety_service.py::test_output_directive_rewrite_is_inert_when_triggers_disabled
+    assertion_kind: http-json
+
+  - id: CS-KEY-HEADERS
+    status: supported
+    surface: content-safety
+    module: app/routes/content_safety_api.py
+    doc_refs: [docs/CONTENT-SAFETY.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_content_safety_service.py::test_content_safety_accepts_subscription_key_header
+      - tests/test_content_safety_service.py::test_content_safety_rejects_bad_subscription_key_and_names_both_headers
+    assertion_kind: http-json
+
+  - id: CS-BLOCKLIST-LIMITS
+    status: adapted
+    surface: content-safety
+    module: app/routes/content_safety_api.py
+    doc_refs: [docs/CONTENT-SAFETY.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_content_safety_service.py::test_blocklist_name_limits
+      - tests/test_content_safety_service.py::test_blocklist_description_limits
+      - tests/test_content_safety_service.py::test_blocklist_item_limits
+      - tests/test_content_safety_service.py::test_blocklist_item_count_limit
     assertion_kind: http-json
 
   - id: LANG-PII-ANALYZE
@@ -648,6 +717,52 @@ contracts:
       - tests/test_management_resources.py::test_blocklist_item_guards
     assertion_kind: http-json
 
+  - id: MGMT-DEFAULT-FILTER
+    status: adapted
+    surface: management
+    module: app/management_resources.py
+    doc_refs: [docs/SCOPE.md, docs/adr/0002-runtime-writable-management-resources.md]
+    owner_tests:
+      - tests/test_management_resources.py::test_built_in_default_filter_cannot_be_deleted
+      - tests/test_management_resources.py::test_default_filter_can_be_replaced_and_omitting_content_filter_still_works
+    assertion_kind: http-json
+
+  - id: MGMT-REFERENCE-CONFLICTS
+    status: supported
+    surface: management
+    module: app/management_resources.py
+    doc_refs: [docs/SCOPE.md, docs/adr/0002-runtime-writable-management-resources.md]
+    owner_tests:
+      - tests/test_management_resources.py::test_deleting_a_cache_embeddings_deployment_names_the_deployments_using_it
+      - tests/test_management_resources.py::test_conflict_messages_share_one_style
+      - tests/test_management_resources.py::test_root_cache_default_names_its_embeddings_deployment
+      - tests/test_management_resources.py::test_dangling_embeddings_deployment_is_refused_on_write
+      - tests/test_management_resources.py::test_disabled_cache_still_pins_its_embeddings_deployment
+      - tests/test_management_resources.py::test_a_deployment_naming_itself_can_still_be_deleted
+    assertion_kind: http-json
+
+  - id: MGMT-PER-REQUEST-CHECKS
+    status: supported
+    surface: management
+    module: app/management_resources.py
+    doc_refs: [docs/SCOPE.md]
+    owner_tests:
+      - tests/test_management.py::test_names_inside_requests_are_checked_per_request_not_at_load
+      - tests/test_management.py::test_a_deleted_deployment_stops_serving_and_an_unused_blocklist_can_go
+    assertion_kind: http-json
+
+  - id: MGMT-ZERO-DEPLOYMENTS
+    status: supported
+    surface: management
+    module: app/management_resources.py
+    doc_refs: [docs/SCOPE.md, docs/adr/0002-runtime-writable-management-resources.md]
+    owner_tests:
+      - tests/test_management.py::test_zero_deployments_every_surface
+      - tests/test_management.py::test_zero_deployments_modelless_requests_are_client_errors
+      - tests/test_management.py::test_cli_inspect_with_zero_deployments
+      - tests/test_management.py::test_zero_to_one_to_two_to_zero_equals_the_empty_config
+    assertion_kind: http-json
+
   - id: CLI-CLIENT
     status: supported
     surface: cli
@@ -663,3 +778,18 @@ contracts:
       - tests/test_cli.py::test_cli_cache_stats_and_flush
       - tests/test_cli.py::test_cli_bad_key_exits_nonzero
     assertion_kind: cli-json
+
+  - id: PAIRING-APIM-FRAGMENTS
+    status: adapted
+    surface: gateway-pairing
+    module: app/engine.py
+    doc_refs: [docs/SCOPE.md, examples/apim-integration/README.md]
+    owner_tests:
+      - tests/test_gateway_pairing_contract.py::test_shipped_config_has_unfiltered_chat_deployment_the_gateway_targets
+      - tests/test_gateway_pairing_contract.py::test_clean_prompt_echo_text_and_fingerprint
+      - tests/test_gateway_pairing_contract.py::test_demo_key_authenticates_every_header_the_pairing_uses
+      - tests/test_gateway_pairing_contract.py::test_invalid_key_is_401_on_chat_and_content_safety
+      - tests/test_gateway_pairing_contract.py::test_analyze_scores_violence_directives_in_the_echoed_completion
+      - tests/test_gateway_pairing_contract.py::test_shield_prompt_flags_the_sibling_attack_prompt
+      - tests/test_gateway_pairing_contract.py::test_language_redacts_email_in_a_json_body_with_one_asterisk_per_character
+    assertion_kind: http-json

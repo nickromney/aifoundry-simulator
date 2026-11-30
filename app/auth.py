@@ -35,29 +35,14 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from fastapi import Request
 from jwt.algorithms import RSAAlgorithm
 
-from app.config import EntraSettings, FoundryConfig, TrustedIssuer
+from app.config import SURFACE_ROLES, EntraSettings, FoundryConfig, TrustedIssuer
 
 logger = logging.getLogger(__name__)
 
 Surface = Literal["inference", "content_safety", "language"]
 
-# Built-in Azure roles whose data actions cover each surface. Inference roles
-# follow the Azure OpenAI RBAC guidance
-# (https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/role-based-access-control)
-# plus the broader Cognitive Services User and Foundry's Azure AI User roles.
-# Role assignment here is a flat per-resource map: no scope inheritance.
-SURFACE_ROLES: dict[str, frozenset[str]] = {
-    "inference": frozenset(
-        {
-            "Cognitive Services OpenAI User",
-            "Cognitive Services OpenAI Contributor",
-            "Cognitive Services User",
-            "Azure AI User",
-        }
-    ),
-    "content_safety": frozenset({"Cognitive Services User"}),
-    "language": frozenset({"Cognitive Services User"}),
-}
+# SURFACE_ROLES (built-in Azure roles per surface) lives in app.config, which
+# validates role names at load; it is re-exported here for the checks below.
 
 ALLOWED_ALGORITHMS = ("RS256",)
 JWKS_FETCH_TIMEOUT_SECONDS = 5.0

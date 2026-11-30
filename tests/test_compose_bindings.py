@@ -22,7 +22,8 @@ _INTERPOLATION = re.compile(r"\$\{(\w+):-([^}]*)\}")
 
 
 def _compose_files() -> list[Path]:
-    skipped = {".venv", ".git"}
+    # .claude holds agent worktrees: whole other checkouts with their own compose files.
+    skipped = {".venv", ".git", ".claude"}
     return sorted(
         path for path in REPO_ROOT.rglob("compose*.yml") if not skipped.intersection(path.relative_to(REPO_ROOT).parts)
     )
@@ -56,6 +57,8 @@ def test_compose_files_are_discovered():
     names = {path.relative_to(REPO_ROOT).as_posix() for path in _compose_files()}
     assert "compose.yml" in names
     assert "examples/apim-integration/compose.yml" in names
+    # Agent worktrees under .claude/ are other checkouts, not part of this one.
+    assert not [name for name in names if name.startswith(".claude/")]
 
 
 @pytest.mark.parametrize(
