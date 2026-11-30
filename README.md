@@ -209,7 +209,17 @@ manual host-networking alternative in
 [examples/apim-integration](examples/apim-integration/README.md). This repo also
 owns a forwarding lab: once the sibling gateway image is built, run
 `make pairing-up && make pairing-smoke` (gateway on localhost:8030). Run
-`make pairing-down` before `make down`.
+`make pairing-down` before `make down`. That lab proves forwarding only: no
+gateway policy fragment runs and it never asserts a gateway 403.
+
+The sibling's `core-pii` and `core-content-safety` fragments in front of this
+simulator, with a seven-check smoke, are owned and tested by the sibling. They
+are in its open
+[pull request 109](https://github.com/nickromney/apim-simulator/pull/109), not
+yet merged. What that pairing expects from this repo (deployment
+`gpt-nofilter`, the demo key, the echo text, Language redaction) and the
+contract test that pins it here:
+[examples/apim-integration](examples/apim-integration/README.md#gateway-policy-fragments-the-sibling-owned-pairing).
 
 For keyless pairing, start this side with `make up-keyless`. It loads
 [examples/foundry.keyless.json](examples/foundry.keyless.json), which trusts

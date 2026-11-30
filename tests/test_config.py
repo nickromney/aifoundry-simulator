@@ -41,14 +41,6 @@ def test_invalid_json_raises(tmp_path):
 
 
 @pytest.mark.contract("CONFIG-VALIDATION")
-def test_deployments_required(tmp_path):
-    document = base_config()
-    document["deployments"] = []
-    with pytest.raises(ConfigError, match="deployments must be a non-empty list"):
-        load_config(write_config(tmp_path, document))
-
-
-@pytest.mark.contract("CONFIG-VALIDATION")
 def test_duplicate_deployment_rejected(tmp_path):
     document = base_config()
     document["deployments"].append(dict(document["deployments"][0]))
@@ -139,3 +131,122 @@ def test_lexicon_overrides_merge(tmp_path):
     assert config.lexicons["violence"][2] == ()
     # untouched categories keep the shipped defaults
     assert config.lexicons["hate"][2]
+
+
+def empty_project() -> dict:
+    """The fully empty project: no deployments, content filters or blocklists."""
+    document = base_config()
+    document["deployments"] = []
+    document["content_filters"] = []
+    document["blocklists"] = []
+    document["semantic_cache"] = {"enabled": False}
+    return document
+
+
+@pytest.mark.contract("CONFIG-ZERO-RESOURCES")
+@pytest.mark.parametrize("mutate", ["empty", "absent"])
+def test_zero_deployments_load(tmp_path, mutate):
+    document = base_config()
+    document["semantic_cache"] = {"enabled": False}
+    if mutate == "empty":
+        document["deployments"] = []
+    else:
+        del document["deployments"]
+    config = load_config(write_config(tmp_path, document))
+    assert config.deployments == {}
+
+
+@pytest.mark.contract("CONFIG-ZERO-RESOURCES")
+@pytest.mark.parametrize("value", [{}, "gpt", None, 3])
+def test_deployments_must_still_be_a_list(tmp_path, value):
+    document = base_config()
+    document["deployments"] = value
+    with pytest.raises(ConfigError, match="deployments must be a list"):
+        load_config(write_config(tmp_path, document))
+
+
+@pytest.mark.contract("CONFIG-ZERO-RESOURCES")
+def test_fully_empty_project_loads(tmp_path):
+    config = load_config(write_config(tmp_path, empty_project()))
+    assert config.deployments == {}
+    assert config.blocklists == {}
+    assert set(config.content_filters) == {"default"}
+
+
+# Entra role names.
+
+
+def _entra_document(roles: list[str]) -> dict:
+    document = base_config()
+    document["auth"]["entra"] = {
+        "enabled": True,
+        "trusted_issuers": [{"issuer": "https://issuer.test", "jwks_uri": "https://issuer.test/jwks"}],
+        "audiences": ["https://cognitiveservices.azure.com"],
+        "role_assignments": {"principal": roles},
+    }
+    return document
+
+
+@pytest.mark.contract("CONFIG-ENTRA-ROLES")
+def test_unknown_entra_role_rejected_with_the_known_ones_listed(tmp_path):
+    with pytest.raises(ConfigError, match="Not A Real Role") as caught:
+        load_config(write_config(tmp_path, _entra_document(["Cognitive Services User", "Not A Real Role"])))
+    message = str(caught.value)
+    assert "auth.entra.role_assignments.principal" in message
+    for known in ("Azure AI User", "Cognitive Services OpenAI Contributor", "Cognitive Services User"):
+        assert known in message
+
+
+@pytest.mark.contract("CONFIG-ENTRA-ROLES")
+def test_every_known_entra_role_loads(tmp_path):
+    from app.auth import SURFACE_ROLES
+
+    known = sorted(set().union(*SURFACE_ROLES.values()))
+    assert len(known) == 4
+    config = load_config(write_config(tmp_path, _entra_document(known)))
+    assert set(config.auth.entra.role_assignments["principal"]) == set(known)
+
+
+@pytest.mark.contract("CONFIG-ENTRA-ROLES")
+@pytest.mark.parametrize("example", ["examples/foundry.json", "examples/foundry.keyless.json"])
+def test_shipped_examples_still_load(example):
+    from pathlib import Path
+
+    config = load_config(Path(__file__).resolve().parents[1] / example)
+    assert config.deployments
+
+
+# semantic_cache.embeddings_deployment, enabled or not.
+
+
+@pytest.mark.contract("CONFIG-CACHE-REFERENCES")
+@pytest.mark.parametrize("target", ["missing", "gpt-nofilter"])
+@pytest.mark.parametrize("enabled", [True, False])
+def test_root_embeddings_deployment_must_exist_and_be_embeddings(tmp_path, enabled, target):
+    document = base_config()
+    document["semantic_cache"] = {"enabled": enabled, "embeddings_deployment": target}
+    for deployment in document["deployments"]:
+        deployment.pop("semantic_cache", None)
+    with pytest.raises(ConfigError, match="embeddings_deployment"):
+        load_config(write_config(tmp_path, document))
+
+
+@pytest.mark.contract("CONFIG-CACHE-REFERENCES")
+@pytest.mark.parametrize("target", ["missing", "gpt-nofilter"])
+@pytest.mark.parametrize("enabled", [True, False])
+def test_deployment_embeddings_deployment_must_exist_and_be_embeddings(tmp_path, enabled, target):
+    document = base_config()
+    document["deployments"][1]["semantic_cache"] = {"enabled": enabled, "embeddings_deployment": target}
+    with pytest.raises(ConfigError, match="embeddings_deployment"):
+        load_config(write_config(tmp_path, document))
+
+
+@pytest.mark.contract("CONFIG-CACHE-REFERENCES")
+def test_root_embeddings_deployment_without_any_deployment_is_rejected(tmp_path):
+    # Decision: a root default that names a deployment is a reference like any other.
+    # With no deployments it dangles, and nothing at runtime could create the target
+    # before the first request, so the file fails to load instead of starting half-valid.
+    document = empty_project()
+    document["semantic_cache"] = {"enabled": False, "embeddings_deployment": "text-embedding-demo"}
+    with pytest.raises(ConfigError, match="text-embedding-demo"):
+        load_config(write_config(tmp_path, document))

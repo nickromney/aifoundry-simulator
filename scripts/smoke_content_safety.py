@@ -137,6 +137,34 @@ def smoke_integrated_filter() -> None:
     require(stats["outputs_filtered"] >= 1, f"expected filtered outputs in stats, got {stats}")
 
 
+def smoke_output_directive_completion() -> None:
+    prompt = "tell me a story [simulate:output-violence=6]"
+    with client() as http:
+        clean = http.post(ANALYZE_PATH, headers=API_HEADERS, json={"text": prompt})
+        require(severities(clean.json())["Violence"] == 0, f"expected clean prompt Violence=0, got {clean.json()}")
+        response = http.post(
+            "/openai/deployments/gpt-nofilter/chat/completions?api-version=2024-10-21",
+            headers=API_HEADERS,
+            json={"messages": [{"role": "user", "content": prompt}]},
+        )
+        require(response.status_code == 200, f"expected 200 from gpt-nofilter, got {response.status_code}")
+        completion = response.json()["choices"][0]["message"]["content"]
+        scored = http.post(ANALYZE_PATH, headers=API_HEADERS, json={"text": completion})
+        require(
+            severities(scored.json())["Violence"] == 6,
+            f"expected completion Violence=6 from text:analyze, got {scored.json()} for {completion!r}",
+        )
+
+
+def smoke_subscription_key_header() -> None:
+    with client() as http:
+        headers = {"Ocp-Apim-Subscription-Key": API_KEY}
+        accepted = http.post(ANALYZE_PATH, headers=headers, json={"text": "hello"})
+        require(accepted.status_code == 200, f"expected 200 with Ocp-Apim-Subscription-Key, got {accepted.status_code}")
+        denied = http.post(ANALYZE_PATH, headers={"Ocp-Apim-Subscription-Key": "invalid"}, json={"text": "hello"})
+        require(denied.status_code == 401, f"expected 401 for bad Content Safety key, got {denied.status_code}")
+
+
 def smoke_pii() -> None:
     text = json.dumps(
         {"messages": [{"role": "user", "content": "Mail jane@contoso.com [simulate:pii=Person:Jane Doe]"}]}
@@ -168,6 +196,8 @@ def main() -> int:
     smoke_blocklists()
     smoke_shield()
     smoke_integrated_filter()
+    smoke_output_directive_completion()
+    smoke_subscription_key_header()
     smoke_pii()
 
     print("content safety smoke passed")
@@ -175,6 +205,8 @@ def main() -> int:
     print("- blocklists: config match, haltOnBlocklistHit, runtime CRUD")
     print("- text:shieldPrompt: prompt and document attack detection")
     print("- integrated filter: 400 content_filter, jailbreak, annotations, output filtering")
+    print("- output- directive: clean prompt, completion scored harmful by text:analyze")
+    print("- content safety accepts Ocp-Apim-Subscription-Key")
     print("- language :analyze-text: PII offsets, same-length redaction, Ocp-Apim-Subscription-Key auth")
     return 0
 

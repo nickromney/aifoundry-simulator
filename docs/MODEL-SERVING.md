@@ -65,8 +65,12 @@ The following are not implemented and therefore return a structured
 - durable response storage and cross-instance state.
 
 On Model Inference routes, the `extra-parameters` request header accepts
-`error` (default) and `drop`. `pass-through` is rejected because there is no
-remote model adapter to receive an unknown parameter. The Model Inference
+`error` (default) and `drop`. `pass-through` is rejected for that header only:
+it means forwarding an unknown parameter to a model, and the local engine has
+nowhere to forward it. That is a statement about this one header, not a
+decision about real models. Whether the simulator should ever call one is an
+open, unaccepted question, written up as the proposed
+[ADR 0003](adr/0003-optional-remote-model-adapter.md). The Model Inference
 validation envelope is distinct from OpenAI's `{"error": ...}` envelope and
 reports `status`, `code`, `detail.loc`, and `detail.input`.
 

@@ -267,9 +267,12 @@ def test_content_filter_write_validates_references(client):
     bad_level = client.put(f"{M}/content-filters/x", json={"categories": {"hate": "max"}}, headers=ADMIN_HEADERS)
     assert bad_level.status_code == 422
 
-    in_use = client.delete(f"{M}/content-filters/default", headers=ADMIN_HEADERS)
+    # `default` is built in and has its own refusal; use a custom filter that is in use.
+    client.put(f"{M}/content-filters/custom", json={}, headers=ADMIN_HEADERS)
+    client.put(f"{M}/deployments/uses-custom", json={"model": "m", "content_filter": "custom"}, headers=ADMIN_HEADERS)
+    in_use = client.delete(f"{M}/content-filters/custom", headers=ADMIN_HEADERS)
     assert in_use.status_code == 409
-    assert "gpt-demo" in in_use.json()["error"]["message"]
+    assert "uses-custom" in in_use.json()["error"]["message"]
 
 
 @pytest.mark.contract("MGMT-CONTENT-FILTER-WRITE")
@@ -333,3 +336,116 @@ def test_writes_are_per_app_instance(make_client):
     second = make_client(base_config())
     assert first.put(f"{M}/deployments/only-here", json={"model": "m"}, headers=ADMIN_HEADERS).status_code == 201
     assert second.get(f"{M}/deployments/only-here", headers=ADMIN_HEADERS).status_code == 404
+
+
+# The built-in `default` content filter.
+
+
+@pytest.mark.contract("MGMT-DEFAULT-FILTER")
+def test_built_in_default_filter_cannot_be_deleted(make_client):
+    document = base_config()
+    # No deployment uses `default`, so the refusal is not about a reference.
+    for deployment in document["deployments"]:
+        deployment["content_filter"] = None
+    client = make_client(document)
+
+    refused = client.delete(f"{M}/content-filters/default", headers=ADMIN_HEADERS)
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "Conflict"
+    message = refused.json()["error"]["message"]
+    assert "built in" in message and "PUT" in message
+    assert client.get(f"{M}/content-filters/default", headers=ADMIN_HEADERS).status_code == 200
+    assert "default" in client.get(f"{M}/status", headers=ADMIN_HEADERS).json()["content_filters"]
+
+
+@pytest.mark.contract("MGMT-DEFAULT-FILTER")
+def test_default_filter_can_be_replaced_and_omitting_content_filter_still_works(client):
+    replaced = client.put(
+        f"{M}/content-filters/default",
+        json={"categories": {"violence": "high"}, "blocklists": []},
+        headers=ADMIN_HEADERS,
+    )
+    assert replaced.status_code == 200
+    assert replaced.json()["categories"]["violence"] == "high"
+    assert client.delete(f"{M}/content-filters/default", headers=ADMIN_HEADERS).status_code == 409
+
+    created = client.put(f"{M}/deployments/no-filter-field", json={"model": "m"}, headers=ADMIN_HEADERS)
+    assert created.status_code == 201
+    assert created.json()["content_filter"] == "default"
+
+
+# Who references what: one answer, used by every conflict message.
+
+
+@pytest.mark.contract("MGMT-REFERENCE-CONFLICTS")
+def test_deleting_a_cache_embeddings_deployment_names_the_deployments_using_it(client):
+    refused = client.delete(f"{M}/deployments/text-embedding-demo", headers=ADMIN_HEADERS)
+    assert refused.status_code == 409
+    message = refused.json()["error"]["message"]
+    assert "text-embedding-demo" in message
+    # gpt-nofilter has the cache disabled but still names the target (inherited from the root).
+    assert "is used by deployment(s) ['gpt-demo', 'gpt-nofilter'] and by the root semantic_cache defaults" in message
+    assert "must reference an embeddings deployment" not in message
+    assert client.get(f"{M}/deployments/text-embedding-demo", headers=ADMIN_HEADERS).status_code == 200
+
+
+@pytest.mark.contract("MGMT-REFERENCE-CONFLICTS")
+def test_conflict_messages_share_one_style(client):
+    # `default` is built in, so use a custom filter that a deployment references.
+    client.put(f"{M}/content-filters/strict", json={}, headers=ADMIN_HEADERS)
+    client.put(f"{M}/deployments/uses-strict", json={"model": "m", "content_filter": "strict"}, headers=ADMIN_HEADERS)
+    filter_refused = client.delete(f"{M}/content-filters/strict", headers=ADMIN_HEADERS)
+    assert (
+        filter_refused.json()["error"]["message"] == "Content filter 'strict' is used by deployment(s) ['uses-strict']."
+    )
+    blocklist_refused = client.delete(f"{M}/blocklists/demo-blocklist", headers=ADMIN_HEADERS)
+    assert blocklist_refused.json()["error"]["message"] == (
+        "Blocklist 'demo-blocklist' is used by content filter(s) ['default']."
+    )
+
+
+@pytest.mark.contract("MGMT-REFERENCE-CONFLICTS")
+def test_root_cache_default_names_its_embeddings_deployment(client):
+    # Remove the only chat deployment that uses the cache; the root defaults still name the target.
+    assert client.delete(f"{M}/deployments/gpt-demo", headers=ADMIN_HEADERS).status_code == 204
+    refused = client.delete(f"{M}/deployments/text-embedding-demo", headers=ADMIN_HEADERS)
+    assert refused.status_code == 409
+    assert "root semantic_cache" in refused.json()["error"]["message"]
+
+
+# A dangling embeddings_deployment is refused whether or not the cache is enabled.
+
+
+@pytest.mark.contract("MGMT-REFERENCE-CONFLICTS")
+@pytest.mark.parametrize("enabled", [True, False])
+def test_dangling_embeddings_deployment_is_refused_on_write(client, enabled):
+    for target in ("missing", "gpt-nofilter"):
+        response = client.put(
+            f"{M}/deployments/x",
+            json={"model": "m", "semantic_cache": {"enabled": enabled, "embeddings_deployment": target}},
+            headers=ADMIN_HEADERS,
+        )
+        assert response.status_code == 422, (enabled, target, response.text)
+        assert "embeddings_deployment" in response.json()["error"]["message"]
+    assert client.get(f"{M}/deployments/x", headers=ADMIN_HEADERS).status_code == 404
+
+
+@pytest.mark.contract("MGMT-REFERENCE-CONFLICTS")
+def test_a_deployment_naming_itself_can_still_be_deleted(client):
+    body = {"model": "m", "kind": "embeddings", "semantic_cache": {"enabled": False, "embeddings_deployment": "e2"}}
+    assert client.put(f"{M}/deployments/e2", json=body, headers=ADMIN_HEADERS).status_code == 201
+    assert client.delete(f"{M}/deployments/e2", headers=ADMIN_HEADERS).status_code == 204
+
+
+@pytest.mark.contract("MGMT-REFERENCE-CONFLICTS")
+def test_disabled_cache_still_pins_its_embeddings_deployment(client):
+    client.put(f"{M}/deployments/emb2", json={"model": "e", "kind": "embeddings"}, headers=ADMIN_HEADERS)
+    created = client.put(
+        f"{M}/deployments/chat2",
+        json={"model": "m", "semantic_cache": {"enabled": False, "embeddings_deployment": "emb2"}},
+        headers=ADMIN_HEADERS,
+    )
+    assert created.status_code == 201
+    refused = client.delete(f"{M}/deployments/emb2", headers=ADMIN_HEADERS)
+    assert refused.status_code == 409
+    assert "is used by deployment(s) ['chat2']" in refused.json()["error"]["message"]

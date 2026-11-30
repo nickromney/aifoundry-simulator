@@ -52,6 +52,27 @@ DEFAULT_LEXICONS: dict[str, dict[int, tuple[str, ...]]] = {
 }
 
 
+# Built-in Azure roles whose data actions cover each surface. Inference roles
+# follow the Azure OpenAI RBAC guidance
+# (https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/role-based-access-control)
+# plus the broader Cognitive Services User and Foundry's Azure AI User roles.
+# Role assignment here is a flat per-resource map: no scope inheritance.
+SURFACE_ROLES: dict[str, frozenset[str]] = {
+    "inference": frozenset(
+        {
+            "Cognitive Services OpenAI User",
+            "Cognitive Services OpenAI Contributor",
+            "Cognitive Services User",
+            "Azure AI User",
+        }
+    ),
+    "content_safety": frozenset({"Cognitive Services User"}),
+    "language": frozenset({"Cognitive Services User"}),
+}
+
+KNOWN_ENTRA_ROLES = tuple(sorted(set().union(*SURFACE_ROLES.values())))
+
+
 class ConfigError(ValueError):
     """Raised when the config document is structurally invalid."""
 
@@ -381,7 +402,14 @@ def _parse_entra(raw: Any) -> EntraSettings:
     assignments: dict[str, tuple[str, ...]] = {}
     for principal, roles in assignments_raw.items():
         _require(principal != "", "auth.entra.role_assignments keys must be non-empty principal ids")
-        assignments[principal] = _string_list(roles, f"auth.entra.role_assignments.{principal}")
+        listed = _string_list(roles, f"auth.entra.role_assignments.{principal}")
+        unknown_roles = sorted(set(listed) - set(KNOWN_ENTRA_ROLES))
+        _require(
+            not unknown_roles,
+            f"auth.entra.role_assignments.{principal}: unknown role(s) {unknown_roles}; "
+            f"known roles are {list(KNOWN_ENTRA_ROLES)}",
+        )
+        assignments[principal] = listed
     ttl = raw.get("jwks_cache_ttl_seconds", 300)
     _require(
         isinstance(ttl, int) and not isinstance(ttl, bool) and ttl >= 0,
@@ -457,10 +485,9 @@ def load_config(path: str | Path | None = None) -> FoundryConfig:
         cache_defaults = _parse_semantic_cache(document["semantic_cache"], context="root", defaults=cache_defaults)
 
     deployments_raw = document.get("deployments", [])
-    _require(
-        isinstance(deployments_raw, list) and len(deployments_raw) > 0,
-        "deployments must be a non-empty list",
-    )
+    # An empty or absent list is valid: the management API can delete every
+    # deployment, so a config file can start from none.
+    _require(isinstance(deployments_raw, list), "deployments must be a list")
     deployments: dict[str, Deployment] = {}
     for index, raw in enumerate(deployments_raw):
         deployment = parse_deployment(raw, f"deployments[{index}]", cache_defaults)
@@ -508,8 +535,25 @@ def load_config(path: str | Path | None = None) -> FoundryConfig:
     return config
 
 
+def _check_embeddings_target(config: FoundryConfig, target: str, owner: str) -> None:
+    embeddings = config.deployments.get(target)
+    _require(
+        embeddings is not None and embeddings.kind == "embeddings",
+        f"{owner}: semantic_cache.embeddings_deployment '{target}' must reference an embeddings deployment",
+    )
+
+
 def validate_references(config: FoundryConfig) -> None:
-    """Check cross-resource references; startup and runtime writes share it."""
+    """Check cross-resource references; startup and runtime writes share it.
+
+    A set ``semantic_cache.embeddings_deployment`` must name an existing
+    embeddings deployment whether or not the cache is enabled, at the root
+    and on every deployment. A root default that names one therefore needs
+    that deployment to exist even when no deployment is configured.
+    """
+    root_target = config.semantic_cache.embeddings_deployment
+    if root_target is not None:
+        _check_embeddings_target(config, root_target, "root semantic_cache")
     for deployment in config.deployments.values():
         if deployment.content_filter is not None:
             _require(
@@ -523,15 +567,38 @@ def validate_references(config: FoundryConfig) -> None:
                 f"deployment '{deployment.name}' enables semantic_cache but no embeddings_deployment is set "
                 "(set semantic_cache.embeddings_deployment at the root or on the deployment)",
             )
-            embeddings = config.deployments.get(cache.embeddings_deployment or "")
-            _require(
-                embeddings is not None and embeddings.kind == "embeddings",
-                f"semantic_cache.embeddings_deployment '{cache.embeddings_deployment}' must reference an "
-                "embeddings deployment",
-            )
+        if cache.embeddings_deployment is not None:
+            _check_embeddings_target(config, cache.embeddings_deployment, f"deployment '{deployment.name}'")
     for policy in config.content_filters.values():
         for blocklist_name in policy.blocklists:
             _require(
                 blocklist_name in config.blocklists,
                 f"content filter '{policy.name}' references unknown blocklist '{blocklist_name}'",
             )
+
+
+def referrers(config: FoundryConfig, kind: str, name: str) -> list[str]:
+    """Who references a resource: the one answer every conflict message uses.
+
+    ``kind`` is ``deployment`` (used by deployments whose semantic cache names
+    it as embeddings deployment, and by the root defaults), ``content_filter``
+    (used by deployments) or ``blocklist`` (used by content filters). The
+    result is sorted names; the root semantic_cache defaults appear as
+    ``"root semantic_cache"``.
+    """
+    if kind == "content_filter":
+        return sorted(d.name for d in config.deployments.values() if d.content_filter == name)
+    if kind == "blocklist":
+        return sorted(p.name for p in config.content_filters.values() if name in p.blocklists)
+    if kind == "deployment":
+        users = [
+            d.name
+            for d in config.deployments.values()
+            if d.name != name  # a deployment naming itself does not block its own deletion
+            and d.semantic_cache is not None
+            and d.semantic_cache.embeddings_deployment == name
+        ]
+        if config.semantic_cache.embeddings_deployment == name:
+            users.append("root semantic_cache")
+        return sorted(set(users))
+    raise ValueError(f"unknown resource kind '{kind}'")

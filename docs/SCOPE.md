@@ -31,7 +31,11 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   error envelopes, `DeploymentNotFound`, `model_not_found`,
   `MissingApiVersionParameter`
 - Content Safety service surface (2024-09-01 shapes): `text:analyze`,
-  `text:shieldPrompt`, text blocklist CRUD and matching
+  `text:shieldPrompt`, text blocklist CRUD and matching; keys in
+  `Ocp-Apim-Subscription-Key` or `api-key`; documented blocklist limits
+  (100 items per request, 64-character name, 128-character item text,
+  1,024-character description, 64-character item id) on the data plane,
+  with the violation error code adapted rather than Azure-verified
 - Azure AI Language PII entity recognition: `POST /language/:analyze-text`
   (`2026-05-01`, `2025-11-15-preview`) with `piiCategories`,
   `characterMask`/`entityMask`/`noMask` redaction policies, the 5-document
@@ -61,6 +65,36 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   rules ([ADR 0002](adr/0002-runtime-writable-management-resources.md)).
   The config file sets the starting state; writes are process-local and lost
   on restart
+- A project may declare zero, one or several of each resource, and the config
+  file and the management API agree on what is valid:
+  - `deployments` may be empty or absent (the API can delete down to zero).
+    With none, `/foundry/health`, `/foundry/startup`, the root hint and the
+    management status and lists still answer; `/openai/v1/models` is an empty
+    list; chat and embeddings on any deployment name return 404
+    `DeploymentNotFound`, and a `model`-less or unknown-`model` body returns a
+    4xx; Content Safety and Language still answer 200
+  - The built-in `default` content filter is injected at load, and a
+    deployment that omits `content_filter` uses it. `DELETE
+    content-filters/default` returns 409 (PUT replaces its settings)
+  - A set `semantic_cache.embeddings_deployment` must name an existing
+    embeddings deployment whether or not the cache is enabled, at the root and
+    per deployment, at load and on every write. A root default that names one
+    needs it to exist, so a config with no deployments cannot also name a root
+    embeddings deployment, and the deployment a root default names cannot be
+    deleted at runtime. Delete conflicts name the users: `... is used by
+    deployment(s) [...]`
+  - `auth.entra.role_assignments` accept only the roles the simulator
+    recognises (Cognitive Services OpenAI User, Cognitive Services OpenAI
+    Contributor, Cognitive Services User, Azure AI User); an unknown role
+    fails the load and the message lists the known ones
+- Names that arrive inside a request are checked when the request is served,
+  not when config or management resources are written: `blocklistNames` in a
+  `text:analyze` body (404 `NotFound` for an unknown list), the deployment name
+  in an `/openai/deployments/{name}/...` path (404 `DeploymentNotFound`, 400
+  for a deployment of the wrong kind), and `model` in `/openai/v1` and
+  `/models` bodies (404 `model_not_found`, 400 for the wrong kind). A
+  deployment deleted at runtime therefore stops serving at once, with no
+  other resource noticing
 - A Terraform/OpenTofu provider over those resources, built from this
   checkout ([terraform-provider-foundrysim](../terraform-provider-foundrysim/README.md))
 
@@ -81,13 +115,24 @@ observation, with no new HTTP surface or hosted-agent capability. See the
   into a quality or randomness benchmark
 - Content safety verdicts come from simulation triggers, configurable
   lexicons, and jailbreak pattern heuristics (see
-  [CONTENT-SAFETY.md](CONTENT-SAFETY.md)); severity quality is not simulated
+  [CONTENT-SAFETY.md](CONTENT-SAFETY.md)); severity quality is not simulated.
+  `[simulate:output-<category>=n]` is honoured only by the integrated output
+  filter; the simulated model rewrites it to the prompt-side form in the
+  completion it echoes, so a clean prompt yields a completion any analyzer
+  scores as harmful. `output-jailbreak` is ignored
 - PII entities come from regex detectors (Email, PhoneNumber, Luhn-checked
   CreditCardNumber, USSocialSecurityNumber, UKNationalInsuranceNumber,
   IPv4 IPAddress) and `[simulate:pii=Person:<name>]` triggers; offsets count
   code points rather than Azure's default text elements (see [PII.md](PII.md))
 - `EightSeverityLevels` output returns the same 0–7 value the trigger or
   lexicon produced; lexicon bands only emit 2/4/6
+- Gateway pairing (`PAIRING-APIM-FRAGMENTS`): `tests/test_gateway_pairing_contract.py`
+  pins the service-side values the sibling's `core-pii` and `core-content-safety`
+  fragment smoke depends on (deployment `gpt-nofilter`, demo key, echo text,
+  `system_fingerprint`, Violence 4/6 for the directives, Prompt Shields,
+  asterisk redaction). It does not run the gateway; the fragments and their
+  smoke are owned by the sibling (open pull request
+  https://github.com/nickromney/apim-simulator/pull/109)
 
 ## Deferred
 

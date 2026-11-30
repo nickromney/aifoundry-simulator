@@ -27,6 +27,7 @@ from app.config import (
     parse_blocklist_item,
     parse_content_filter,
     parse_deployment,
+    referrers,
     validate_references,
 )
 from app.state import AppState
@@ -34,6 +35,7 @@ from app.state import AppState
 DEPLOYMENT_FIELDS = frozenset({"model", "kind", "content_filter", "latency_ms", "dimensions", "semantic_cache"})
 CONTENT_FILTER_FIELDS = frozenset({"categories", "prompt_shield", "blocklists", "output_filter"})
 BLOCKLIST_FIELDS = frozenset({"description"})
+BUILT_IN_FILTER = "default"
 BLOCKLIST_ITEM_FIELDS = frozenset({"text", "is_regex", "description"})
 
 
@@ -79,6 +81,22 @@ def _validated(candidate: FoundryConfig, *, status: int) -> None:
         validate_references(candidate)
     except ConfigError as exc:
         raise ManagementError(status, "Conflict" if status == 409 else "InvalidReference", str(exc)) from exc
+
+
+ROOT_CACHE = "root semantic_cache"
+
+
+def _refuse_if_in_use(config: FoundryConfig, kind: str, label: str, user_label: str, name: str) -> None:
+    """409 with the same wording for every resource kind: '<label> is used by <user_label>(s) [...]'."""
+    users = referrers(config, kind, name)
+    names = [user for user in users if user != ROOT_CACHE]
+    parts = []
+    if names:
+        parts.append(f"{user_label}(s) {names}")
+    if ROOT_CACHE in users:
+        parts.append("the root semantic_cache defaults")
+    if parts:
+        raise ManagementError(409, "Conflict", f"{label} '{name}' is used by {' and by '.join(parts)}.")
 
 
 def _parse(parser: Any, *args: Any, **kwargs: Any) -> Any:
@@ -155,6 +173,7 @@ def put_deployment(state: AppState, name: str, body: Any) -> tuple[int, dict[str
 def delete_deployment(state: AppState, name: str) -> None:
     if name not in state.config.deployments:
         raise _not_found("Deployment", name)
+    _refuse_if_in_use(state.config, "deployment", "Deployment", "deployment", name)
     deployments = {key: value for key, value in state.config.deployments.items() if key != name}
     _validated(dataclasses.replace(state.config, deployments=deployments), status=409)
     del state.config.deployments[name]
@@ -187,9 +206,14 @@ def put_content_filter(state: AppState, name: str, body: Any) -> tuple[int, dict
 def delete_content_filter(state: AppState, name: str) -> None:
     if name not in state.config.content_filters:
         raise _not_found("Content filter", name)
-    users = sorted(d.name for d in state.config.deployments.values() if d.content_filter == name)
-    if users:
-        raise ManagementError(409, "Conflict", f"Content filter '{name}' is used by deployment(s) {users}.")
+    if name == BUILT_IN_FILTER:
+        raise ManagementError(
+            409,
+            "Conflict",
+            f"Content filter '{name}' is built in: a deployment that omits content_filter uses it, "
+            "so it cannot be deleted. PUT it to replace its settings.",
+        )
+    _refuse_if_in_use(state.config, "content_filter", "Content filter", "deployment", name)
     del state.config.content_filters[name]
 
 
@@ -221,9 +245,7 @@ def put_blocklist(state: AppState, name: str, body: Any) -> tuple[int, dict[str,
 def delete_blocklist(state: AppState, name: str) -> None:
     if name not in state.blocklists:
         raise _not_found("Blocklist", name)
-    users = sorted(p.name for p in state.config.content_filters.values() if name in p.blocklists)
-    if users:
-        raise ManagementError(409, "Conflict", f"Blocklist '{name}' is used by content filter(s) {users}.")
+    _refuse_if_in_use(state.config, "blocklist", "Blocklist", "content filter", name)
     del state.blocklists[name]
 
 

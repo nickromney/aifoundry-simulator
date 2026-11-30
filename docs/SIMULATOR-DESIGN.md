@@ -144,7 +144,7 @@ warmups deliberately, and use fresh result files per condition.
 
 ## Sources and deferred work
 
-Source checkout: `../apim-simulator` at `3adc88e`, inspected read-only. Relevant evidence:
+Source: [apim-simulator at `3adc88e`](https://github.com/nickromney/apim-simulator/tree/3adc88e47c3d5f788179defef5564ac25b6d0769), inspected read-only. Relevant evidence:
 
 - `docs/portal-ui-pass.md`, `docs/OPERATOR-CONSOLE.md`, `ui/src/styles.css`:
   final visual shell, credential handling, authoring and browser regressions.
@@ -159,6 +159,12 @@ Current Foundry mapping is grounded in `app/main.py`, `app/state.py`,
 Keep this document self-contained; the sibling checkout is evidence, not a
 runtime dependency. Browser UI, persistent blocklist/Responses storage,
 shared worker state and deployment editing require separately scoped
-implementation and contracts. APIM's deferred semantic-cache and content-safety
-policies remain deferred until gateway implementations are explicitly verified;
-service-side endpoints do not implement those gateway policies by themselves.
+implementation and contracts. Service-side endpoints do not implement the
+gateway's `llm-semantic-cache-*` and `llm-content-safety` policies by
+themselves. Update 2026-11-30: the sibling now documents those policies as
+implemented and adapted ([capability matrix](https://github.com/nickromney/apim-simulator/blob/main/docs/CAPABILITY-MATRIX.md)),
+and its fragment pairing against this simulator is in the open
+[pull request 109](https://github.com/nickromney/apim-simulator/pull/109); this
+repo pins the service-side values it relies on in
+`tests/test_gateway_pairing_contract.py`. Gateway-side behaviour is verified by
+the sibling, not here.

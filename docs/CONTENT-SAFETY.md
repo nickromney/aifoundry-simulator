@@ -52,11 +52,33 @@ Embed a trigger anywhere in the text to force an exact verdict:
 | `[simulate:hate=6]` | Hate severity 6 (prompt side) |
 | `[simulate:violence=4]`, `[simulate:sexual=2]`, `[simulate:selfharm=6]` | per-category severities 0–7 |
 | `[simulate:jailbreak]` | Prompt Shields attack detected |
-| `[simulate:output-violence=6]` | severity applied to the *completion*, so you can exercise output filtering and `finish_reason: "content_filter"` |
+| `[simulate:output-violence=6]` | a *completion-side* directive: the prompt stays clean, the completion is harmful (see below) |
+| `[simulate:output-jailbreak]` | ignored: jailbreak has no output-side meaning, so it never blocks a prompt or trips `text:shieldPrompt` |
 
 This is how tests, demos, and gateway policies exercise every branch
 without offensive content in prompts or in this repository. Set
 `content_safety.simulation_triggers: false` in the config to turn them off.
+
+**What `output-` does.** `text:analyze` never honours `output-` directives
+directly: a gateway sends the prompt to `text:analyze` too, and honouring
+them there would flag the clean prompt. Instead the simulated model rewrites
+each echoed `[simulate:output-<category>=n]` to the prompt-side form
+`[simulate:<category>=n]` (severity, and the default of 6, preserved) in the
+completion it returns, for chat completions and Responses, streaming or not.
+So with a clean prompt:
+
+- the prompt scores 0 in `text:analyze`, and is not blocked;
+- on a deployment with no content filter, the completion is returned with
+  HTTP 200, and `text:analyze` of that completion scores the severity you
+  asked for, which is what a gateway's outbound `llm-content-safety` pass
+  sees;
+- on a deployment with an output filter, the integrated filter still empties
+  the completion and sets `finish_reason: "content_filter"` (such responses
+  are never cached).
+
+The rewrite is applied whether or not `simulation_triggers` is enabled (the
+engine does not read that setting); with triggers disabled the rewritten
+text is inert, so nothing scores as harmful.
 
 ### 2. Lexicons (the demonstrative tool)
 
@@ -133,6 +155,26 @@ curl -s -X POST "http://localhost:8020/contentsafety/text/blocklists/my-list:add
   -H "api-key: local-foundry-key-alpha" -H "content-type: application/json" \
   -d '{"blocklistItems":[{"text":"forbidden-term"}]}'
 ```
+
+Every `/contentsafety/` route accepts the key in `Ocp-Apim-Subscription-Key`
+(the header Microsoft's reference lists for the API key scheme), `api-key`,
+or `Authorization: Bearer`.
+
+Data-plane limits from Microsoft's 2024-09-01 reference are enforced on
+`PATCH /text/blocklists/{name}` and `:addOrUpdateBlocklistItems`, returning
+400 `InvalidRequestBody`:
+
+| Field | Limit |
+| --- | --- |
+| items per `addOrUpdateBlocklistItems` request | 100 |
+| `blocklistName` | 64 characters, `[0-9A-Za-z._~-]` only |
+| item `text` | 128 characters (Unicode code points) |
+| `description` (blocklist and item) | 1,024 characters |
+| `blocklistItemId` | 64 characters |
+
+The limits are documented by Microsoft; the exact Azure error code and
+message for a violation were not verified, so that part is adapted. Config-file
+and management-API-created blocklists are not held to these limits.
 
 Runtime blocklist state is in-memory; deleting a blocklist the loaded
 config's filter policies reference returns 409 (edit the config instead).
