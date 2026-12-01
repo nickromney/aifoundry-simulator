@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import pytest
 
 import app.semantic_cache as semantic_cache_module
@@ -20,6 +22,21 @@ def test_miss_then_hit(client):
     assert "age" in second.headers
     # the cached payload is returned verbatim: same completion id proves the hit
     assert second.json()["id"] == first.json()["id"]
+
+
+@pytest.mark.contract("SEMCACHE-THRESHOLD")
+def test_lookup_at_exact_dot_product_threshold():
+    stored = embed_text("catalog item 0 details")
+    query = embed_text("catalog item 54 details")
+    # Rounding each product before summing matters at this pair's threshold.
+    threshold = 1.0 - sum(a * b for a, b in zip(query, stored, strict=True))
+    cache = SemanticCache()
+    cache.store("part", stored, "stored", {}, ttl_seconds=60, max_entries=1)
+
+    below = math.nextafter(threshold, -math.inf)
+    assert cache.lookup("part", query, score_threshold=below, ttl_seconds=60, prompt_text="query") is None
+    hit = cache.lookup("part", query, score_threshold=threshold, ttl_seconds=60, prompt_text="query")
+    assert hit is not None and hit.distance == threshold
 
 
 @pytest.mark.contract("SEMCACHE-THRESHOLD")
