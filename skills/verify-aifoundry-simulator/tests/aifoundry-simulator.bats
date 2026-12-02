@@ -26,6 +26,13 @@ case "$1 $2" in
   "compose ls") fake compose-ls '[]' ;;
   "ps --filter") fake owner '' ;;
   "port "*) fake binding '127.0.0.1:8120' ;;
+  "compose -p")
+    case "$4" in
+      up) exit 0 ;;
+      logs) echo "compose logs diagnostic"; [ ! -e "$BATS_TEST_TMPDIR/fail-logs" ] ;;
+      down) if [ -e "$BATS_TEST_TMPDIR/fail-down" ]; then echo "down failed diagnostic"; exit 65; fi; echo "down succeeded" ;;
+      *) exit 99 ;;
+    esac ;;
   *) exit 99 ;;
 esac
 FAKE
@@ -152,7 +159,12 @@ for a in "$@"; do
   prev="$a"
 done
 body='{"status":"ok"}'
-if [ -n "$hdr" ]; then
+if [ -n "$hdr" ] && [ "${FAKE_VERIFY_SUCCESS:-0}" = 1 ]; then
+  count_file="$BATS_TEST_TMPDIR/request-count"
+  count=$(cat "$count_file" 2>/dev/null || echo 0)
+  count=$((count + 1)); echo "$count" > "$count_file"
+  if [ "$count" -eq 1 ]; then printf 'x-semantic-cache: miss\r\n' > "$hdr"; else printf 'x-semantic-cache: hit\r\n' > "$hdr"; fi
+elif [ -n "$hdr" ]; then
   if [ -e "$BATS_TEST_TMPDIR/fake-headers" ]; then cat "$BATS_TEST_TMPDIR/fake-headers"; else printf 'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n'; fi > "$hdr"
 fi
 if [ -n "$out" ]; then printf '%s' "$body" > "$out"; fi
@@ -170,6 +182,9 @@ fake_uv() {
   cat > "$BATS_TEST_TMPDIR/fakebin/uv" <<'FAKE'
 #!/bin/bash
 echo "$*" >> "$BATS_TEST_TMPDIR/uv-calls.txt"
+if [ "${FAKE_VERIFY_SUCCESS:-0}" = 1 ] && [[ "$*" == *cache-stats* ]]; then
+  printf '{"hits": 1,\n"misses": 1,\n}'
+fi
 if [ -n "${FAKE_UV_FAIL:-}" ] && [[ "$*" == *"$FAKE_UV_FAIL"* ]]; then exit 5; fi
 exit "${FAKE_UV_RC:-0}"
 FAKE
@@ -202,7 +217,7 @@ FAKE
 
 # Equivalent mutants (accepted): `return 0` after vk_fail in cmd_doctor's guards is unreachable,
 # because vk_fail returns 1 and set -e exits first. `grep ... && true` (cmd_request) and the
-# `compose logs/down ... && true` and `rmdir ... && true` forms (cmd_cleanup) fail without errexit
+# `compose logs ... && true` and `rmdir ... && true` forms (cmd_cleanup) fail without errexit
 # (the failing command is not the last one of the && list), matching the `|| true` originals.
 @test "request with no extra headers records the status, the request line and the evidence" {
   fake_docker
@@ -286,13 +301,61 @@ FAKE
   [[ "$output" == *"stopped run=app-run project=aifoundry-simulator-verify"* ]]
 }
 
-@test "cleanup still succeeds when compose logs and down fail" {
+@test "failed cleanup retains ownership and state for a successful retry" {
   fake_docker
   fake_launched_run
+  mkdir -p "$VERIFY_BASE_DIR/.verify-kit-owners/$VERIFY_RUN_ID"
+  echo "$VERIFY_RUN_ID" > "$VERIFY_BASE_DIR/current"
+  touch "$BATS_TEST_TMPDIR/fail-down"
+  run_control --execute cleanup
+  [ "$status" -eq 65 ]
+  [[ "$output" == *"compose down failed"* ]]
+  [ -d "$VERIFY_BASE_DIR/$VERIFY_RUN_ID/state" ]
+  [ -d "$VERIFY_BASE_DIR/.verify-kit-owners/$VERIFY_RUN_ID" ]
+  [ "$(cat "$VERIFY_BASE_DIR/current")" = "$VERIFY_RUN_ID" ]
+  grep -q 'down failed diagnostic' "$VERIFY_EVIDENCE_ROOT/$VERIFY_RUN_ID/evidence/down.log"
+  rm "$BATS_TEST_TMPDIR/fail-down"
   run_control --execute cleanup
   [ "$status" -eq 0 ]
-  [[ "$output" == *"stopped run=app-run"* ]]
-  [ -f "$VERIFY_EVIDENCE_ROOT/$VERIFY_RUN_ID/evidence/down.log" ]
+  [ ! -e "$VERIFY_BASE_DIR/$VERIFY_RUN_ID/state" ]
+  [ ! -e "$VERIFY_BASE_DIR/.verify-kit-owners/$VERIFY_RUN_ID" ]
+  [ ! -e "$VERIFY_BASE_DIR/current" ]
+  grep -q 'down failed diagnostic' "$VERIFY_EVIDENCE_ROOT/$VERIFY_RUN_ID/evidence/down.log"
+  grep -q 'down succeeded' "$VERIFY_EVIDENCE_ROOT/$VERIFY_RUN_ID/evidence/down.log"
+}
+
+@test "cleanup succeeds when only compose logs fail" {
+  fake_docker
+  fake_launched_run
+  touch "$BATS_TEST_TMPDIR/fail-logs"
+  run_control --execute cleanup
+  [ "$status" -eq 0 ]
+  [ ! -e "$VERIFY_BASE_DIR/$VERIFY_RUN_ID/state" ]
+  grep -q 'compose logs diagnostic' "$VERIFY_EVIDENCE_ROOT/$VERIFY_RUN_ID/evidence/compose.log"
+}
+
+@test "verify retains its claim when teardown fails and cleanup can retry" {
+  fake_docker
+  fake_curl
+  set_fake owner "aifoundry-simulator-verify-aifoundry-simulator-1"
+  fake_uv
+  touch "$BATS_TEST_TMPDIR/fail-down"
+  export FAKE_VERIFY_SUCCESS=1
+  run_control --execute verify
+  [ "$status" -eq 65 ]
+  [[ "$output" == *"VERIFY FAIL"* ]]
+  [[ "$output" != *"VERIFY PASS"* ]]
+  grep -q '"cleanup" : "failed"' "$VERIFY_EVIDENCE_ROOT/$VERIFY_RUN_ID/evidence/run-result.json"
+  grep -q '"result" : "FAIL"' "$VERIFY_EVIDENCE_ROOT/$VERIFY_RUN_ID/evidence/run-result.json"
+  [ -d "$VERIFY_BASE_DIR/$VERIFY_RUN_ID/state" ]
+  [ -d "$VERIFY_BASE_DIR/.verify-kit-owners/$VERIFY_RUN_ID" ]
+  [ "$(cat "$VERIFY_BASE_DIR/current")" = "$VERIFY_RUN_ID" ]
+  grep -q 'down failed diagnostic' "$VERIFY_EVIDENCE_ROOT/$VERIFY_RUN_ID/evidence/down.log"
+  rm "$BATS_TEST_TMPDIR/fail-down"
+  run_control --execute cleanup
+  [ "$status" -eq 0 ]
+  [ ! -e "$VERIFY_BASE_DIR/.verify-kit-owners/$VERIFY_RUN_ID" ]
+  [ ! -e "$VERIFY_BASE_DIR/$VERIFY_RUN_ID/state" ]
 }
 
 @test "shellcheck is clean for the app test file" {

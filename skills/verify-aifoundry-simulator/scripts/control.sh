@@ -174,9 +174,14 @@ cmd_smoke() {
 }
 
 cmd_cleanup() {
+  local rc
   if [ -d "$STATE" ]; then
     compose logs --no-color > "$EVIDENCE/compose.log" 2>&1 || true
-    compose down --remove-orphans > "$EVIDENCE/down.log" 2>&1 || true
+    compose down --remove-orphans >> "$EVIDENCE/down.log" 2>&1 || {
+      rc=$?
+      vk_err "compose down failed (exit $rc); see $EVIDENCE/down.log; retry cleanup for run $VK_RUN_ID"
+      return "$rc"
+    }
   fi
   rm -rf "${STATE:?}"
   rmdir "$VK_BASE_DIR/$VK_RUN_ID" 2>/dev/null || true

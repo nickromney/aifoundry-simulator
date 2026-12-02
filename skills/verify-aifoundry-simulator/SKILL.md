@@ -32,10 +32,10 @@ make verify-test       # shellcheck on the scripts and BATS files, then the cont
 exits non-zero, with `VERIFY FAIL` and no `VERIFY PASS`, on the first failed
 check. Cleanup runs either way, and evidence is kept.
 
-`make verify-test` runs the contract suite (`tests/contract.bats`, 18 cases:
-interface, Bash 3.2, previews, fail-fast writes, shellcheck) and the app suite
-(`tests/aifoundry-simulator.bats`, 10 cases: loopback and ownership checks,
-refusals, and the "docker never called" checks, using a fake docker).
+`make verify-test` runs shellcheck, the shared contract suite in
+`tests/contract.bats` and the simulator tests in `tests/aifoundry-simulator.bats`.
+The simulator tests use a fake Docker command to exercise loopback checks,
+ownership, teardown failures and retries.
 
 ## Interface
 
@@ -130,7 +130,10 @@ C cleanup
 
 Saves the compose logs, then runs `docker compose -p
 aifoundry-simulator-verify down --remove-orphans`. It only does this when the
-run launched. Evidence stays.
+run launched. If Compose down fails, cleanup returns its exit code and retains
+the run state and ownership. Retry with `VERIFY_RUN_ID=<run-id> C cleanup`.
+Each attempt appends its diagnostics to `down.log`. If collecting container
+logs fails, cleanup still attempts teardown.
 
 ## Gotchas
 
