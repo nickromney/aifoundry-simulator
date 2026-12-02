@@ -18,6 +18,8 @@ import hashlib
 import math
 import re
 from functools import lru_cache
+from itertools import starmap
+from operator import mul
 
 _WORD_RE = re.compile(r"[a-z0-9']+")
 _WORD_WEIGHT = 3.0
@@ -64,7 +66,7 @@ def embed_text(text: str, dimensions: int = 256) -> list[float]:
 def cosine_similarity(first: list[float], second: list[float]) -> float:
     if len(first) != len(second):
         raise ValueError("vectors must share dimensions")
-    return sum(a * b for a, b in zip(first, second, strict=True))
+    return sum(starmap(mul, zip(first, second, strict=True)))
 
 
 def cosine_distance(first: list[float], second: list[float]) -> float:

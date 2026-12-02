@@ -93,6 +93,51 @@ Archive all baseline helpers together and use the same harness for both sources.
 Use separate processes for cold measurements and deliberately test cache churn,
 misses and changed dimensions. Never multiply gains from different workloads.
 
+## Semantic cache dot products, 2026-12-01
+
+On macOS arm64 with CPython 3.13.18, 300 lookups against 128 entries of
+256 dimensions evaluated 38,400 dot products. At baseline `f1e8b97`,
+cProfile counted 9,868,800 generator calls. The generator and `sum` took
+2.31 of 2.48 seconds on the miss profile. Replacing that generator with
+`starmap(mul, zip(..., strict=True))` scored 10 (impact 4, confidence 5,
+effort 2). The candidate profile placed `sum`, including consumption of
+the mapped products, first at 0.32 of 0.41 seconds.
+
+| Workload | p50, ms | p95, ms | p99, ms | Lookups/s | Process peak RSS, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hit, baseline | 2.306 | 6.061 | 9.724 | 344 | 34.80 |
+| Hit, candidate | 1.316 | 4.615 | 7.398 | 593 | 34.80 |
+| Miss, baseline | 2.490 | 7.450 | 13.228 | 284 | 34.78 |
+| Miss, candidate | 1.308 | 4.122 | 6.358 | 598 | 35.07 |
+
+Each cell is the median of ten unprofiled process measurements. Run each
+source three times to warm up, then alternate which source runs first in
+each measured pair. Each invocation uses `scripts/benchmark_foundry.py
+--requests 300 --entries 128 --scenario cache-hit` or `cache-miss`.
+Use `--app-root` to select the archived baseline. The request loop excludes
+startup, HTTP and simulated latency. The hit uses an embedded catalog
+prompt. The miss uses a synthetic zero vector to force a full scan.
+The candidate finished the loop sooner in 10/10 hit pairs and 9/10 miss
+pairs. Host load varied enough that separate Hyperfine batches disagreed
+on the hit improvement (701 ms baseline, 1,053 ms candidate for the whole
+process). Use the paired results for this comparison.
+
+Both implementations multiply the same floats individually in the same
+order and pass the products to the same built-in `sum`. Both keep the
+dimension check and strict zip. Cache traversal, first-winner ties and
+threshold comparisons use the same scores. This change uses no random
+state. The committed golden JSON matched byte for byte. A separate check
+against the archived app matched 291 vector pairs, the unequal-dimension
+error and cache decisions on both sides of a threshold.
+`test_lookup_at_exact_dot_product_threshold` exercises the boundary using
+two embedded prompts. On this interpreter, extended-precision
+`math.sumprod` moves that pair across its hit threshold.
+
+The earlier feature-hash optimization also reproduced on its original
+5,000-embedding workload. Median throughput rose from 6,530 to 12,415
+embeddings/s across ten alternating pairs against `4ee7f51`. This comparison
+measures embedding generation separately from cache lookup.
+
 ## Operating context
 
 Use the [agent operating model](AGENT-OPERATING-MODEL.md) to connect this
