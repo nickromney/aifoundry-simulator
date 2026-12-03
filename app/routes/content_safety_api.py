@@ -8,16 +8,15 @@ requirement follow the 2024-09-01 REST surface.
 
 from __future__ import annotations
 
-import re
-import uuid
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
-from app import errors
+from app import blocklists, errors
 from app.auth import authorize
-from app.config import Blocklist, BlocklistItem, referrers
+from app.blocklists import AZURE_LIMITS, BlocklistError, ItemDraft
+from app.config import Blocklist, BlocklistItem
 from app.content_safety import (
     AZURE_CATEGORY_NAMES,
     analyze_text,
@@ -30,16 +29,6 @@ from app.state import AppState
 router = APIRouter(prefix="/contentsafety")
 
 MAX_TEXT_LENGTH = 10_000
-
-# Data-plane blocklist limits from the 2024-09-01 reference for
-# "Text Blocklists - Add Or Update Blocklist Items" / "Create Or Update Text
-# Blocklist". The error code for a violation was not verified against Azure.
-MAX_BLOCKLIST_ITEMS_PER_REQUEST = 100
-MAX_BLOCKLIST_NAME_LENGTH = 64
-MAX_BLOCKLIST_ITEM_TEXT_LENGTH = 128
-MAX_BLOCKLIST_DESCRIPTION_LENGTH = 1024
-MAX_BLOCKLIST_ITEM_ID_LENGTH = 64
-_BLOCKLIST_NAME_RE = re.compile(r"[0-9A-Za-z._~-]+")
 
 
 def _state(request: Request) -> AppState:
@@ -113,18 +102,18 @@ async def analyze(request: Request) -> Response:
     blocklist_names = body.get("blocklistNames", [])
     if not isinstance(blocklist_names, list) or not all(isinstance(item, str) for item in blocklist_names):
         return errors.content_safety_error(400, "InvalidRequestBody", "'blocklistNames' must be a list of strings.")
-    blocklists: list[Blocklist] = []
+    selected: list[Blocklist] = []
     for name in blocklist_names:
-        blocklist = state.blocklists.get(name)
+        blocklist = state.blocklists.find(name)
         if blocklist is None:
             return errors.content_safety_error(404, "NotFound", f"Blocklist '{name}' was not found.")
-        blocklists.append(blocklist)
+        selected.append(blocklist)
     halt_on_blocklist_hit = body.get("haltOnBlocklistHit", False)
     if not isinstance(halt_on_blocklist_hit, bool):
         return errors.content_safety_error(400, "InvalidRequestBody", "'haltOnBlocklistHit' must be a boolean.")
 
     state.safety_stats.record_analyze()
-    matches = match_blocklists(text, blocklists)
+    matches = match_blocklists(text, selected)
     blocklists_match = [
         {
             "blocklistName": match.blocklist_name,
@@ -176,6 +165,8 @@ async def shield_prompt(request: Request) -> Response:
 
 
 # --- Blocklist management -------------------------------------------------
+# app.blocklists owns the rules; this is its Azure-wire-shaped surface. It
+# parses the wire body, applies AZURE_LIMITS, and words refusals for Azure.
 
 
 def _blocklist_summary(blocklist: Blocklist) -> dict[str, str]:
@@ -191,100 +182,80 @@ def _item_payload(item: BlocklistItem) -> dict[str, Any]:
     }
 
 
+def _invalid(message: str) -> JSONResponse:
+    return errors.content_safety_error(400, "InvalidRequestBody", message)
+
+
+def _blocklist_error(exc: BlocklistError) -> JSONResponse:
+    reason, name, detail = exc.reason, exc.name, exc.detail
+    if reason == blocklists.NOT_FOUND:
+        return errors.content_safety_error(404, "NotFound", f"Blocklist '{name}' was not found.")
+    if reason == blocklists.IN_USE:
+        return errors.content_safety_error(
+            409,
+            "Conflict",
+            f"Blocklist '{name}' is referenced by content filter(s) {detail}; "
+            "remove the reference first (PUT /foundry/management/content-filters/{name}, or the config file).",
+        )
+    messages = {
+        blocklists.NAME_INVALID: f"'blocklistName' must be 1-{detail} characters of [0-9A-Za-z._~-].",
+        blocklists.DESCRIPTION_TOO_LONG: f"'description' must be at most {detail} characters.",
+        blocklists.TOO_MANY_ITEMS: f"You can add or update at most {detail} blocklistItems in one request.",
+        blocklists.TEXT_TOO_LONG: f"Blocklist item 'text' must be at most {detail} characters.",
+        blocklists.ITEM_ID_TOO_LONG: f"'blocklistItemId' must be at most {detail} characters.",
+        blocklists.DUPLICATE_ITEM_ID: "'blocklistItemId' values must be unique.",
+        blocklists.INVALID_REGEX: f"Invalid regular expression: {detail}",
+    }
+    return _invalid(messages[reason])
+
+
+def _item_draft(item_raw: Any) -> ItemDraft | JSONResponse:
+    """Check one wire item's shape and types; app.blocklists checks the rest."""
+    if not isinstance(item_raw, dict):
+        return _invalid("Each blocklist item must be an object.")
+    unknown_fields = set(item_raw) - {"blocklistItemId", "description", "isRegex", "text"}
+    if unknown_fields:
+        return _invalid(f"Unsupported blocklist item field(s): {', '.join(sorted(unknown_fields))}.")
+    text = item_raw.get("text")
+    if not isinstance(text, str) or text == "":
+        return _invalid("Each blocklist item must have a non-empty string 'text'.")
+    item_id = item_raw.get("blocklistItemId")
+    if item_id is not None and (not isinstance(item_id, str) or item_id == ""):
+        return _invalid("'blocklistItemId' must be a non-empty string.")
+    is_regex = item_raw.get("isRegex", False)
+    if not isinstance(is_regex, bool):
+        return _invalid("'isRegex' must be a boolean.")
+    description = item_raw.get("description", "")
+    if not isinstance(description, str):
+        return _invalid("'description' must be a string.")
+    return ItemDraft(text=text, is_regex=is_regex, description=description, item_id=item_id)
+
+
 @router.post("/text/blocklists/{name}:addOrUpdateBlocklistItems", response_model=None)
 async def add_or_update_blocklist_items(name: str, request: Request) -> Response:
     gate = await _gates(request)
     if gate is not None:
         return gate
-    state = _state(request)
-    blocklist = state.blocklists.get(name)
-    if blocklist is None:
-        return errors.content_safety_error(404, "NotFound", f"Blocklist '{name}' was not found.")
+    store = _state(request).blocklists
+    if store.find(name) is None:
+        return _blocklist_error(BlocklistError(blocklists.NOT_FOUND, name=name))
     body = await _json_body(request)
     if isinstance(body, JSONResponse):
         return body
     items_raw = body.get("blocklistItems")
     if not isinstance(items_raw, list) or not items_raw:
-        return errors.content_safety_error(
-            400, "InvalidRequestBody", "'blocklistItems' is required and must be a non-empty list."
-        )
-    if len(items_raw) > MAX_BLOCKLIST_ITEMS_PER_REQUEST:
-        return errors.content_safety_error(
-            400,
-            "InvalidRequestBody",
-            f"You can add or update at most {MAX_BLOCKLIST_ITEMS_PER_REQUEST} blocklistItems in one request.",
-        )
-    parsed: list[BlocklistItem] = []
-    seen_ids: set[str] = set()
+        return _invalid("'blocklistItems' is required and must be a non-empty list.")
+    drafts: list[ItemDraft] = []
     for item_raw in items_raw:
-        if not isinstance(item_raw, dict):
-            return errors.content_safety_error(400, "InvalidRequestBody", "Each blocklist item must be an object.")
-        unknown_fields = set(item_raw) - {"blocklistItemId", "description", "isRegex", "text"}
-        if unknown_fields:
-            return errors.content_safety_error(
-                400,
-                "InvalidRequestBody",
-                f"Unsupported blocklist item field(s): {', '.join(sorted(unknown_fields))}.",
-            )
-        text = item_raw.get("text")
-        if not isinstance(text, str) or text == "":
-            return errors.content_safety_error(
-                400, "InvalidRequestBody", "Each blocklist item must have a non-empty string 'text'."
-            )
-        if len(text) > MAX_BLOCKLIST_ITEM_TEXT_LENGTH:
-            return errors.content_safety_error(
-                400,
-                "InvalidRequestBody",
-                f"Blocklist item 'text' must be at most {MAX_BLOCKLIST_ITEM_TEXT_LENGTH} characters.",
-            )
-        item_id = item_raw.get("blocklistItemId")
-        if item_id is not None and (not isinstance(item_id, str) or item_id == ""):
-            return errors.content_safety_error(
-                400, "InvalidRequestBody", "'blocklistItemId' must be a non-empty string."
-            )
-        if item_id is not None and len(item_id) > MAX_BLOCKLIST_ITEM_ID_LENGTH:
-            return errors.content_safety_error(
-                400,
-                "InvalidRequestBody",
-                f"'blocklistItemId' must be at most {MAX_BLOCKLIST_ITEM_ID_LENGTH} characters.",
-            )
-        if item_id is not None and item_id in seen_ids:
-            return errors.content_safety_error(400, "InvalidRequestBody", "'blocklistItemId' values must be unique.")
-        if item_id is not None:
-            seen_ids.add(item_id)
-        is_regex = item_raw.get("isRegex", False)
-        if not isinstance(is_regex, bool):
-            return errors.content_safety_error(400, "InvalidRequestBody", "'isRegex' must be a boolean.")
-        description = item_raw.get("description", "")
-        if not isinstance(description, str):
-            return errors.content_safety_error(400, "InvalidRequestBody", "'description' must be a string.")
-        if len(description) > MAX_BLOCKLIST_DESCRIPTION_LENGTH:
-            return errors.content_safety_error(
-                400,
-                "InvalidRequestBody",
-                f"'description' must be at most {MAX_BLOCKLIST_DESCRIPTION_LENGTH} characters.",
-            )
-        if is_regex:
-            try:
-                re.compile(text)
-            except re.error as exc:
-                return errors.content_safety_error(400, "InvalidRequestBody", f"Invalid regular expression: {exc}")
-        item = BlocklistItem(
-            item_id=item_id or uuid.uuid4().hex,
-            text=text,
-            is_regex=is_regex,
-            description=description,
-        )
-        parsed.append(item)
-    for item in parsed:
-        existing_index = next(
-            (index for index, current in enumerate(blocklist.items) if current.item_id == item.item_id), None
-        )
-        if existing_index is None:
-            blocklist.items.append(item)
-        else:
-            blocklist.items[existing_index] = item
-    return JSONResponse(content={"blocklistItems": [_item_payload(item) for item in parsed]})
+        draft = _item_draft(item_raw)
+        if isinstance(draft, JSONResponse):
+            return draft
+        drafts.append(draft)
+    try:
+        stored = store.put_items(name, drafts, limits=AZURE_LIMITS)
+    except BlocklistError as exc:
+        return _blocklist_error(exc)
+    return JSONResponse(content={"blocklistItems": [_item_payload(item) for item, _created in stored]})
 
 
 @router.post("/text/blocklists/{name}:removeBlocklistItems", response_model=None)
@@ -292,17 +263,16 @@ async def remove_blocklist_items(name: str, request: Request) -> Response:
     gate = await _gates(request)
     if gate is not None:
         return gate
-    state = _state(request)
-    blocklist = state.blocklists.get(name)
-    if blocklist is None:
-        return errors.content_safety_error(404, "NotFound", f"Blocklist '{name}' was not found.")
+    store = _state(request).blocklists
+    if store.find(name) is None:
+        return _blocklist_error(BlocklistError(blocklists.NOT_FOUND, name=name))
     body = await _json_body(request)
     if isinstance(body, JSONResponse):
         return body
     item_ids = body.get("blocklistItemIds")
     if not isinstance(item_ids, list) or not all(isinstance(item, str) for item in item_ids):
-        return errors.content_safety_error(400, "InvalidRequestBody", "'blocklistItemIds' must be a list of strings.")
-    blocklist.items = [item for item in blocklist.items if item.item_id not in set(item_ids)]
+        return _invalid("'blocklistItemIds' must be a list of strings.")
+    store.remove_items(name, item_ids)
     return Response(status_code=204)
 
 
@@ -311,9 +281,10 @@ async def list_blocklist_items(name: str, request: Request) -> Response:
     gate = await _gates(request)
     if gate is not None:
         return gate
-    blocklist = _state(request).blocklists.get(name)
-    if blocklist is None:
-        return errors.content_safety_error(404, "NotFound", f"Blocklist '{name}' was not found.")
+    try:
+        blocklist = _state(request).blocklists.get(name)
+    except BlocklistError as exc:
+        return _blocklist_error(exc)
     return JSONResponse(content={"value": [_item_payload(item) for item in blocklist.items]})
 
 
@@ -322,8 +293,8 @@ async def list_blocklists(request: Request) -> Response:
     gate = await _gates(request)
     if gate is not None:
         return gate
-    blocklists = _state(request).blocklists
-    return JSONResponse(content={"value": [_blocklist_summary(blocklist) for blocklist in blocklists.values()]})
+    store = _state(request).blocklists
+    return JSONResponse(content={"value": [_blocklist_summary(blocklist) for blocklist in store.all()]})
 
 
 @router.get("/text/blocklists/{name}", response_model=None)
@@ -331,9 +302,10 @@ async def get_blocklist(name: str, request: Request) -> Response:
     gate = await _gates(request)
     if gate is not None:
         return gate
-    blocklist = _state(request).blocklists.get(name)
-    if blocklist is None:
-        return errors.content_safety_error(404, "NotFound", f"Blocklist '{name}' was not found.")
+    try:
+        blocklist = _state(request).blocklists.get(name)
+    except BlocklistError as exc:
+        return _blocklist_error(exc)
     return JSONResponse(content=_blocklist_summary(blocklist))
 
 
@@ -342,31 +314,17 @@ async def create_or_update_blocklist(name: str, request: Request) -> Response:
     gate = await _gates(request)
     if gate is not None:
         return gate
-    state = _state(request)
     body = await _json_body(request)
     if isinstance(body, JSONResponse):
         return body
-    if len(name) > MAX_BLOCKLIST_NAME_LENGTH or not _BLOCKLIST_NAME_RE.fullmatch(name):
-        return errors.content_safety_error(
-            400,
-            "InvalidRequestBody",
-            f"'blocklistName' must be 1-{MAX_BLOCKLIST_NAME_LENGTH} characters of [0-9A-Za-z._~-].",
-        )
     description = body.get("description", "")
     if not isinstance(description, str):
-        return errors.content_safety_error(400, "InvalidRequestBody", "'description' must be a string.")
-    if len(description) > MAX_BLOCKLIST_DESCRIPTION_LENGTH:
-        return errors.content_safety_error(
-            400,
-            "InvalidRequestBody",
-            f"'description' must be at most {MAX_BLOCKLIST_DESCRIPTION_LENGTH} characters.",
-        )
-    existing = state.blocklists.get(name)
-    if existing is None:
-        state.blocklists[name] = Blocklist(name=name, description=description)
-        return JSONResponse(status_code=201, content=_blocklist_summary(state.blocklists[name]))
-    existing.description = description
-    return JSONResponse(content=_blocklist_summary(existing))
+        return _invalid("'description' must be a string.")
+    try:
+        blocklist, created = _state(request).blocklists.put(name, description, limits=AZURE_LIMITS)
+    except BlocklistError as exc:
+        return _blocklist_error(exc)
+    return JSONResponse(status_code=201 if created else 200, content=_blocklist_summary(blocklist))
 
 
 @router.delete("/text/blocklists/{name}", response_model=None)
@@ -374,16 +332,8 @@ async def delete_blocklist(name: str, request: Request) -> Response:
     gate = await _gates(request)
     if gate is not None:
         return gate
-    state = _state(request)
-    if name not in state.blocklists:
-        return errors.content_safety_error(404, "NotFound", f"Blocklist '{name}' was not found.")
-    referencing = referrers(state.config, "blocklist", name)
-    if referencing:
-        return errors.content_safety_error(
-            409,
-            "Conflict",
-            f"Blocklist '{name}' is referenced by content filter(s) {referencing}; "
-            "remove the reference first (PUT /foundry/management/content-filters/{name}, or the config file).",
-        )
-    del state.blocklists[name]
+    try:
+        _state(request).blocklists.delete(name)
+    except BlocklistError as exc:
+        return _blocklist_error(exc)
     return Response(status_code=204)

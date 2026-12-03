@@ -108,7 +108,7 @@ async def status(request: Request) -> Response:
             "resource": state.config.name,
             "deployments": len(state.config.deployments),
             "content_filters": sorted(state.config.content_filters),
-            "blocklists": sorted(state.blocklists),
+            "blocklists": state.blocklists.names(),
             "semantic_cache_defaults": {
                 "enabled": state.config.semantic_cache.enabled,
                 "score_threshold": state.config.semantic_cache.score_threshold,

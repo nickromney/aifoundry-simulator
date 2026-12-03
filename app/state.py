@@ -6,7 +6,8 @@ import time
 from dataclasses import dataclass, field
 
 from app.auth import JwksCache
-from app.config import Blocklist, FoundryConfig
+from app.blocklists import Blocklists
+from app.config import FoundryConfig
 from app.content_safety import SafetyStats
 from app.response_store import ResponseStore
 from app.semantic_cache import SemanticCache
@@ -22,7 +23,7 @@ class AppState:
     started_at: float = field(default_factory=time.time)
 
     def __post_init__(self) -> None:
-        # The Content Safety CRUD surface mutates blocklists at runtime;
-        # filter policies read the same dict, so edits apply immediately.
-        # Each app instance loads its own config, so no copy is needed.
-        self.blocklists: dict[str, Blocklist] = self.config.blocklists
+        # The one writer of the loaded blocklists. It wraps the config's own
+        # dict, so filter policies see every runtime edit immediately. Each
+        # app instance loads its own config, so no copy is needed.
+        self.blocklists = Blocklists(self.config)

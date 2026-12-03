@@ -15,6 +15,7 @@ Use this file for durable, concise guidance for coding agents in this repository
 - Run Python tooling with `uv run --extra dev`. Use `make lint` and `make test` (branch coverage gate: 75%); `make compose-config` for Compose changes. Verify host-port smoke with `make smoke` and `make -C examples/apim-integration smoke`; the sibling's `make smoke-ai-foundry` checks gateway token budgets.
 - Before optimizing, read `docs/FOUNDRY-PERFORMANCE.md`; profile, preserve golden behavior and measure one lever at a time. Separate simulated latency, cache hits, and actual compute cost.
 - A config may declare zero of any resource kind, and the loaded state must always be one a config file could produce: every delete goes through `app.config.referrers`, and the built-in `default` content filter cannot be deleted.
+- Blocklists have one writer, `app.blocklists.Blocklists`. The Content Safety routes and the management API only parse their own body shape and word its `BlocklistError`; new blocklist rules go in the module, with size limits opt-in per call (data plane only).
 - `[simulate:output-<category>=n]` is rewritten by the engine to the prompt-side form in the echoed completion; `text:analyze` must never honour `output-` directly, because gateways send prompts there too. `tests/test_gateway_pairing_contract.py` pins the values the sibling gateway's fragment smoke depends on.
 - Keep request-option cache isolation inside deployment capacity/TTL limits; validate JSON types before set membership and apply the earliest stop/token boundary.
 

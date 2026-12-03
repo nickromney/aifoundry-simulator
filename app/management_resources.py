@@ -15,6 +15,8 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
+from app import blocklists
+from app.blocklists import BlocklistError, ItemDraft
 from app.config import (
     CATEGORIES,
     Blocklist,
@@ -217,15 +219,29 @@ def delete_content_filter(state: AppState, name: str) -> None:
     del state.config.content_filters[name]
 
 
-# Blocklists. state.blocklists is the same dict as config.blocklists, so the
-# Content Safety routes and filter policies see every change.
+# Blocklists. app.blocklists owns the rules; this is its config-file-shaped
+# surface. No size limits apply here (docs/CONTENT-SAFETY.md).
+
+
+def _blocklist_error(exc: BlocklistError) -> ManagementError:
+    if exc.reason == blocklists.NOT_FOUND:
+        return _not_found("Blocklist", exc.name)
+    if exc.reason == blocklists.ITEM_NOT_FOUND:
+        return _not_found("Blocklist item", exc.name)
+    if exc.reason == blocklists.IN_USE:
+        return ManagementError(409, "Conflict", f"Blocklist '{exc.name}' is used by content filter(s) {exc.detail}.")
+    return ManagementError(422, "InvalidRequestBody", f"blocklist '{exc.name}': {exc.reason} ({exc.detail})")
+
+
+def _blocklists(action: Any, *args: Any, **kwargs: Any) -> Any:
+    try:
+        return action(*args, **kwargs)
+    except BlocklistError as exc:
+        raise _blocklist_error(exc) from exc
 
 
 def get_blocklist(state: AppState, name: str) -> dict[str, Any]:
-    blocklist = state.blocklists.get(name)
-    if blocklist is None:
-        raise _not_found("Blocklist", name)
-    return blocklist_payload(blocklist)
+    return blocklist_payload(_blocklists(state.blocklists.get, name))
 
 
 def put_blocklist(state: AppState, name: str, body: Any) -> tuple[int, dict[str, Any]]:
@@ -234,55 +250,26 @@ def put_blocklist(state: AppState, name: str, body: Any) -> tuple[int, dict[str,
     description = fields.get("description", "")
     if not isinstance(description, str):
         raise ManagementError(422, "InvalidRequestBody", f"blocklist '{name}': description must be a string")
-    existing = state.blocklists.get(name)
-    if existing is None:
-        state.blocklists[name] = Blocklist(name=name, description=description)
-        return 201, blocklist_payload(state.blocklists[name])
-    existing.description = description
-    return 200, blocklist_payload(existing)
+    blocklist, created = _blocklists(state.blocklists.put, name, description)
+    return (201 if created else 200), blocklist_payload(blocklist)
 
 
 def delete_blocklist(state: AppState, name: str) -> None:
-    if name not in state.blocklists:
-        raise _not_found("Blocklist", name)
-    _refuse_if_in_use(state.config, "blocklist", "Blocklist", "content filter", name)
-    del state.blocklists[name]
-
-
-def _item_index(blocklist: Blocklist, item_id: str) -> int | None:
-    return next((index for index, item in enumerate(blocklist.items) if item.item_id == item_id), None)
-
-
-def _blocklist_for_item(state: AppState, name: str) -> Blocklist:
-    blocklist = state.blocklists.get(name)
-    if blocklist is None:
-        raise _not_found("Blocklist", name)
-    return blocklist
+    _blocklists(state.blocklists.delete, name)
 
 
 def get_blocklist_item(state: AppState, name: str, item_id: str) -> dict[str, Any]:
-    blocklist = _blocklist_for_item(state, name)
-    index = _item_index(blocklist, item_id)
-    if index is None:
-        raise _not_found("Blocklist item", f"{name}/{item_id}")
-    return item_payload(blocklist.items[index])
+    return item_payload(_blocklists(state.blocklists.get_item, name, item_id))
 
 
 def put_blocklist_item(state: AppState, name: str, item_id: str, body: Any) -> tuple[int, dict[str, Any]]:
-    blocklist = _blocklist_for_item(state, name)
+    _blocklists(state.blocklists.get, name)  # a missing blocklist is 404 before the body is read
     fields = _check_body(body, BLOCKLIST_ITEM_FIELDS, ("item_id", item_id))
-    item = _parse(parse_blocklist_item, fields, f"blocklist item '{name}/{item_id}'", item_id=item_id)
-    index = _item_index(blocklist, item_id)
-    if index is None:
-        blocklist.items.append(item)
-        return 201, item_payload(item)
-    blocklist.items[index] = item
-    return 200, item_payload(item)
+    parsed = _parse(parse_blocklist_item, fields, f"blocklist item '{name}/{item_id}'", item_id=item_id)
+    draft = ItemDraft(text=parsed.text, is_regex=parsed.is_regex, description=parsed.description, item_id=item_id)
+    [(item, created)] = _blocklists(state.blocklists.put_items, name, [draft])
+    return (201 if created else 200), item_payload(item)
 
 
 def delete_blocklist_item(state: AppState, name: str, item_id: str) -> None:
-    blocklist = _blocklist_for_item(state, name)
-    index = _item_index(blocklist, item_id)
-    if index is None:
-        raise _not_found("Blocklist item", f"{name}/{item_id}")
-    del blocklist.items[index]
+    _blocklists(state.blocklists.delete_item, name, item_id)
