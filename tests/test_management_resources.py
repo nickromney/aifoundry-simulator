@@ -10,10 +10,13 @@ loaded state stays valid.
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from app.management_resources import KINDS
 from tests.conftest import ADMIN_HEADERS, API_HEADERS, base_config, chat_body
 
 M = "/foundry/management"
@@ -449,3 +452,46 @@ def test_disabled_cache_still_pins_its_embeddings_deployment(client):
     refused = client.delete(f"{M}/deployments/emb2", headers=ADMIN_HEADERS)
     assert refused.status_code == 409
     assert "is used by deployment(s) ['chat2']" in refused.json()["error"]["message"]
+
+
+# The catalogue itself: app.management_resources.KINDS drives the routes.
+
+EXISTING = {
+    "deployment": ("gpt-demo",),
+    "content_filter": ("default",),
+    "blocklist": ("demo-blocklist",),
+    "blocklist_item": ("demo-blocklist", "demo-blocklist-0"),
+}
+
+
+def _url(kind, ids) -> str:
+    path = kind.path
+    for param, value in zip(kind.params, ids, strict=True):
+        path = path.replace("{" + param + "}", value)
+    return f"{M}/{path}"
+
+
+@pytest.mark.parametrize("kind", KINDS, ids=lambda kind: kind.name)
+def test_every_kind_serves_its_declared_fields_at_its_declared_path(client, kind):
+    response = client.get(_url(kind, EXISTING[kind.name]), headers=ADMIN_HEADERS)
+    assert response.status_code == 200
+    identity = "name" if kind.name != "blocklist_item" else "item_id"
+    assert set(response.json()) == kind.fields | {identity}
+
+
+@pytest.mark.parametrize("kind", KINDS, ids=lambda kind: kind.name)
+def test_every_kind_has_the_same_guards(client, kind):
+    url = _url(kind, EXISTING[kind.name])
+    assert client.get(url).status_code == 401
+    assert client.put(url, json={"bogus": 1}, headers=ADMIN_HEADERS).status_code == 422
+    assert client.put(url, json=[], headers=ADMIN_HEADERS).status_code == 422
+    missing = _url(kind, (*EXISTING[kind.name][:-1], "no-such-thing"))
+    assert client.get(missing, headers=ADMIN_HEADERS).status_code == 404
+    assert client.delete(missing, headers=ADMIN_HEADERS).status_code == 404
+
+
+def test_catalogue_matches_the_terraform_provider():
+    """The provider's Go catalogue lists the same kinds at the same URL templates."""
+    source = (Path(__file__).parent.parent / "terraform-provider-foundrysim/internal/provider/resources.go").read_text()
+    provider = dict(re.findall(r'name:\s*"(\w+)",\s*path:\s*"([^"]+)"', source))
+    assert provider == {kind.name: kind.path for kind in KINDS}

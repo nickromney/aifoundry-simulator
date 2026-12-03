@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 from app import SERVICE_NAME, SERVICE_VERSION
 from app import management_resources as resources
 from app.auth import is_admin
-from app.management_resources import ManagementError
+from app.management_resources import Kind, ManagementError
 from app.state import AppState
 
 router = APIRouter(prefix="/foundry")
@@ -182,64 +182,28 @@ async def content_safety_stats(request: Request) -> Response:
     return JSONResponse(content=_state(request).safety_stats.snapshot())
 
 
-# Writable resources (ADR 0002). Each URL takes PUT, GET and DELETE.
+# Writable resources (ADR 0002). Each kind in the catalogue gets one URL that
+# takes PUT, GET and DELETE; the kind supplies the path and the behaviour.
 
 
-@router.get("/management/deployments/{name}", response_model=None)
-async def get_deployment(name: str, request: Request) -> Response:
-    return await _managed(request, lambda state: resources.get_deployment(state, name))
+def _register(kind: Kind) -> None:
+    path = f"/management/{kind.path}"
+
+    def ids(request: Request) -> tuple[str, ...]:
+        return tuple(request.path_params[param] for param in kind.params)
+
+    async def read(request: Request) -> Response:
+        return await _managed(request, lambda state: resources.get(state, kind, ids(request)))
+
+    async def write(request: Request) -> Response:
+        return await _managed_put(request, lambda state, body: resources.put(state, kind, ids(request), body))
+
+    async def remove(request: Request) -> Response:
+        return await _managed(request, lambda state: resources.delete(state, kind, ids(request)))
+
+    for method, handler in (("GET", read), ("PUT", write), ("DELETE", remove)):
+        router.add_api_route(path, handler, methods=[method], response_model=None, name=f"{method.lower()}_{kind.name}")
 
 
-@router.put("/management/deployments/{name}", response_model=None)
-async def put_deployment(name: str, request: Request) -> Response:
-    return await _managed_put(request, lambda state, body: resources.put_deployment(state, name, body))
-
-
-@router.delete("/management/deployments/{name}", response_model=None)
-async def delete_deployment(name: str, request: Request) -> Response:
-    return await _managed(request, lambda state: resources.delete_deployment(state, name))
-
-
-@router.get("/management/content-filters/{name}", response_model=None)
-async def get_content_filter(name: str, request: Request) -> Response:
-    return await _managed(request, lambda state: resources.get_content_filter(state, name))
-
-
-@router.put("/management/content-filters/{name}", response_model=None)
-async def put_content_filter(name: str, request: Request) -> Response:
-    return await _managed_put(request, lambda state, body: resources.put_content_filter(state, name, body))
-
-
-@router.delete("/management/content-filters/{name}", response_model=None)
-async def delete_content_filter(name: str, request: Request) -> Response:
-    return await _managed(request, lambda state: resources.delete_content_filter(state, name))
-
-
-@router.get("/management/blocklists/{name}", response_model=None)
-async def get_blocklist(name: str, request: Request) -> Response:
-    return await _managed(request, lambda state: resources.get_blocklist(state, name))
-
-
-@router.put("/management/blocklists/{name}", response_model=None)
-async def put_blocklist(name: str, request: Request) -> Response:
-    return await _managed_put(request, lambda state, body: resources.put_blocklist(state, name, body))
-
-
-@router.delete("/management/blocklists/{name}", response_model=None)
-async def delete_blocklist(name: str, request: Request) -> Response:
-    return await _managed(request, lambda state: resources.delete_blocklist(state, name))
-
-
-@router.get("/management/blocklists/{name}/items/{item_id}", response_model=None)
-async def get_blocklist_item(name: str, item_id: str, request: Request) -> Response:
-    return await _managed(request, lambda state: resources.get_blocklist_item(state, name, item_id))
-
-
-@router.put("/management/blocklists/{name}/items/{item_id}", response_model=None)
-async def put_blocklist_item(name: str, item_id: str, request: Request) -> Response:
-    return await _managed_put(request, lambda state, body: resources.put_blocklist_item(state, name, item_id, body))
-
-
-@router.delete("/management/blocklists/{name}/items/{item_id}", response_model=None)
-async def delete_blocklist_item(name: str, item_id: str, request: Request) -> Response:
-    return await _managed(request, lambda state: resources.delete_blocklist_item(state, name, item_id))
+for _kind in resources.KINDS:
+    _register(_kind)
