@@ -23,7 +23,7 @@ How the words in the Azure portal and docs map onto this repository.
 | Azure AI Content Safety service | `/contentsafety/*` routes | text surfaces only |
 | Content Safety blocklists | `blocklists[]` config + runtime CRUD | exact and regex items |
 | Severity levels (0-7 / FourSeverityLevels) | same numbers | lexicon verdicts emit 2/4/6; triggers can emit any |
-| Annotations (`prompt_filter_results`, `content_filter_results`) | attached by `app/pipeline.py` when a filter policy applies | absent when `content_filter: null`, like a policy-removed deployment |
+| Annotations (`prompt_filter_results`, `content_filter_results`) | attached by the chat wire format in `app/pipeline.py` when a filter policy applies | absent when `content_filter: null`, like a policy-removed deployment |
 | Embeddings deployment | `kind: "embeddings"` deployment | feature-hash vectors, `dimensions` + `encoding_format: base64` supported |
 | Model Inference `extra-parameters` | request header on `/models` routes | `error` and `drop` are implemented; pass-through is explicitly unsupported because there is no remote model adapter |
 | APIM `azure-openai-semantic-cache-lookup` / `-store` | `semantic_cache` config on this side of the wire | same `score-threshold` distance semantics; see docs/SEMANTIC-CACHE.md |
