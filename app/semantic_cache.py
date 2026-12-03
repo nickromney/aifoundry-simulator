@@ -44,6 +44,23 @@ class CacheLookupResult:
     age_seconds: float
 
 
+@dataclass(frozen=True)
+class CacheTicket:
+    """A miss that may be filled later: everything ``complete`` needs to store the answer.
+
+    ``epoch`` is the cache's flush count when the lookup ran. A flush between
+    the lookup and the store makes the ticket stale, and ``complete`` drops it.
+    """
+
+    partition_key: str
+    vector: list[float]
+    prompt_text: str
+    options_key: str | None
+    ttl_seconds: int
+    max_entries: int
+    epoch: int
+
+
 @dataclass
 class _Partition:
     entries: list[CacheEntry] = field(default_factory=list)
@@ -54,6 +71,7 @@ class SemanticCache:
         self._lock = threading.Lock()
         self._partitions: dict[str, _Partition] = {}
         self._events: deque[dict[str, Any]] = deque(maxlen=EVENT_RING_SIZE)
+        self._epoch = 0  # bumped by every flush; see CacheTicket
         self.lookups = 0
         self.hits = 0
         self.misses = 0
@@ -76,46 +94,128 @@ class SemanticCache:
         prompt_text: str,
         options_key: str | None = None,
     ) -> CacheLookupResult | None:
-        now = time.time()
         with self._lock:
-            self.lookups += 1
-            partition = self._partitions.get(partition_key)
-            best: tuple[CacheEntry, float] | None = None
-            if partition is not None:
-                self._prune_expired(partition, ttl_seconds, now)
-                for entry in partition.entries:
-                    if entry.options_key != options_key:
-                        continue
-                    distance = cosine_distance(vector, entry.vector)
-                    if best is None or distance < best[1]:
-                        best = (entry, distance)
-            if best is not None and best[1] <= score_threshold:
-                entry, distance = best
-                entry.hits += 1
-                self.hits += 1
+            return self._lookup_locked(
+                partition_key,
+                vector,
+                score_threshold=score_threshold,
+                ttl_seconds=ttl_seconds,
+                prompt_text=prompt_text,
+                options_key=options_key,
+            )
+
+    def begin(
+        self,
+        partition_key: str,
+        vector: list[float],
+        *,
+        score_threshold: float,
+        ttl_seconds: int,
+        max_entries: int,
+        prompt_text: str,
+        options_key: str | None = None,
+    ) -> CacheLookupResult | CacheTicket:
+        """Look up, and on a miss return the ticket that ``complete`` stores under.
+
+        Callers that compute the answer after an ``await`` use this pair
+        instead of ``lookup`` and ``store``: a flush while the answer is being
+        computed (a deployment write, an operator flush) invalidates the
+        ticket, so an answer from the earlier state is never cached.
+        """
+        with self._lock:
+            result = self._lookup_locked(
+                partition_key,
+                vector,
+                score_threshold=score_threshold,
+                ttl_seconds=ttl_seconds,
+                prompt_text=prompt_text,
+                options_key=options_key,
+            )
+            if result is not None:
+                return result
+            return CacheTicket(
+                partition_key=partition_key,
+                vector=vector,
+                prompt_text=prompt_text,
+                options_key=options_key,
+                ttl_seconds=ttl_seconds,
+                max_entries=max_entries,
+                epoch=self._epoch,
+            )
+
+    def complete(self, ticket: CacheTicket, payload: dict[str, Any]) -> str | None:
+        """Store the answer for a ticket; ``None`` when a flush made the ticket stale."""
+        with self._lock:
+            if ticket.epoch != self._epoch:
                 self._events.append(
                     {
-                        "type": "hit",
-                        "partition": partition_key,
-                        "prompt": prompt_text[:120],
-                        "matched_prompt": entry.prompt_text[:120],
-                        "distance": round(distance, 6),
-                        "entry_id": entry.entry_id,
-                        "at": now,
+                        "type": "discard",
+                        "partition": ticket.partition_key,
+                        "prompt": ticket.prompt_text[:120],
+                        "reason": "flushed since lookup",
+                        "at": time.time(),
                     }
                 )
-                return CacheLookupResult(entry=entry, distance=distance, age_seconds=now - entry.created_at)
-            self.misses += 1
+                return None
+            return self._store_locked(
+                ticket.partition_key,
+                ticket.vector,
+                ticket.prompt_text,
+                payload,
+                ttl_seconds=ticket.ttl_seconds,
+                max_entries=ticket.max_entries,
+                options_key=ticket.options_key,
+            )
+
+    def _lookup_locked(
+        self,
+        partition_key: str,
+        vector: list[float],
+        *,
+        score_threshold: float,
+        ttl_seconds: int,
+        prompt_text: str,
+        options_key: str | None,
+    ) -> CacheLookupResult | None:
+        now = time.time()
+        self.lookups += 1
+        partition = self._partitions.get(partition_key)
+        best: tuple[CacheEntry, float] | None = None
+        if partition is not None:
+            self._prune_expired(partition, ttl_seconds, now)
+            for entry in partition.entries:
+                if entry.options_key != options_key:
+                    continue
+                distance = cosine_distance(vector, entry.vector)
+                if best is None or distance < best[1]:
+                    best = (entry, distance)
+        if best is not None and best[1] <= score_threshold:
+            entry, distance = best
+            entry.hits += 1
+            self.hits += 1
             self._events.append(
                 {
-                    "type": "miss",
+                    "type": "hit",
                     "partition": partition_key,
                     "prompt": prompt_text[:120],
-                    "nearest_distance": round(best[1], 6) if best is not None else None,
+                    "matched_prompt": entry.prompt_text[:120],
+                    "distance": round(distance, 6),
+                    "entry_id": entry.entry_id,
                     "at": now,
                 }
             )
-            return None
+            return CacheLookupResult(entry=entry, distance=distance, age_seconds=now - entry.created_at)
+        self.misses += 1
+        self._events.append(
+            {
+                "type": "miss",
+                "partition": partition_key,
+                "prompt": prompt_text[:120],
+                "nearest_distance": round(best[1], 6) if best is not None else None,
+                "at": now,
+            }
+        )
+        return None
 
     def store(
         self,
@@ -128,38 +228,60 @@ class SemanticCache:
         max_entries: int,
         options_key: str | None = None,
     ) -> str:
-        now = time.time()
         with self._lock:
-            partition = self._partitions.setdefault(partition_key, _Partition())
-            self._prune_expired(partition, ttl_seconds, now)
-            entry = CacheEntry(
-                entry_id=f"sc_{uuid.uuid4().hex[:16]}",
-                vector=vector,
-                prompt_text=prompt_text,
-                payload=payload,
-                created_at=now,
+            return self._store_locked(
+                partition_key,
+                vector,
+                prompt_text,
+                payload,
+                ttl_seconds=ttl_seconds,
+                max_entries=max_entries,
                 options_key=options_key,
             )
-            partition.entries.append(entry)
-            while len(partition.entries) > max_entries:
-                partition.entries.pop(0)
-                self.evictions += 1
-            self.stores += 1
-            self._events.append(
-                {
-                    "type": "store",
-                    "partition": partition_key,
-                    "prompt": prompt_text[:120],
-                    "entry_id": entry.entry_id,
-                    "at": now,
-                }
-            )
-            return entry.entry_id
+
+    def _store_locked(
+        self,
+        partition_key: str,
+        vector: list[float],
+        prompt_text: str,
+        payload: dict[str, Any],
+        *,
+        ttl_seconds: int,
+        max_entries: int,
+        options_key: str | None,
+    ) -> str:
+        now = time.time()
+        partition = self._partitions.setdefault(partition_key, _Partition())
+        self._prune_expired(partition, ttl_seconds, now)
+        entry = CacheEntry(
+            entry_id=f"sc_{uuid.uuid4().hex[:16]}",
+            vector=vector,
+            prompt_text=prompt_text,
+            payload=payload,
+            created_at=now,
+            options_key=options_key,
+        )
+        partition.entries.append(entry)
+        while len(partition.entries) > max_entries:
+            partition.entries.pop(0)
+            self.evictions += 1
+        self.stores += 1
+        self._events.append(
+            {
+                "type": "store",
+                "partition": partition_key,
+                "prompt": prompt_text[:120],
+                "entry_id": entry.entry_id,
+                "at": now,
+            }
+        )
+        return entry.entry_id
 
     def flush(self) -> int:
         with self._lock:
             cleared = sum(len(partition.entries) for partition in self._partitions.values())
             self._partitions.clear()
+            self._epoch += 1
             self._events.append({"type": "flush", "cleared_entries": cleared, "at": time.time()})
             return cleared
 

@@ -45,6 +45,11 @@ curl -s -X DELETE -H "X-Foundry-Admin-Key: local-foundry-admin-key" \
   http://localhost:8020/foundry/management/semantic-cache
 ```
 
+A flush also invalidates lookups that are still in progress. A request that
+missed, and is waiting out `latency_ms` when the cache is flushed (by this
+endpoint or by a deployment write), returns its answer but does not cache it;
+`cache-events` shows a `discard` event for it.
+
 ## Configuration
 
 Resource-level defaults, overridable per chat deployment:
