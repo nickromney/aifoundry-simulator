@@ -13,6 +13,8 @@ state stays as valid as a config file the simulator would accept.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from app import blocklists
@@ -34,11 +36,9 @@ from app.config import (
 )
 from app.state import AppState
 
-DEPLOYMENT_FIELDS = frozenset({"model", "kind", "content_filter", "latency_ms", "dimensions", "semantic_cache"})
-CONTENT_FILTER_FIELDS = frozenset({"categories", "prompt_shield", "blocklists", "output_filter"})
-BLOCKLIST_FIELDS = frozenset({"description"})
 BUILT_IN_FILTER = "default"
-BLOCKLIST_ITEM_FIELDS = frozenset({"text", "is_regex", "description"})
+
+Ids = tuple[str, ...]
 
 
 class ManagementError(Exception):
@@ -151,30 +151,33 @@ def item_payload(item: BlocklistItem) -> dict[str, Any]:
     return {"item_id": item.item_id, "text": item.text, "is_regex": item.is_regex, "description": item.description}
 
 
-# Deployments.
+# One trio per kind: load the stored object, store a checked body, remove.
+# ``ids`` are the URL's path parameters in order. Everything the kinds share
+# (body checks, statuses, payloads) is in ``get``, ``put`` and ``delete`` below.
 
 
-def get_deployment(state: AppState, name: str) -> dict[str, Any]:
+def _load_deployment(state: AppState, ids: Ids) -> Deployment:
+    (name,) = ids
     deployment = state.config.deployments.get(name)
     if deployment is None:
         raise _not_found("Deployment", name)
-    return deployment_payload(deployment)
+    return deployment
 
 
-def put_deployment(state: AppState, name: str, body: Any) -> tuple[int, dict[str, Any]]:
-    fields = _check_body(body, DEPLOYMENT_FIELDS, ("name", name))
+def _store_deployment(state: AppState, ids: Ids, fields: dict[str, Any]) -> tuple[Deployment, bool]:
+    (name,) = ids
     deployment = _parse(parse_deployment, {**fields, "name": name}, f"deployment '{name}'", state.config.semantic_cache)
     deployments = {**state.config.deployments, name: deployment}
     _validated(dataclasses.replace(state.config, deployments=deployments), status=422)
     created = name not in state.config.deployments
     state.config.deployments[name] = deployment
     state.semantic_cache.flush()
-    return (201 if created else 200), deployment_payload(deployment)
+    return deployment, created
 
 
-def delete_deployment(state: AppState, name: str) -> None:
-    if name not in state.config.deployments:
-        raise _not_found("Deployment", name)
+def _remove_deployment(state: AppState, ids: Ids) -> None:
+    (name,) = ids
+    _load_deployment(state, ids)
     _refuse_if_in_use(state.config, "deployment", "Deployment", "deployment", name)
     deployments = {key: value for key, value in state.config.deployments.items() if key != name}
     _validated(dataclasses.replace(state.config, deployments=deployments), status=409)
@@ -182,18 +185,16 @@ def delete_deployment(state: AppState, name: str) -> None:
     state.semantic_cache.flush()
 
 
-# Content filters.
-
-
-def get_content_filter(state: AppState, name: str) -> dict[str, Any]:
+def _load_content_filter(state: AppState, ids: Ids) -> ContentFilterPolicy:
+    (name,) = ids
     policy = state.config.content_filters.get(name)
     if policy is None:
         raise _not_found("Content filter", name)
-    return content_filter_payload(policy)
+    return policy
 
 
-def put_content_filter(state: AppState, name: str, body: Any) -> tuple[int, dict[str, Any]]:
-    fields = _check_body(body, CONTENT_FILTER_FIELDS, ("name", name))
+def _store_content_filter(state: AppState, ids: Ids, fields: dict[str, Any]) -> tuple[ContentFilterPolicy, bool]:
+    (name,) = ids
     parsed = _parse(parse_content_filter, {**fields, "name": name}, f"content filter '{name}'")
     # Store every category, so a GET shows the level each one applies.
     categories = {category: parsed.categories.get(category, "medium") for category in CATEGORIES}
@@ -202,12 +203,12 @@ def put_content_filter(state: AppState, name: str, body: Any) -> tuple[int, dict
     _validated(dataclasses.replace(state.config, content_filters=content_filters), status=422)
     created = name not in state.config.content_filters
     state.config.content_filters[name] = policy
-    return (201 if created else 200), content_filter_payload(policy)
+    return policy, created
 
 
-def delete_content_filter(state: AppState, name: str) -> None:
-    if name not in state.config.content_filters:
-        raise _not_found("Content filter", name)
+def _remove_content_filter(state: AppState, ids: Ids) -> None:
+    (name,) = ids
+    _load_content_filter(state, ids)
     if name == BUILT_IN_FILTER:
         raise ManagementError(
             409,
@@ -219,8 +220,8 @@ def delete_content_filter(state: AppState, name: str) -> None:
     del state.config.content_filters[name]
 
 
-# Blocklists. app.blocklists owns the rules; this is its config-file-shaped
-# surface. No size limits apply here (docs/CONTENT-SAFETY.md).
+# Blocklists and their items. app.blocklists owns the rules; these are its
+# config-file-shaped surface. No size limits apply here (docs/CONTENT-SAFETY.md).
 
 
 def _blocklist_error(exc: BlocklistError) -> ManagementError:
@@ -240,36 +241,124 @@ def _blocklists(action: Any, *args: Any, **kwargs: Any) -> Any:
         raise _blocklist_error(exc) from exc
 
 
-def get_blocklist(state: AppState, name: str) -> dict[str, Any]:
-    return blocklist_payload(_blocklists(state.blocklists.get, name))
+def _load_blocklist(state: AppState, ids: Ids) -> Blocklist:
+    return _blocklists(state.blocklists.get, *ids)
 
 
-def put_blocklist(state: AppState, name: str, body: Any) -> tuple[int, dict[str, Any]]:
+def _store_blocklist(state: AppState, ids: Ids, fields: dict[str, Any]) -> tuple[Blocklist, bool]:
     """Create a blocklist or replace its description. Its items are kept: they are resources of their own."""
-    fields = _check_body(body, BLOCKLIST_FIELDS, ("name", name))
+    (name,) = ids
     description = fields.get("description", "")
     if not isinstance(description, str):
         raise ManagementError(422, "InvalidRequestBody", f"blocklist '{name}': description must be a string")
-    blocklist, created = _blocklists(state.blocklists.put, name, description)
-    return (201 if created else 200), blocklist_payload(blocklist)
+    return _blocklists(state.blocklists.put, name, description)
 
 
-def delete_blocklist(state: AppState, name: str) -> None:
-    _blocklists(state.blocklists.delete, name)
+def _remove_blocklist(state: AppState, ids: Ids) -> None:
+    _blocklists(state.blocklists.delete, *ids)
 
 
-def get_blocklist_item(state: AppState, name: str, item_id: str) -> dict[str, Any]:
-    return item_payload(_blocklists(state.blocklists.get_item, name, item_id))
+def _load_blocklist_item(state: AppState, ids: Ids) -> BlocklistItem:
+    return _blocklists(state.blocklists.get_item, *ids)
 
 
-def put_blocklist_item(state: AppState, name: str, item_id: str, body: Any) -> tuple[int, dict[str, Any]]:
-    _blocklists(state.blocklists.get, name)  # a missing blocklist is 404 before the body is read
-    fields = _check_body(body, BLOCKLIST_ITEM_FIELDS, ("item_id", item_id))
+def _store_blocklist_item(state: AppState, ids: Ids, fields: dict[str, Any]) -> tuple[BlocklistItem, bool]:
+    name, item_id = ids
     parsed = _parse(parse_blocklist_item, fields, f"blocklist item '{name}/{item_id}'", item_id=item_id)
     draft = ItemDraft(text=parsed.text, is_regex=parsed.is_regex, description=parsed.description, item_id=item_id)
-    [(item, created)] = _blocklists(state.blocklists.put_items, name, [draft])
-    return (201 if created else 200), item_payload(item)
+    [stored] = _blocklists(state.blocklists.put_items, name, [draft])
+    return stored
 
 
-def delete_blocklist_item(state: AppState, name: str, item_id: str) -> None:
-    _blocklists(state.blocklists.delete_item, name, item_id)
+def _remove_blocklist_item(state: AppState, ids: Ids) -> None:
+    _blocklists(state.blocklists.delete_item, *ids)
+
+
+# The catalogue.
+
+
+@dataclass(frozen=True)
+class Kind:
+    """One writable resource kind: its URL, its body fields, and how it is stored.
+
+    ``name`` is also the Terraform resource type (``foundrysim_<name>``) and
+    ``path`` its URL template under ``/foundry/management/``; the provider's
+    catalogue in ``terraform-provider-foundrysim`` must list the same paths.
+    The last path parameter is the kind's identity: a body may repeat it, as
+    a GET returns it, but may not contradict it.
+    """
+
+    name: str
+    path: str
+    fields: frozenset[str]
+    load: Callable[[AppState, Ids], Any]
+    store: Callable[[AppState, Ids, dict[str, Any]], tuple[Any, bool]]
+    remove: Callable[[AppState, Ids], None]
+    payload: Callable[[Any], dict[str, Any]]
+    # Looked up before a PUT body is read, so a missing parent is 404 rather than 422.
+    parent: Callable[[AppState, Ids], Any] | None = None
+
+    @property
+    def params(self) -> tuple[str, ...]:
+        return tuple(segment[1:-1] for segment in self.path.split("/") if segment.startswith("{"))
+
+
+KINDS: tuple[Kind, ...] = (
+    Kind(
+        name="deployment",
+        path="deployments/{name}",
+        fields=frozenset({"model", "kind", "content_filter", "latency_ms", "dimensions", "semantic_cache"}),
+        load=_load_deployment,
+        store=_store_deployment,
+        remove=_remove_deployment,
+        payload=deployment_payload,
+    ),
+    Kind(
+        name="content_filter",
+        path="content-filters/{name}",
+        fields=frozenset({"categories", "prompt_shield", "blocklists", "output_filter"}),
+        load=_load_content_filter,
+        store=_store_content_filter,
+        remove=_remove_content_filter,
+        payload=content_filter_payload,
+    ),
+    Kind(
+        name="blocklist",
+        path="blocklists/{name}",
+        fields=frozenset({"description"}),
+        load=_load_blocklist,
+        store=_store_blocklist,
+        remove=_remove_blocklist,
+        payload=blocklist_payload,
+    ),
+    Kind(
+        name="blocklist_item",
+        path="blocklists/{blocklist_name}/items/{item_id}",
+        fields=frozenset({"text", "is_regex", "description"}),
+        load=_load_blocklist_item,
+        store=_store_blocklist_item,
+        remove=_remove_blocklist_item,
+        payload=item_payload,
+        parent=lambda state, ids: _load_blocklist(state, ids[:1]),
+    ),
+)
+
+
+# The three verbs every kind shares. Each raises ManagementError on refusal.
+
+
+def get(state: AppState, kind: Kind, ids: Ids) -> dict[str, Any]:
+    return kind.payload(kind.load(state, ids))
+
+
+def put(state: AppState, kind: Kind, ids: Ids, body: Any) -> tuple[int, dict[str, Any]]:
+    """Create or replace: 201 or 200 with the stored resource, a body a PUT accepts unchanged."""
+    if kind.parent is not None:
+        kind.parent(state, ids)
+    fields = _check_body(body, kind.fields, (kind.params[-1], ids[-1]))
+    stored, created = kind.store(state, ids, fields)
+    return (201 if created else 200), kind.payload(stored)
+
+
+def delete(state: AppState, kind: Kind, ids: Ids) -> None:
+    kind.remove(state, ids)
