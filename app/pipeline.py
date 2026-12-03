@@ -23,6 +23,7 @@ from app import engine, errors
 from app.config import Deployment
 from app.content_safety import apply_filter_policy
 from app.embeddings import embed_text
+from app.semantic_cache import CacheTicket
 from app.state import AppState
 
 REGION_HEADER_VALUE = "local-simulator"
@@ -400,19 +401,21 @@ async def run_chat_completion(
 
     cache = state.config.cache_settings_for(deployment)
     cache_options = _cache_options(max_tokens, stop)
-    cache_vector: list[float] | None = None
+    cache_ticket: CacheTicket | None = None
     if cache.enabled and cache.embeddings_deployment is not None:
         embeddings_deployment = state.config.deployments[cache.embeddings_deployment]
-        cache_vector = embed_text(prompt_text, embeddings_deployment.dimensions)
-        result = state.semantic_cache.lookup(
+        result = state.semantic_cache.begin(
             deployment.name,
-            cache_vector,
+            embed_text(prompt_text, embeddings_deployment.dimensions),
             score_threshold=cache.score_threshold,
             ttl_seconds=cache.ttl_seconds,
+            max_entries=cache.max_entries,
             prompt_text=prompt_text,
             options_key=cache_options,
         )
-        if result is not None:
+        if isinstance(result, CacheTicket):
+            cache_ticket = result
+        else:
             headers["x-semantic-cache"] = "hit"
             headers["x-semantic-cache-score"] = f"{result.distance:.6f}"
             headers["age"] = str(int(result.age_seconds))
@@ -451,16 +454,10 @@ async def run_chat_completion(
                 }
             ]
 
-    if cache.enabled and cache_vector is not None and not output_filtered:
-        state.semantic_cache.store(
-            deployment.name,
-            cache_vector,
-            prompt_text,
-            payload,
-            ttl_seconds=cache.ttl_seconds,
-            max_entries=cache.max_entries,
-            options_key=cache_options,
-        )
+    if cache_ticket is not None and not output_filtered:
+        # Dropped if a deployment write or operator flush happened while this
+        # request was waiting: the answer belongs to the earlier state.
+        state.semantic_cache.complete(cache_ticket, payload)
 
     return _respond(payload, stream=stream, include_usage=include_usage, headers=headers)
 

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import math
 
+import httpx
 import pytest
 
 import app.semantic_cache as semantic_cache_module
 from app.embeddings import embed_text
-from app.semantic_cache import SemanticCache
+from app.main import create_app
+from app.semantic_cache import CacheLookupResult, CacheTicket, SemanticCache
 from tests.conftest import ADMIN_HEADERS, API_HEADERS, CHAT_PATH, base_config, chat_body
 
 
@@ -182,3 +186,58 @@ def test_max_entries_eviction():
     snapshot = cache.snapshot()
     assert snapshot["entries"] == 2
     assert snapshot["partitions"]["part"]["prompts"] == ["prompt 2", "prompt 3"]
+
+
+@pytest.mark.contract("SEMCACHE-FLUSH")
+def test_flush_between_lookup_and_store_drops_the_answer():
+    cache = SemanticCache()
+    vector = embed_text("hello")
+    settings = {"score_threshold": 0.05, "ttl_seconds": 60, "max_entries": 5, "prompt_text": "hello"}
+
+    stale = cache.begin("part", vector, **settings)
+    assert isinstance(stale, CacheTicket)
+    cache.flush()
+    assert cache.complete(stale, {"id": "old"}) is None
+    assert cache.snapshot()["entries"] == 0
+    assert cache.events()[-1]["type"] == "discard"
+
+    fresh = cache.begin("part", vector, **settings)
+    assert isinstance(fresh, CacheTicket)
+    assert cache.complete(fresh, {"id": "new"}) is not None
+    hit = cache.begin("part", vector, **settings)
+    assert isinstance(hit, CacheLookupResult) and hit.entry.payload == {"id": "new"}
+
+
+@pytest.mark.contract("SEMCACHE-FLUSH")
+def test_deployment_write_during_a_slow_request_leaves_nothing_cached(tmp_path):
+    """A request waiting out latency_ms must not cache its answer after a deployment write.
+
+    Before the ticket, the in-flight request stored a 256-dimension vector
+    after the write had flushed the cache and moved the embeddings deployment
+    to 64 dimensions; the next lookup then failed comparing the two.
+    """
+    document = base_config()
+    document["deployments"][0]["latency_ms"] = 150
+    config_path = tmp_path / "foundry.json"
+    config_path.write_text(json.dumps(document), encoding="utf-8")
+    app = create_app(config_path)
+    resized = {"model": "text-embedding-3-small", "kind": "embeddings", "dimensions": 64, "content_filter": None}
+
+    async def scenario() -> tuple[httpx.Response, httpx.Response, httpx.Response, dict]:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+            slow = asyncio.create_task(http.post(CHAT_PATH, headers=API_HEADERS, json=chat_body("capital of France?")))
+            await asyncio.sleep(0.03)
+            write = await http.put(
+                "/foundry/management/deployments/text-embedding-demo", headers=ADMIN_HEADERS, json=resized
+            )
+            first = await slow
+            second = await http.post(CHAT_PATH, headers=API_HEADERS, json=chat_body("capital of France?"))
+            stats = (await http.get("/foundry/management/semantic-cache", headers=ADMIN_HEADERS)).json()
+            return write, first, second, stats
+
+    write, first, second, stats = asyncio.run(scenario())
+    assert write.status_code == 200
+    assert first.status_code == 200 and first.headers["x-semantic-cache"] == "miss"
+    # The stale answer was dropped, so this is a clean miss that then stores.
+    assert second.status_code == 200 and second.headers["x-semantic-cache"] == "miss"
+    assert stats["entries"] == 1 and stats["stores"] == 1
