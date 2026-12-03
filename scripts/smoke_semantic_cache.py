@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import time
 
+import httpx
 from smoke_common import ADMIN_HEADERS, chat, check_health, client, flush_cache, require, retry_call
 
 
-def timed_chat(prompt: str, *, stream: bool = False) -> tuple[float, object]:
+def timed_chat(prompt: str, *, stream: bool = False) -> tuple[float, httpx.Response]:
     start = time.perf_counter()
     response = chat(prompt, stream=stream)
     elapsed = time.perf_counter() - start

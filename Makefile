@@ -35,7 +35,7 @@ help:
 	@printf $(HELP_FMT) "test" "Run pytest with branch coverage"
 	@printf $(HELP_FMT) "fmt" "Format Python with ruff"
 	@printf $(HELP_FMT) "lint" "Run every lint gate"
-	@printf $(HELP_FMT) "lint-check" "ruff format --check and ruff check"
+	@printf $(HELP_FMT) "lint-check" "ruff format --check, ruff check and ty check"
 	@printf $(HELP_FMT) "lint-yaml" "yamllint over the repo"
 	@printf $(HELP_FMT) "compose-config" "Validate the compose file"
 	@printf $(HELP_FMT) "local-ci" "gitleaks + lint + test + compose-config (pre-push gate)"
@@ -110,6 +110,7 @@ lint: lint-check lint-yaml
 lint-check:
 	$(UV_RUN) --extra dev ruff format --check .
 	$(UV_RUN) --extra dev ruff check .
+	$(UV_RUN) --extra dev ty check app tests scripts
 
 lint-yaml:
 	$(UV_RUN) --extra dev yamllint .
