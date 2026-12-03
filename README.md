@@ -245,7 +245,7 @@ If you stay on the defaults, authenticate once with `docker login dhi.io`.
 ```bash
 make hooks        # install lefthook pre-commit/pre-push gates
 make test         # pytest with branch coverage (gate: 75%)
-make lint         # ruff format --check, ruff check, yamllint
+make lint         # ruff format --check, ruff check, ty check, yamllint
 make local-ci     # gitleaks + lint + test + compose-config (pre-push gate)
 ```
 

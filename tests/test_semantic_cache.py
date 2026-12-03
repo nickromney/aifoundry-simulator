@@ -192,19 +192,21 @@ def test_max_entries_eviction():
 def test_flush_between_lookup_and_store_drops_the_answer():
     cache = SemanticCache()
     vector = embed_text("hello")
-    settings = {"score_threshold": 0.05, "ttl_seconds": 60, "max_entries": 5, "prompt_text": "hello"}
 
-    stale = cache.begin("part", vector, **settings)
+    def begin() -> CacheLookupResult | CacheTicket:
+        return cache.begin("part", vector, score_threshold=0.05, ttl_seconds=60, max_entries=5, prompt_text="hello")
+
+    stale = begin()
     assert isinstance(stale, CacheTicket)
     cache.flush()
     assert cache.complete(stale, {"id": "old"}) is None
     assert cache.snapshot()["entries"] == 0
     assert cache.events()[-1]["type"] == "discard"
 
-    fresh = cache.begin("part", vector, **settings)
+    fresh = begin()
     assert isinstance(fresh, CacheTicket)
     assert cache.complete(fresh, {"id": "new"}) is not None
-    hit = cache.begin("part", vector, **settings)
+    hit = begin()
     assert isinstance(hit, CacheLookupResult) and hit.entry.payload == {"id": "new"}
 
 
