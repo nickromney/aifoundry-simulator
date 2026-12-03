@@ -1,19 +1,18 @@
 """Inference request pipeline.
 
-Order of operations mirrors the real service: authentication happens in the
-router, then per-deployment content filtering (prompt side), then the
-semantic cache lookup, then simulated model latency and generation, then
-output-side filtering and annotations, then cache store. Cache lookups run
-before the latency simulation so hits return visibly faster than misses —
-the behaviour semantic caching exists to demonstrate.
+Authentication happens in the router. This module validates each wire
+format's request body and renders its response. The order between those two
+steps (prompt filter, semantic cache, simulated latency, engine, output
+filter, cache store) is shared by chat completions and Responses and lives in
+``app/generation.py``; each format plugs in as a ``WireFormat``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import os
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import Request, Response
@@ -21,9 +20,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from app import engine, errors
 from app.config import Deployment
-from app.content_safety import apply_filter_policy
-from app.embeddings import embed_text
-from app.semantic_cache import CacheTicket
+from app.content_safety import FilterOutcome
+from app.generation import generate, latency_ms
 from app.state import AppState
 
 REGION_HEADER_VALUE = "local-simulator"
@@ -70,13 +68,6 @@ _UNSUPPORTED_RESPONSE_FIELDS = {
 
 def _base_headers() -> dict[str, str]:
     return {"x-request-id": uuid.uuid4().hex, "x-ms-region": REGION_HEADER_VALUE}
-
-
-def _latency_ms(deployment: Deployment) -> int:
-    override = os.getenv("FOUNDRY_LATENCY_MS")
-    if override is not None and override.isdigit():
-        return int(override)
-    return deployment.latency_ms
 
 
 async def _read_json_body(request: Request, *, model_inference: bool = False) -> dict[str, Any] | JSONResponse:
@@ -357,6 +348,43 @@ def _respond(payload: dict[str, Any], *, stream: bool, include_usage: bool, head
     return JSONResponse(content=payload, headers=headers)
 
 
+def _prompt_blocked(outcome: FilterOutcome, headers: dict[str, str], *, model_inference: bool = False) -> Response:
+    response = errors.content_filter_error(
+        outcome.content_filter_result(include_jailbreak=True),
+        model_inference=model_inference,
+    )
+    for key, value in headers.items():
+        response.headers[key] = value
+    return response
+
+
+@dataclass(frozen=True)
+class _ChatWire:
+    """Chat completions as a generation wire format (see app/generation.py)."""
+
+    max_tokens: int | None
+    stop: str | list[str] | None
+
+    def build(self, deployment: Deployment, messages: list[Any]) -> dict[str, Any]:
+        return engine.chat_completion_payload(
+            model=deployment.name, messages=messages, max_tokens=self.max_tokens, stop=self.stop
+        )
+
+    def completion(self, payload: dict[str, Any]) -> str:
+        return payload["choices"][0]["message"]["content"]
+
+    def apply_filters(self, payload: dict[str, Any], prompt: FilterOutcome, output: FilterOutcome | None) -> None:
+        choice = payload["choices"][0]
+        if output is not None:
+            if output.blocked:
+                choice["message"]["content"] = ""
+                choice["finish_reason"] = "content_filter"
+            choice["content_filter_results"] = output.content_filter_result(include_jailbreak=False)
+        payload["prompt_filter_results"] = [
+            {"prompt_index": 0, "content_filter_results": prompt.content_filter_result(include_jailbreak=True)}
+        ]
+
+
 async def run_chat_completion(
     state: AppState,
     deployment: Deployment,
@@ -383,83 +411,22 @@ async def run_chat_completion(
     stop = body.get("stop")
 
     headers = _base_headers()
-    prompt_text = engine.prompt_text_from_messages(messages)
-    policy = state.config.filter_policy_for(deployment)
-
-    prompt_outcome = None
-    if policy is not None:
-        prompt_outcome = apply_filter_policy(prompt_text, policy, state.config)
-        state.safety_stats.record_prompt_check(deployment.name, prompt_outcome)
-        if prompt_outcome.blocked:
-            response = errors.content_filter_error(
-                prompt_outcome.content_filter_result(include_jailbreak=True),
-                model_inference=model_inference,
-            )
-            for key, value in headers.items():
-                response.headers[key] = value
-            return response
-
-    cache = state.config.cache_settings_for(deployment)
-    cache_options = _cache_options(max_tokens, stop)
-    cache_ticket: CacheTicket | None = None
-    if cache.enabled and cache.embeddings_deployment is not None:
-        embeddings_deployment = state.config.deployments[cache.embeddings_deployment]
-        result = state.semantic_cache.begin(
-            deployment.name,
-            embed_text(prompt_text, embeddings_deployment.dimensions),
-            score_threshold=cache.score_threshold,
-            ttl_seconds=cache.ttl_seconds,
-            max_entries=cache.max_entries,
-            prompt_text=prompt_text,
-            options_key=cache_options,
-        )
-        if isinstance(result, CacheTicket):
-            cache_ticket = result
-        else:
-            headers["x-semantic-cache"] = "hit"
-            headers["x-semantic-cache-score"] = f"{result.distance:.6f}"
-            headers["age"] = str(int(result.age_seconds))
-            return _respond(result.entry.payload, stream=stream, include_usage=include_usage, headers=headers)
-        headers["x-semantic-cache"] = "miss"
-
-    latency = _latency_ms(deployment)
-    if latency > 0:
-        await asyncio.sleep(latency / 1000)
-
-    payload = engine.chat_completion_payload(
-        model=deployment.name,
-        messages=messages,
-        max_tokens=max_tokens,
-        stop=stop,
+    generation = await generate(
+        state,
+        deployment,
+        messages,
+        _ChatWire(max_tokens=max_tokens, stop=stop),
+        cache_options=_cache_options(max_tokens, stop),
     )
-
-    output_filtered = False
-    if policy is not None:
-        completion = payload["choices"][0]["message"]["content"]
-        if policy.output_filter:
-            output_outcome = apply_filter_policy(completion, policy, state.config, is_output=True)
-            state.safety_stats.record_output_check(deployment.name, output_outcome)
-            if output_outcome.blocked:
-                output_filtered = True
-                payload["choices"][0]["message"]["content"] = ""
-                payload["choices"][0]["finish_reason"] = "content_filter"
-            payload["choices"][0]["content_filter_results"] = output_outcome.content_filter_result(
-                include_jailbreak=False
-            )
-        if prompt_outcome is not None:
-            payload["prompt_filter_results"] = [
-                {
-                    "prompt_index": 0,
-                    "content_filter_results": prompt_outcome.content_filter_result(include_jailbreak=True),
-                }
-            ]
-
-    if cache_ticket is not None and not output_filtered:
-        # Dropped if a deployment write or operator flush happened while this
-        # request was waiting: the answer belongs to the earlier state.
-        state.semantic_cache.complete(cache_ticket, payload)
-
-    return _respond(payload, stream=stream, include_usage=include_usage, headers=headers)
+    if generation.blocked is not None:
+        return _prompt_blocked(generation.blocked, headers, model_inference=model_inference)
+    if generation.cache_status is not None:
+        headers["x-semantic-cache"] = generation.cache_status
+    if generation.cache_hit is not None:
+        headers["x-semantic-cache-score"] = f"{generation.cache_hit.distance:.6f}"
+        headers["age"] = str(int(generation.cache_hit.age_seconds))
+    assert generation.payload is not None
+    return _respond(generation.payload, stream=stream, include_usage=include_usage, headers=headers)
 
 
 def _validate_embeddings_body(
@@ -545,7 +512,7 @@ async def run_embeddings(
         return validated
     _, inputs, dimensions, encoding_format = validated
 
-    latency = _latency_ms(deployment)
+    latency = latency_ms(deployment)
     if latency > 0:
         await asyncio.sleep(latency / 1000)
 
@@ -681,6 +648,39 @@ def _validate_responses_body(
     return body, messages, input_items
 
 
+@dataclass(frozen=True)
+class _ResponsesWire:
+    """The Responses surface as a generation wire format (see app/generation.py)."""
+
+    body: dict[str, Any]
+
+    def build(self, deployment: Deployment, messages: list[Any]) -> dict[str, Any]:
+        body = self.body
+        return engine.responses_payload(
+            model=deployment.name,
+            messages=messages,
+            max_output_tokens=body.get("max_output_tokens"),
+            instructions=body.get("instructions"),
+            metadata=body.get("metadata", {}),
+            temperature=body.get("temperature"),
+            top_p=body.get("top_p"),
+            store=body.get("store", True),
+        )
+
+    def completion(self, payload: dict[str, Any]) -> str:
+        return payload["output"][0]["content"][0]["text"]
+
+    def apply_filters(self, payload: dict[str, Any], prompt: FilterOutcome, output: FilterOutcome | None) -> None:
+        # Responses carries no filter annotations; a filtered answer is an incomplete response.
+        if output is not None and output.blocked:
+            payload["output"][0]["content"][0]["text"] = ""
+            payload["output_text"] = ""
+            payload["status"] = "incomplete"
+            payload["completed_at"] = None
+            payload["output"][0]["status"] = "incomplete"
+            payload["incomplete_details"] = {"reason": "content_filter"}
+
+
 async def run_responses(state: AppState, deployment: Deployment, request: Request) -> Response:
     body = await _read_json_body(request)
     if isinstance(body, JSONResponse):
@@ -690,45 +690,13 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
         return validated
     body, messages, input_items = validated
     stream = body.get("stream", False)
-    max_output_tokens = body.get("max_output_tokens")
 
     headers = _base_headers()
-    policy = state.config.filter_policy_for(deployment)
-    if policy is not None:
-        prompt_text = engine.prompt_text_from_messages(messages)
-        outcome = apply_filter_policy(prompt_text, policy, state.config)
-        state.safety_stats.record_prompt_check(deployment.name, outcome)
-        if outcome.blocked:
-            response = errors.content_filter_error(outcome.content_filter_result(include_jailbreak=True))
-            for key, value in headers.items():
-                response.headers[key] = value
-            return response
-
-    latency = _latency_ms(deployment)
-    if latency > 0:
-        await asyncio.sleep(latency / 1000)
-
-    payload = engine.responses_payload(
-        model=deployment.name,
-        messages=messages,
-        max_output_tokens=max_output_tokens,
-        instructions=body.get("instructions"),
-        metadata=body.get("metadata", {}),
-        temperature=body.get("temperature"),
-        top_p=body.get("top_p"),
-        store=body.get("store", True),
-    )
-    if policy is not None and policy.output_filter:
-        completion = payload["output"][0]["content"][0]["text"]
-        output_outcome = apply_filter_policy(completion, policy, state.config, is_output=True)
-        state.safety_stats.record_output_check(deployment.name, output_outcome)
-        if output_outcome.blocked:
-            payload["output"][0]["content"][0]["text"] = ""
-            payload["output_text"] = ""
-            payload["status"] = "incomplete"
-            payload["completed_at"] = None
-            payload["output"][0]["status"] = "incomplete"
-            payload["incomplete_details"] = {"reason": "content_filter"}
+    generation = await generate(state, deployment, messages, _ResponsesWire(body))
+    if generation.blocked is not None:
+        return _prompt_blocked(generation.blocked, headers)
+    payload = generation.payload
+    assert payload is not None
     if payload.get("store", True):
         state.responses.put(payload, input_items)
     if stream:

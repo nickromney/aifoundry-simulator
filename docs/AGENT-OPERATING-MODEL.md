@@ -14,7 +14,7 @@ lessons where the next operator can find them.
 | Contract | What behavior may a client rely on? | [SCOPE](SCOPE.md), [contract matrix](../contracts/contract_matrix.yml) | Owning pytest markers; wire assertions |
 | Resource | What identities and policies are configured? | JSON → `app/config.py` | Config validation; management status/deployments |
 | Instance | What mutable state exists now? | `app/state.py` and its stores | Cache/safety observations; Responses lifecycle; blocklist reads |
-| Execution | How does a request transform state and produce output? | Routers → `app/pipeline.py` → engine/stores | Status, headers, usage, filter annotations, SSE |
+| Execution | How does a request transform state and produce output? | Routers → `app/pipeline.py` → `app/generation.py` → engine/stores | Status, headers, usage, filter annotations, SSE |
 | Composition | Which service owns the observed result? | Foundry + optional APIM | Same request direct and through gateway |
 | Learning | What can future work reuse? | Regression tests, contracts, scoped docs, ADRs | Reproduction and verification record |
 
