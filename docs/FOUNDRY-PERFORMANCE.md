@@ -137,9 +137,3 @@ The earlier feature-hash optimization also reproduced on its original
 5,000-embedding workload. Median throughput rose from 6,530 to 12,415
 embeddings/s across ten alternating pairs against `4ee7f51`. This comparison
 measures embedding generation separately from cache lookup.
-
-## Operating context
-
-Use the [agent operating model](AGENT-OPERATING-MODEL.md) to connect this
-feature to configuration, runtime lifetime, neighboring request paths, and
-the cheapest verification that establishes the intended claim.

@@ -38,9 +38,9 @@ help:
 	@printf $(HELP_FMT) "lint-check" "ruff format --check, ruff check and ty check"
 	@printf $(HELP_FMT) "lint-yaml" "yamllint over the repo"
 	@printf $(HELP_FMT) "compose-config" "Validate the compose file"
-	@printf $(HELP_FMT) "local-ci" "gitleaks + lint + test + compose-config (pre-push gate)"
+	@printf $(HELP_FMT) "local-ci" "gitleaks, lint, test, compose-config, provider-check, verify-test (pre-push gate)"
 	@printf $(HELP_FMT) "hooks" "Install lefthook git hooks"
-	@printf $(HELP_FMT) "prereqs" "Check Docker and uv are ready"
+	@printf $(HELP_FMT) "prereqs" "Check Docker and uv are ready (local-ci also needs gitleaks, Go, shellcheck and bats)"
 	@printf $(HELP_FMT) "benchmark" "Measure CPU work (BENCHMARK_SCENARIO=embeddings|cache-hit|cache-miss)"
 	@printf $(HELP_FMT) "profile" "Write a CPU profile to .run/foundry.prof"
 	@printf $(HELP_FMT) "golden-check" "Verify deterministic embeddings/cache behavior against saved outputs"
@@ -120,11 +120,15 @@ compose-config:
 	$(MAKE) -C examples/apim-integration config
 
 local-ci:
-	@command -v gitleaks >/dev/null 2>&1 || { echo "gitleaks is required for local CI"; exit 1; }
+	@for tool in uv docker gitleaks go gofmt shellcheck bats; do \
+		command -v $$tool >/dev/null 2>&1 || { echo "$$tool is required for local CI"; exit 1; }; \
+	done
 	gitleaks detect --source . --config .gitleaks.toml --redact
 	@$(MAKE) --no-print-directory lint
 	@$(MAKE) --no-print-directory test
 	@$(MAKE) --no-print-directory compose-config
+	@$(MAKE) --no-print-directory provider-check
+	@$(MAKE) --no-print-directory verify-test
 
 .PHONY: benchmark profile golden-check
 benchmark:

@@ -495,3 +495,38 @@ def test_catalogue_matches_the_terraform_provider():
     source = (Path(__file__).parent.parent / "terraform-provider-foundrysim/internal/provider/resources.go").read_text()
     provider = dict(re.findall(r'name:\s*"(\w+)",\s*path:\s*"([^"]+)"', source))
     assert provider == {kind.name: kind.path for kind in KINDS}
+
+
+# A resource of each kind that something else still names, and the URL of the
+# thing naming it. None: nothing can refer to a resource of that kind.
+IN_USE: dict[str, tuple[str, str] | None] = {
+    "deployment": (f"{M}/deployments/text-embedding-demo", f"{M}/deployments/gpt-demo"),
+    "content_filter": (f"{M}/content-filters/in-use", f"{M}/deployments/filtered"),
+    "blocklist": (f"{M}/blocklists/demo-blocklist", f"{M}/content-filters/default"),
+    "blocklist_item": None,
+}
+
+
+@pytest.mark.contract("MGMT-REFERENCE-CONFLICTS")
+@pytest.mark.parametrize("kind", KINDS, ids=lambda kind: kind.name)
+def test_every_kind_refuses_to_delete_a_resource_in_use(make_client, kind):
+    """The behaviour the delete rule in test_architecture.py only approximates.
+
+    A new kind fails here until it says what can refer to it.
+    """
+    assert set(IN_USE) == {known.name for known in KINDS}
+    case = IN_USE[kind.name]
+    if case is None:
+        return
+    resource, referrer = case
+    config = base_config()
+    config["content_filters"].append({"name": "in-use"})
+    config["deployments"].append({"name": "filtered", "model": "m", "kind": "chat", "content_filter": "in-use"})
+    client = make_client(config)
+    before = client.get(referrer, headers=ADMIN_HEADERS).json()
+
+    refused = client.delete(resource, headers=ADMIN_HEADERS)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "Conflict"
+    assert client.get(resource, headers=ADMIN_HEADERS).status_code == 200
+    assert client.get(referrer, headers=ADMIN_HEADERS).json() == before

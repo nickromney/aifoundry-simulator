@@ -36,6 +36,15 @@ HELP
 
 vk_env_help() {
   printf '  VERIFY_PORT            port for a new run (default 8120; make up uses 8020)\n'
+  printf '\nWhat counts as proof:\n'
+  printf '  cache                  the x-semantic-cache miss then hit headers, and cache-stats counters that agree\n'
+  printf '  content safety         one request that is blocked (400 content_filter) and one that passes\n'
+  printf '  timings                name the simulated latency (400 ms on gpt-demo)\n'
+  printf '\nNotes:\n'
+  printf '  Use the smoke command here, not make smoke: make smoke targets the stack on port 8020.\n'
+  printf '  cli cache-flush clears entries but not the hit and miss counters; launch again for clean numbers.\n'
+  printf '  request records any HTTP status, so read status.txt in the evidence directory.\n'
+  printf '  If cleanup fails, retry it for that run: VERIFY_RUN_ID=<run-id> control.sh --execute cleanup\n'
 }
 
 vk_sample_commands() {
