@@ -95,9 +95,8 @@ from another surface.
 
 ## Verification budget and durable learning
 
-Start with the contract owner or focused regression. Run `make lint` and
-`make test` for code changes. Compose edits also require `make compose-config`;
-container/network claims require host-port smoke. APIM claims require pairing
+Start with the contract owner or focused regression; `make local-ci` is the
+gate for code changes. Container/network claims require host-port smoke. APIM claims require pairing
 smoke, and gateway budget claims require the sibling's budget checks. Smoke
 requests mutate lab state; pairing smoke clears Foundry's cache. Record skipped
 checks and their limits. A unit test does not establish container connectivity,
@@ -110,44 +109,3 @@ project-wide rule; put procedures here or in the feature doc. Use an ADR when
 ownership or scope changes. Prefer an existing contract ID for stronger evidence;
 add a new ID when a new behavior becomes a promise. Avoid parallel catalogs of
 routes, defaults, commands or test names: inspect code, CLI help and the matrix.
-
-## Implementation plan and completion record
-
-This revision is intentionally bounded to the existing simulator's control
-surface. Each item is independently reviewable and introduces no new service.
-
-- [x] Map abstractions, owners, lifetimes, execution paths, and evidence here.
-- [x] Add selective navigation from README and AGENTS.md; connect shared design
-  and feature guidance to this model rather than duplicating their facts.
-- [x] Implement `foundrysim inspect` as read-only HTTP composition, with explicit
-  partial failure, non-atomicity, and one machine-readable envelope.
-- [x] Extend CLI contract ownership and tests for retained cache state, denied
-  management access, transport failure, and non-JSON upstream failure.
-- [x] Run lint/full tests and review the final diff. `make lint` passed;
-  `make test` passed all 118 tests with 85.92% branch-enabled coverage;
-  `git diff --check` passed. Used `UV_CACHE_DIR=/tmp/foundry-uv-cache`
-  for sandbox-compatible tooling. Container/APIM smoke was not run: this
-  revision changes CLI composition and documentation, not container routing.
-
-Future capability proposals must start with a demonstrated decision that the
-existing evidence cannot resolve. A unified trace would need request correlation,
-bounded retention, redaction and cross-service ownership; persistent state would
-need explicit consistency/lifecycle contracts. These are design constraints for
-separately scoped work, not promised features or dependencies of this plan.
-
-## Sibling comparison — 2026-10-06
-
-Reviewed the uncommitted APIM agent-system changes on top of `a2d38e0`:
-`docs/AGENT-SYSTEM.md`, `docs/AGENT-SYSTEM-PLAN.md`, the CLI/test diff, and
-roadmap integration. Their authority chain and learning loop agree with this
-model. APIM adds offline discovery/request previews and effective-policy
-inspection because its management plane authors and composes gateway policies.
-Foundry's current CLI principally sends inference and reads management evidence;
-its bounded inspection command addresses a different demonstrated gap. Keep
-these interfaces appropriate to their service ownership rather than duplicating
-APIM policy concepts here.
-
-Adopted APIM's narrow-observation-first guidance and explicit sensitive-evidence
-handling. This was a design/diff reasonability comparison, not independent
-execution of APIM's reported checks or a full sibling code review. The sibling
-working tree was read only; its evolving changes are evidence, not dependencies.

@@ -25,8 +25,7 @@ admin key; gateway subscriptions do not grant Foundry management access.
 
 Keep the public request contract separate from the teaching implementation.
 `docs/SCOPE.md` and `contracts/contract_matrix.yml` classify supported,
-adapted, and deferred behavior. Every implemented contract has an owning
-pytest contract marker. Reject unsupported controls explicitly. Preserve
+adapted, and deferred behavior. Reject unsupported controls explicitly. Preserve
 deployment names as routing identities and response model values; the
 underlying model name remains metadata.
 
@@ -53,7 +52,7 @@ See [the integration guide](../examples/apim-integration/README.md).
 | Stored Responses and input items | Per-app response store | Lost |
 | APIM management edits | APIM runtime config, normally its container tmpfs | Governed by APIM lifecycle; independent of Foundry |
 
-Each test should construct its own app and runtime stores. Treat mutable
+Treat mutable
 response bodies, filter metadata, and cache records as owned values: returned
 objects must not let callers mutate future requests. A cache flush clears
 cache state; it is not a deployment reload or a reset of every service.

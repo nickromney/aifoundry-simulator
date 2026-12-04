@@ -13,7 +13,7 @@ make hooks          # lefthook pre-commit (staged lint) + pre-push (local-ci)
 ## Before opening a PR
 
 ```bash
-make local-ci       # gitleaks + lint + test + compose-config
+make local-ci       # gitleaks, lint, test, compose-config, provider-check, verify-test
 ```
 
 There is no push-triggered CI; the pre-push hook runs the same gate
@@ -25,10 +25,11 @@ locally. Skip it only with a reason (`LEFTHOOK=0 git push`).
   is labelled `adapted` in [contracts/contract_matrix.yml](contracts/contract_matrix.yml)
   and explained in [docs/SCOPE.md](docs/SCOPE.md). New surfaces need a
   matrix entry with an owning test — `tests/test_contract_matrix.py`
-  enforces this.
-- **Config is the source of truth.** The management surface stays
-  read-only (except the cache flush); the CLI stays a thin HTTP client
-  with no private back doors.
+  and the route ownership gate in `tests/conftest.py` enforce this.
+- **Config is the source of truth.** Management writes are process-local
+  and must leave a state a config file could produce
+  ([ADR 0002](docs/adr/0002-runtime-writable-management-resources.md)); the
+  CLI stays a thin HTTP client with no private back doors.
 - **No offensive content.** Content-safety behaviour is exercised through
   simulation triggers and the mild demo lexicons; keep it that way.
 - **Coverage gate.** `make test` enforces 75% branch coverage; keep new
