@@ -2,97 +2,204 @@
 
 Request bodies are client-controlled. A list or object where a string was
 expected is unhashable, so a membership test against a set raises before any
-validation message is built. Every field of every inference body is driven
-with every JSON type and must answer with a client error or a success.
+validation message is built. Every route that takes a body is driven with
+every JSON type in every field its handlers read, and must answer with a
+client error or a success.
+
+The routes come from the app and the field names from the handlers' source,
+so a new route fails here until it has a target and a new field is fuzzed
+without anyone listing it.
 """
 
 from __future__ import annotations
 
+import ast
+import importlib
+from pathlib import Path
+from typing import Any
+
 import pytest
 
-from tests.conftest import ANALYZE_PATH, API_HEADERS, CHAT_PATH, EMBEDDINGS_PATH, SHIELD_PATH
+from app.management_resources import KINDS
+from tests import conftest
+from tests.conftest import ADMIN_HEADERS, ANALYZE_PATH, API_HEADERS, CHAT_PATH, CS_VERSION, EMBEDDINGS_PATH, SHIELD_PATH
 
 WRONG = [None, True, 1.5, -1, 0, "x", "", [], {}, [[]], [{}], [None], {"a": []}, ["x", 1]]
+BODY_METHODS = {"POST", "PUT", "PATCH"}
+M = "/foundry/management"
+CHAT = {"messages": [{"role": "user", "content": "hello"}]}
 
-SURFACES = {
-    "azure-chat": (
-        CHAT_PATH,
-        {"messages": [{"role": "user", "content": "hello"}]},
-        [
-            "messages",
-            "max_completion_tokens",
-            "max_tokens",
-            "model",
-            "n",
-            "presence_penalty",
-            "frequency_penalty",
-            "seed",
-            "stop",
-            "stream",
-            "stream_options",
-            "temperature",
-            "top_p",
-            "user",
-            "tools",
-            "response_format",
-        ],
-    ),
-    "v1-chat": (
+# (method, route template) -> (URL, headers, a body the route accepts).
+TARGETS: dict[tuple[str, str], tuple[str, dict[str, str], dict[str, Any]]] = {
+    ("POST", "/openai/deployments/{deployment_name}/chat/completions"): (CHAT_PATH, API_HEADERS, CHAT),
+    ("POST", "/openai/deployments/{deployment_name}/embeddings"): (EMBEDDINGS_PATH, API_HEADERS, {"input": "hello"}),
+    ("POST", "/openai/v1/chat/completions"): (
         "/openai/v1/chat/completions",
-        {"model": "gpt-demo", "messages": [{"role": "user", "content": "hello"}]},
-        ["messages", "model", "max_tokens", "stop", "stream", "stream_options", "n"],
+        API_HEADERS,
+        {"model": "gpt-demo", **CHAT},
     ),
-    "inference-chat": (
-        "/models/chat/completions?api-version=2025-04-01",
-        {"model": "gpt-demo", "messages": [{"role": "user", "content": "hello"}]},
-        ["messages", "model", "max_tokens", "stop", "stream", "temperature", "top_p", "seed"],
-    ),
-    "azure-embeddings": (
-        EMBEDDINGS_PATH,
-        {"input": "hello"},
-        ["input", "dimensions", "encoding_format", "model", "user"],
-    ),
-    "inference-embeddings": (
-        "/models/embeddings?api-version=2025-04-01",
+    ("POST", "/openai/v1/embeddings"): (
+        "/openai/v1/embeddings",
+        API_HEADERS,
         {"model": "text-embedding-demo", "input": "hello"},
-        ["input", "dimensions", "encoding_format", "model"],
     ),
-    "responses": (
-        "/openai/v1/responses",
-        {"model": "gpt-demo", "input": "hello"},
-        ["input", "model", "instructions", "metadata", "max_output_tokens", "store", "stream", "tools", "background"],
+    ("POST", "/openai/v1/responses"): ("/openai/v1/responses", API_HEADERS, {"model": "gpt-demo", "input": "hello"}),
+    ("POST", "/openai/v1/responses/{response_id}/cancel"): ("/openai/v1/responses/resp_none/cancel", API_HEADERS, {}),
+    ("POST", "/models/chat/completions"): (
+        "/models/chat/completions?api-version=2025-04-01",
+        API_HEADERS,
+        {"model": "gpt-demo", **CHAT},
     ),
-    "analyze": (
-        ANALYZE_PATH,
-        {"text": "hello"},
-        ["text", "categories", "blocklistNames", "haltOnBlocklistHit", "outputType"],
+    ("POST", "/models/embeddings"): (
+        "/models/embeddings?api-version=2025-04-01",
+        API_HEADERS,
+        {"model": "text-embedding-demo", "input": "hello"},
     ),
-    "shield": (SHIELD_PATH, {"userPrompt": "hello"}, ["userPrompt", "documents"]),
-    "language": (
+    ("POST", "/contentsafety/text:analyze"): (ANALYZE_PATH, API_HEADERS, {"text": "hello"}),
+    ("POST", "/contentsafety/text:shieldPrompt"): (
+        SHIELD_PATH,
+        API_HEADERS,
+        {"userPrompt": "hello", "documents": ["a"]},
+    ),
+    ("PATCH", "/contentsafety/text/blocklists/{name}"): (
+        f"/contentsafety/text/blocklists/fuzz-list?{CS_VERSION}",
+        API_HEADERS,
+        {"description": "d"},
+    ),
+    ("POST", "/contentsafety/text/blocklists/{name}:addOrUpdateBlocklistItems"): (
+        f"/contentsafety/text/blocklists/demo-blocklist:addOrUpdateBlocklistItems?{CS_VERSION}",
+        API_HEADERS,
+        {"blocklistItems": [{"text": "term", "description": "d", "isRegex": False}]},
+    ),
+    ("POST", "/contentsafety/text/blocklists/{name}:removeBlocklistItems"): (
+        f"/contentsafety/text/blocklists/demo-blocklist:removeBlocklistItems?{CS_VERSION}",
+        API_HEADERS,
+        {"blocklistItemIds": ["missing"]},
+    ),
+    ("POST", "/language/:analyze-text"): (
         "/language/:analyze-text?api-version=2026-05-01",
+        API_HEADERS,
         {
             "kind": "PiiEntityRecognition",
+            "parameters": {"piiCategories": ["Email"]},
             "analysisInput": {"documents": [{"id": "1", "text": "hello"}]},
         },
-        ["kind", "parameters", "analysisInput"],
+    ),
+    ("PUT", f"{M}/deployments/{{name}}"): (
+        f"{M}/deployments/fuzz",
+        ADMIN_HEADERS,
+        {"model": "m", "kind": "chat", "semantic_cache": {"enabled": True}},
+    ),
+    ("PUT", f"{M}/content-filters/{{name}}"): (
+        f"{M}/content-filters/fuzz",
+        ADMIN_HEADERS,
+        {"categories": {"hate": "low"}, "blocklists": ["demo-blocklist"]},
+    ),
+    ("PUT", f"{M}/blocklists/{{name}}"): (f"{M}/blocklists/fuzz", ADMIN_HEADERS, {"description": "d"}),
+    ("PUT", f"{M}/blocklists/{{blocklist_name}}/items/{{item_id}}"): (
+        f"{M}/blocklists/demo-blocklist/items/fuzz",
+        ADMIN_HEADERS,
+        {"text": "term", "is_regex": False},
     ),
 }
 
-CASES = [(surface, field) for surface, (_, _, fields) in SURFACES.items() for field in fields]
+# Where each route module's handlers read body fields, besides the module itself.
+ALSO_READ_IN = {
+    "app.routes.inference": ["app.pipeline"],
+    "app.routes.content_safety_api": [],
+    "app.routes.language_api": ["app.pii"],
+    "app.routes.management": ["app.management_resources", "app.config"],
+}
 
 
-@pytest.mark.parametrize(("surface", "field"), CASES, ids=[f"{s}:{f}" for s, f in CASES])
-def test_wrong_json_types_get_a_client_error(client, surface, field):
-    path, body, _ = SURFACES[surface]
-    for value in WRONG:
-        response = client.post(path, headers=API_HEADERS, json={**body, field: value})
-        assert response.status_code < 500, f"{field}={value!r} -> {response.status_code} {response.text[:200]}"
+def _string_keys(module_name: str) -> set[str]:
+    """Every string used as a key in ``x.get("k")``, ``x.pop("k")``, ``x["k"]`` or ``"k" in x``."""
+    source = Path(importlib.import_module(module_name).__file__ or "").read_text(encoding="utf-8")
+    keys = set()
+    for node in ast.walk(ast.parse(source)):
+        key: Any = None
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {"get", "pop"}:
+            key = node.args[0] if node.args else None
+        elif isinstance(node, ast.Subscript):
+            key = node.slice
+        elif isinstance(node, ast.Compare) and any(isinstance(op, ast.In | ast.NotIn) for op in node.ops):
+            key = node.left
+        if isinstance(key, ast.Constant) and isinstance(key.value, str):
+            keys.add(key.value)
+    return keys
 
 
-@pytest.mark.parametrize("surface", SURFACES)
+def _body_routes() -> dict[tuple[str, str], str]:
+    """(method, template) -> the module that defines the handler, for every route that takes a body."""
+    application = conftest.create_app(conftest.EXAMPLE_CONFIG)
+    return {
+        (method, route.path): route.endpoint.__module__
+        for route in conftest._api_routes(application.routes)
+        for method in (route.methods or ())
+        if method in BODY_METHODS
+    }
+
+
+ROUTES = _body_routes()
+MANAGED_FIELDS = {field for kind in KINDS for field in kind.fields}
+
+
+def _fields(route: tuple[str, str]) -> list[str]:
+    module = ROUTES[route]
+    keys = set(TARGETS[route][2]) | _string_keys(module)
+    for extra in ALSO_READ_IN[module]:
+        keys |= _string_keys(extra)
+    if module == "app.routes.management":
+        keys |= MANAGED_FIELDS
+    return sorted(keys)
+
+
+def _send(client, route: tuple[str, str], body: Any):
+    url, headers, _ = TARGETS[route]
+    return client.request(route[0], url, headers=headers, json=body)
+
+
+def test_every_route_that_takes_a_body_is_fuzzed():
+    assert set(ROUTES) == set(TARGETS), "add a target for each new body-taking route, and drop removed ones"
+    assert set(ROUTES.values()) == set(ALSO_READ_IN), "say where a new route module's handlers read body fields"
+    assert len(ROUTES) >= 18
+    # The harvest must see fields nobody listed by hand.
+    assert {"truncation", "stream_options", "max_completion_tokens"} <= set(
+        _fields(("POST", "/openai/v1/responses")) + _fields(("POST", "/openai/v1/chat/completions"))
+    )
+    assert "input_type" in _fields(("POST", "/models/embeddings"))
+
+
+@pytest.mark.parametrize("route", sorted(TARGETS), ids=lambda route: f"{route[0]} {route[1]}")
+def test_wrong_json_types_get_a_client_error(client, route):
+    valid = TARGETS[route][2]
+    for field in _fields(route):
+        for value in WRONG:
+            response = _send(client, route, {**valid, field: value})
+            assert response.status_code < 500, f"{field}={value!r} -> {response.status_code} {response.text[:200]}"
+
+
+@pytest.mark.parametrize("route", sorted(TARGETS), ids=lambda route: f"{route[0]} {route[1]}")
+def test_wrong_json_types_one_level_down_get_a_client_error(client, route):
+    """Each key inside an object field, or inside the first object of a list field."""
+    valid = TARGETS[route][2]
+    inner_keys = sorted(set(_fields(route)) | {"id", "text", "type", "role", "content"})
+    for field, value in valid.items():
+        inner = value[0] if isinstance(value, list) and value and isinstance(value[0], dict) else value
+        if not isinstance(inner, dict):
+            continue
+        for key in inner_keys:
+            for wrong in WRONG:
+                changed = {**inner, key: wrong}
+                body = {**valid, field: [changed] if isinstance(value, list) else changed}
+                response = _send(client, route, body)
+                assert response.status_code < 500, f"{field}.{key}={wrong!r} -> {response.status_code}"
+
+
+@pytest.mark.parametrize("route", sorted(TARGETS), ids=lambda route: f"{route[0]} {route[1]}")
 @pytest.mark.parametrize("body", [None, True, 1, "x", []])
-def test_a_body_that_is_not_an_object_gets_a_client_error(client, surface, body):
-    response = client.post(SURFACES[surface][0], headers=API_HEADERS, json=body)
+def test_a_body_that_is_not_an_object_gets_a_client_error(client, route, body):
+    response = _send(client, route, body)
     assert 400 <= response.status_code < 500, response.text[:200]
 
 
@@ -115,3 +222,12 @@ def test_wrong_types_inside_messages_and_documents(client, nested):
     assert response.status_code < 500
     response = client.post(SHIELD_PATH, headers=API_HEADERS, json={"userPrompt": "x", "documents": [nested]})
     assert response.status_code < 500
+
+
+@pytest.mark.parametrize("route", sorted(TARGETS), ids=lambda route: f"{route[0]} {route[1]}")
+def test_the_unfuzzed_body_is_accepted(client, route):
+    """Otherwise every fuzzed request would stop at the same early rejection."""
+    if route in conftest.ERROR_ONLY_ROUTES:
+        return
+    response = _send(client, route, TARGETS[route][2])
+    assert response.status_code < 300, response.text[:200]

@@ -148,6 +148,9 @@ def test_blocklist_crud_lifecycle(client):
     )
     assert updated.status_code == 200
     assert updated.json()["description"] == "edited"
+    fetched = client.get(f"/contentsafety/text/blocklists/runtime-list?{CS_VERSION}", headers=API_HEADERS)
+    assert fetched.status_code == 200
+    assert fetched.json()["description"] == "edited"
 
     listed = client.get(f"/contentsafety/text/blocklists?{CS_VERSION}", headers=API_HEADERS)
     names = {item["blocklistName"] for item in listed.json()["value"]}

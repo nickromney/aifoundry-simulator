@@ -16,6 +16,11 @@ make hooks          # lefthook pre-commit (staged lint) + pre-push (local-ci)
 make local-ci       # gitleaks, lint, test, compose-config, provider-check, verify-test
 ```
 
+The gate needs gitleaks, Go, shellcheck and bats as well as uv. After
+changing management resources or the Terraform provider, also run
+`make provider-testacc`: the gate runs only the provider's unit tests, which
+never talk to the simulator.
+
 There is no push-triggered CI; the pre-push hook runs the same gate
 locally. Skip it only with a reason (`LEFTHOOK=0 git push`).
 
