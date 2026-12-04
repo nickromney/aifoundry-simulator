@@ -100,8 +100,7 @@ Labels follow the sibling APIM simulator's discipline, enforced by
 
 `foundrysim inspect` composes existing read-only endpoints into a versioned JSON
 evidence envelope; partial failures produce exit 1. It is a non-atomic client
-observation, with no new HTTP surface or hosted-agent capability. See the
-[agent operating model](AGENT-OPERATING-MODEL.md).
+observation, with no new HTTP surface or hosted-agent capability.
 
 ## Adapted (deterministic simulation, real wire shapes)
 

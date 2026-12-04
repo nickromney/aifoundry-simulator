@@ -143,13 +143,6 @@ The complete supported/adapted/deferred boundary is kept in
 
 `curl http://localhost:8020/` lists every entrypoint.
 
-## Operating as an agent
-
-Start with the [agent operating model](docs/AGENT-OPERATING-MODEL.md) for
-layer ownership, observation/action loops, diagnosis, and verification costs.
-`uv run --extra dev foundrysim inspect` collects read-only health, startup,
-configuration summaries, and runtime counters as one JSON document. It reports
-partial failures and is explicitly non-atomic; it does not export configuration.
 
 ## CLI
 
@@ -262,7 +255,6 @@ owning test.
 
 ## Further Reading
 
-- Shared simulator design and APIM lessons: [docs/SIMULATOR-DESIGN.md](docs/SIMULATOR-DESIGN.md)
 - Measured performance and repeatable profiling: [docs/FOUNDRY-PERFORMANCE.md](docs/FOUNDRY-PERFORMANCE.md)
 - Scope and honest labels: [docs/SCOPE.md](docs/SCOPE.md)
 - Model-serving contracts: [docs/MODEL-SERVING.md](docs/MODEL-SERVING.md)
