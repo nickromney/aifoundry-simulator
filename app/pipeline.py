@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -338,10 +339,21 @@ def _cache_options(max_tokens: int | None, stop: str | list[str] | None) -> str:
     return json.dumps({"max_tokens": max_tokens, "stop": stop}, sort_keys=True, separators=(",", ":"))
 
 
+async def _replay(chunks: list[str]) -> AsyncIterator[str]:
+    """Send already-rendered SSE events, one write per event.
+
+    Starlette runs a plain iterator in its thread pool, one hop per event;
+    the events are already in memory, so an async generator sends the same
+    bytes in the same writes without leaving the event loop.
+    """
+    for chunk in chunks:
+        yield chunk
+
+
 def _respond(payload: dict[str, Any], *, stream: bool, include_usage: bool, headers: dict[str, str]) -> Response:
     if stream:
         return StreamingResponse(
-            iter(engine.sse_chunks(payload, include_usage=include_usage)),
+            _replay(engine.sse_chunks(payload, include_usage=include_usage)),
             media_type="text/event-stream",
             headers=headers,
         )
@@ -701,7 +713,7 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
         state.responses.put(payload, input_items)
     if stream:
         return StreamingResponse(
-            iter(engine.response_sse_chunks(payload)),
+            _replay(engine.response_sse_chunks(payload)),
             media_type="text/event-stream",
             headers=headers,
         )

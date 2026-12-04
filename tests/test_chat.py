@@ -425,3 +425,25 @@ def test_model_inference_embeddings_can_select_the_only_compatible_deployment(cl
     )
     assert response.status_code == 200
     assert response.json()["model"] == "text-embedding-demo"
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (CHAT_PATH, chat_body("Stream please", stream=True)),
+        ("/openai/v1/responses", {"model": "gpt-demo", "input": "hi", "stream": True}),
+    ],
+)
+def test_streaming_stays_on_the_event_loop(client, monkeypatch, path, body):
+    """Starlette runs a plain iterator in its thread pool, one hop per SSE event.
+
+    That hop cost more than the rest of the request, so streams are async generators.
+    """
+
+    async def no_thread_pool(*args, **kwargs):
+        raise AssertionError("a streamed response went through the thread pool")
+
+    monkeypatch.setattr("starlette.concurrency.anyio.to_thread.run_sync", no_thread_pool)
+    response = client.post(path, headers=API_HEADERS, json=body)
+    assert response.status_code == 200
+    assert response.text.count("data: ") >= 4

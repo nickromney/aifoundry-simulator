@@ -137,3 +137,35 @@ The earlier feature-hash optimization also reproduced on its original
 5,000-embedding workload. Median throughput rose from 6,530 to 12,415
 embeddings/s across ten alternating pairs against `4ee7f51`. This comparison
 measures embedding generation separately from cache lookup.
+
+## HTTP request path, 2026-12-04
+
+Measured on macOS arm64 with CPython 3.13.18 against a local uvicorn
+(`FOUNDRY_LATENCY_MS=0`, `examples/foundry.json`), with one HTTP/1.1
+keep-alive connection sending requests one after another. The host was
+busy, so each figure is the range of p50 over three alternating runs.
+
+| Request | p50 before, µs | p50 after, µs |
+| --- | ---: | ---: |
+| Streamed chat completion | 980–1,020 | 270–310 |
+| Chat completion, no filter | 165–220 | 165–190 |
+| `/foundry/health` | 190–260 | unchanged |
+
+Streamed responses passed a plain iterator to `StreamingResponse`, which
+Starlette runs in its thread pool with one hop per SSE event. The events
+are already rendered in memory, so `app/pipeline.py` now replays them from
+an async generator. The bytes and the one-write-per-event framing are
+unchanged. `test_streaming_stays_on_the_event_loop` fails if a stream goes
+back through the thread pool.
+
+A health check costs about as much as an unfiltered chat completion, so
+most of each request is spent in uvicorn's HTTP parser, the event loop and
+FastAPI routing. `httptools` and `uvloop` are therefore runtime
+dependencies: uvicorn selects both automatically when they import, and
+`tests/test_transport.py` fails if it stops doing so. In the same runs they
+brought an unfiltered chat completion from 165–190 µs to 94–111 µs and
+health to 76–84 µs. `uvloop` is skipped on Windows, where uvicorn keeps the
+asyncio loop. Both are compiled packages added after the 2026-10-29
+dependency exposure assessment, which does not cover them. With the example
+config's default `latency_ms: 400` on `gpt-demo`, the simulated model
+latency is over 99% of a chat request; `FOUNDRY_LATENCY_MS=0` removes it.
