@@ -20,9 +20,11 @@ INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
 # [text](target), ![alt](target), with one level of parentheses inside the target.
 INLINE_LINK = re.compile(r"\]\(\s*<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+[\"'(][^)]*)?\)")
 # [label]: target
-REFERENCE = re.compile(r"^ {0,3}\[[^\]\n]+\]:\s*<?([^\s>]+)>?", re.MULTILINE)
+REFERENCE = re.compile(r"^ {0,3}\[(?!\^)[^\]\n]+\]:\s*<?([^\s>]+)>?", re.MULTILINE)  # not a [^footnote]
 HTML_LINK = re.compile(r"""\b(?:href|src)\s*=\s*["']([^"']+)["']""")
 HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
+SETEXT_HEADING = re.compile(r"^ {0,3}(\S[^\n]*)\n {0,3}(?:=+|-+)[ \t]*$", re.MULTILINE)
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 EXPLICIT_ANCHOR = re.compile(r"""<a\s+(?:name|id)\s*=\s*["']([^"']+)["']""")
 
 
@@ -46,13 +48,14 @@ def tracked_markdown(root: Path = REPO_ROOT) -> list[Path]:
 
 
 def _prose(text: str) -> str:
-    return INLINE_CODE.sub("", FENCE.sub("", text))
+    return INLINE_CODE.sub("", HTML_COMMENT.sub("", FENCE.sub("", text)))
 
 
 def anchors(text: str) -> set[str]:
     """Heading anchors as GitHub derives them, plus explicit <a name> and id anchors."""
     found: set[str] = set(EXPLICIT_ANCHOR.findall(text))
-    for heading in HEADING.findall(FENCE.sub("", text)):
+    unfenced = FENCE.sub("", text)
+    for heading in HEADING.findall(unfenced) + SETEXT_HEADING.findall(unfenced):
         plain = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)  # keep a link's text
         slug = re.sub(r"[^\w\- ]", "", plain.lower()).replace(" ", "-")
         candidate, repeat = slug, 0
@@ -107,7 +110,7 @@ def test_contract_doc_refs_exist():
 
 def test_every_link_form_is_checked(tmp_path):
     (tmp_path / "there.md").write_text(
-        "# Title\n\n## Second part: the `code` (v2)\n\n## Second part: the `code` (v2)\n"
+        "Setext title\n============\n\n# Title\n\n## Second part: the `code` (v2)\n\n## Second part: the `code` (v2)\n"
     )
     (tmp_path / "paren(1).md").write_text("x\n")
     page = tmp_path / "page.md"
@@ -119,6 +122,8 @@ def test_every_link_form_is_checked(tmp_path):
         "```\n[not a link](fenced.md)\n```\n"
         '<a name="local"></a>\n\n'
         "[ref]: there.md\n"
+        "A footnote.[^1] <!-- [commented out](gone-comment.md) --> [ok](there.md#setext-title)\n\n"
+        "[^1]: note-text\n"
         "[bad](gone.md) [bad](there.md#no-such-heading) [bad](#nowhere) ![bad](gone.png)\n"
         '[bad][dangling] <a href="gone.html">bad</a> <img src="gone.svg">\n\n'
         "[dangling]: missing.md\n"

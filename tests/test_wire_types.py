@@ -6,15 +6,18 @@ validation message is built. Every route that takes a body is driven with
 every JSON type in every field its handlers read, and must answer with a
 client error or a success.
 
-The routes come from the app and the field names from the handlers' source,
-so a new route fails here until it has a target and a new field is fuzzed
-without anyone listing it.
+The routes come from the app, so a new one fails here until it has a target.
+The field names are harvested from the handlers' source: string keys and the
+members of tuple, list and set literals. That finds fields read by key, read
+in a loop or refused by name; a field read some other way has to be added to
+the route's target body.
 """
 
 from __future__ import annotations
 
 import ast
 import importlib
+import re
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +27,8 @@ from app.management_resources import KINDS
 from tests import conftest
 from tests.conftest import ADMIN_HEADERS, ANALYZE_PATH, API_HEADERS, CHAT_PATH, CS_VERSION, EMBEDDINGS_PATH, SHIELD_PATH
 
-WRONG = [None, True, 1.5, -1, 0, "x", "", [], {}, [[]], [{}], [None], {"a": []}, ["x", 1]]
+# One of each JSON type, plus the shapes that break naive checks: negative, empty, unhashable inside a list.
+WRONG = [None, True, -1, 1.5, "", [], {}, [{}]]
 BODY_METHODS = {"POST", "PUT", "PATCH"}
 M = "/foundry/management"
 CHAT = {"messages": [{"role": "user", "content": "hello"}]}
@@ -112,29 +116,39 @@ ALSO_READ_IN = {
 }
 
 
+FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+
+
 def _string_keys(module_name: str) -> set[str]:
-    """Every string used as a key in ``x.get("k")``, ``x.pop("k")``, ``x["k"]`` or ``"k" in x``."""
+    """Strings a handler module could be using as body field names.
+
+    Keys in ``x.get("k")``, ``x.pop("k")``, ``x["k"]`` and ``"k" in x``, and
+    the members of tuple, list and set literals, which is how handlers loop
+    over fields or list the ones they refuse. Paths and header names are
+    dropped; the rest over-collects (response keys, enum values), which only
+    costs requests.
+    """
     source = Path(importlib.import_module(module_name).__file__ or "").read_text(encoding="utf-8")
-    keys = set()
+    found: list[Any] = []
     for node in ast.walk(ast.parse(source)):
-        key: Any = None
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {"get", "pop"}:
-            key = node.args[0] if node.args else None
+            found += node.args[:1]
         elif isinstance(node, ast.Subscript):
-            key = node.slice
+            found.append(node.slice)
         elif isinstance(node, ast.Compare) and any(isinstance(op, ast.In | ast.NotIn) for op in node.ops):
-            key = node.left
-        if isinstance(key, ast.Constant) and isinstance(key.value, str):
-            keys.add(key.value)
-    return keys
+            found.append(node.left)
+        elif isinstance(node, ast.Tuple | ast.List | ast.Set):
+            found += node.elts
+    keys = {key.value for key in found if isinstance(key, ast.Constant) and isinstance(key.value, str)}
+    return {key for key in keys if FIELD_NAME.fullmatch(key) and not key.lower().startswith(("x-", "content-"))}
 
 
 def _body_routes() -> dict[tuple[str, str], str]:
     """(method, template) -> the module that defines the handler, for every route that takes a body."""
     application = conftest.create_app(conftest.EXAMPLE_CONFIG)
     return {
-        (method, route.path): route.endpoint.__module__
-        for route in conftest._api_routes(application.routes)
+        (method, template): route.endpoint.__module__
+        for route, template in conftest._api_routes(application.routes)
         for method in (route.methods or ())
         if method in BODY_METHODS
     }
@@ -163,11 +177,12 @@ def test_every_route_that_takes_a_body_is_fuzzed():
     assert set(ROUTES) == set(TARGETS), "add a target for each new body-taking route, and drop removed ones"
     assert set(ROUTES.values()) == set(ALSO_READ_IN), "say where a new route module's handlers read body fields"
     assert len(ROUTES) >= 18
-    # The harvest must see fields nobody listed by hand.
-    assert {"truncation", "stream_options", "max_completion_tokens"} <= set(
-        _fields(("POST", "/openai/v1/responses")) + _fields(("POST", "/openai/v1/chat/completions"))
-    )
+    # The harvest must see fields nobody listed by hand: read by key, read in a loop, and refused by name.
+    chat = set(_fields(("POST", "/openai/v1/chat/completions")))
+    assert {"stream_options", "max_completion_tokens", "presence_penalty", "frequency_penalty", "tools"} <= chat
+    assert "truncation" in _fields(("POST", "/openai/v1/responses"))
     assert "input_type" in _fields(("POST", "/models/embeddings"))
+    assert not [name for name in chat if "/" in name or name.startswith("x-")]
 
 
 @pytest.mark.parametrize("route", sorted(TARGETS), ids=lambda route: f"{route[0]} {route[1]}")

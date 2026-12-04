@@ -120,7 +120,7 @@ compose-config:
 	$(MAKE) -C examples/apim-integration config
 
 local-ci:
-	@for tool in gitleaks go gofmt shellcheck bats; do \
+	@for tool in uv docker gitleaks go gofmt shellcheck bats; do \
 		command -v $$tool >/dev/null 2>&1 || { echo "$$tool is required for local CI"; exit 1; }; \
 	done
 	gitleaks detect --source . --config .gitleaks.toml --redact

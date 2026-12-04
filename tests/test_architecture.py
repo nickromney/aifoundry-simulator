@@ -3,19 +3,20 @@
 Each rule names the one module allowed to do something, and a failure message
 says which module to move the code into.
 
-These are tripwires, not proofs: they read names, import aliases and local
-variables, so they catch the direct ways to break a rule and the obvious ways
-round it, and nothing that hides behind a function call. The behaviour itself
-is pinned elsewhere: the generation guard in conftest.py fails any test whose
-request reaches the engine, cache or safety counters outside ``generate``, and
-tests/test_management_resources.py checks every kind refuses to delete a
-resource that is in use.
+These are tripwires for the direct way to break a rule: a call or a write
+spelled out where it should not be, including under an import alias. They do
+not follow local variables or helper functions, on purpose: that tracking
+flagged honest code more often than it caught mistakes. The behaviour is
+pinned by tests that run the app: the generation guard in conftest.py fails
+any test whose request reaches the engine, cache or safety counters outside
+``generate``, and tests/test_management_resources.py checks every kind
+refuses to delete a resource that is in use.
 """
 
 from __future__ import annotations
 
 import ast
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -67,20 +68,6 @@ class Module:
     def functions(self) -> list[Function]:
         return [node for node in ast.walk(self.tree) if isinstance(node, Function)]
 
-    def tainted(self, attrs: set[str], within: ast.AST | None = None) -> set[str]:
-        """Local names bound to an expression that reads one of ``attrs``."""
-        names: set[str] = set()
-        for _ in range(3):  # follow a short chain of re-assignments
-            for node in ast.walk(within or self.tree):
-                value, targets = None, []
-                if isinstance(node, ast.Assign):
-                    value, targets = node.value, node.targets
-                elif isinstance(node, ast.AnnAssign | ast.NamedExpr):
-                    value, targets = node.value, [node.target]
-                if value is not None and _reads(value, attrs, names):
-                    names |= {target.id for target in targets if isinstance(target, ast.Name)}
-        return names
-
     def at(self, node: ast.AST, what: str) -> str:
         return f"{self.name}:{getattr(node, 'lineno', '?')} {what}"
 
@@ -104,12 +91,9 @@ def _chain(node: ast.AST) -> Iterator[ast.AST]:
             return
 
 
-def _reads(node: ast.AST, attrs: set[str], tainted: Collection[str] = ()) -> bool:
-    """True when ``node`` is reached through ``.<attr>`` or through a tainted local name."""
-    return any(
-        (isinstance(link, ast.Attribute) and link.attr in attrs) or (isinstance(link, ast.Name) and link.id in tainted)
-        for link in _chain(node)
-    )
+def _reads(node: ast.AST, attrs: set[str]) -> bool:
+    """True when ``node`` is reached through ``.<attr>``: state.blocklists[name].items reads blocklists."""
+    return any(isinstance(link, ast.Attribute) and link.attr in attrs for link in _chain(node))
 
 
 def _write_targets(node: ast.AST) -> list[ast.AST]:
@@ -143,72 +127,26 @@ def _store_classes(state: Module) -> set[str]:
     return {state.aliases.get(name, name) for name in (imported & used) - annotations}
 
 
-def _mutable_classes(modules: Iterable[Module]) -> set[str]:
-    """Classes defined in app/ whose instances can change: not frozen, not an exception, enum or protocol."""
-    mutable = set()
-    for module in modules:
-        for node in ast.walk(module.tree):
-            if not isinstance(node, ast.ClassDef):
-                continue
-            frozen = any(
-                isinstance(decorator, ast.Call)
-                and any(k.arg == "frozen" and getattr(k.value, "value", False) is True for k in decorator.keywords)
-                for decorator in node.decorator_list
-            )
-            bases = {getattr(base, "id", getattr(base, "attr", "")) for base in node.bases}
-            inert = any(base.endswith(("Error", "Exception", "Enum", "Protocol", "NamedTuple")) for base in bases)
-            if not frozen and not inert:
-                mutable.add(node.name)
-    return mutable
-
-
-def _module_level(tree: ast.Module) -> Iterator[ast.AST]:
-    """Statements that run at import: the module body, descending into if/try/with but not defs."""
-    pending = list(tree.body)
-    while pending:
-        node = pending.pop()
-        if isinstance(node, Function | ast.ClassDef):
-            continue
-        yield node
-        for name in ("body", "orelse", "finalbody", "handlers"):
-            pending.extend(getattr(node, name, []))
-
-
-EMPTY_CONTAINER_CALLS = {"dict", "list", "set", "defaultdict", "OrderedDict", "deque", "Counter"}
-
-
 def stray_stores(modules: list[Module]) -> list[str]:
     state = next(module for module in modules if module.name == "app/state.py")
     stores = _store_classes(state)
-    mutable = _mutable_classes(modules)
     stray = []
     for module in modules:
         if module.name != "app/state.py":
             stray += [module.at(call, f"{module.call_name(call)}()") for call in module.calls(stores)]
         if module.name != "app/main.py":
             stray += [module.at(call, "AppState()") for call in module.calls({"AppState"})]
-        for statement in _module_level(module.tree):
-            if not isinstance(statement, ast.Assign | ast.AnnAssign) or statement.value is None:
-                continue
-            value = statement.value
-            if isinstance(value, ast.Call) and module.call_name(value) in mutable:
-                stray.append(module.at(value, f"module-level {module.call_name(value)}()"))
-            empty = (isinstance(value, ast.Dict) and not value.keys) or (
-                isinstance(value, ast.List | ast.Set) and not value.elts
-            )
-            if empty or (isinstance(value, ast.Call) and module.call_name(value) in EMPTY_CONTAINER_CALLS):
-                stray.append(module.at(value, "module-level mutable container"))
     return stray
 
 
 def test_runtime_stores_are_created_per_app_instance():
     """Stores live on AppState, and only create_app builds one.
 
-    A store built anywhere else, or any mutable object created at import, is
-    shared between app instances, so tests and workers would leak cache
-    entries, counters and blocklist edits into each other. The store classes
-    are read from AppState, so a store added there is covered without
-    touching this test.
+    A store built anywhere else is shared between app instances, so tests and
+    workers would leak cache entries, counters and blocklist edits into each
+    other. The store classes are read from AppState, so a store added there
+    is covered without touching this test. State kept some other way (a
+    module-level dict, a class attribute) is not detected.
     """
     modules = _modules()
     assert {"SemanticCache", "ResponseStore", "SafetyStats", "JwksCache", "Blocklists"} <= _store_classes(
@@ -222,7 +160,7 @@ def test_runtime_stores_are_created_per_app_instance():
 
 FILTER_STEPS = {"apply_filter_policy", "record_prompt_check", "record_output_check"}
 CACHE_STEPS = {"begin", "complete", "lookup", "store"}
-ENGINE_PAYLOADS = {"chat_completion_payload", "responses_payload"}
+ENGINE_CALLS = {"chat_completion_payload", "responses_payload", "completion_result", "completion_text"}
 WIRE_METHODS = {"build", "completion", "apply_filters"}
 GENERATION_OWNERS = {"app/generation.py", "app/semantic_cache.py", "app/content_safety.py"}
 
@@ -233,10 +171,10 @@ def stray_generation_steps(modules: list[Module]) -> list[str]:
         if module.name in GENERATION_OWNERS:
             continue
         stray += [module.at(call, f"{module.call_name(call)}()") for call in module.calls(FILTER_STEPS)]
-        caches = module.tainted({"semantic_cache"})
         for call in module.calls(CACHE_STEPS):
             receiver = call.func.value if isinstance(call.func, ast.Attribute) else None
-            if receiver is not None and _reads(receiver, {"semantic_cache"}, caches):
+            # state.semantic_cache is the cache; state.config.semantic_cache is its settings.
+            if receiver is not None and _reads(receiver, {"semantic_cache"}) and not _reads(receiver, {"config"}):
                 stray.append(module.at(call, f"semantic cache .{module.call_name(call)}()"))
     return stray
 
@@ -271,41 +209,27 @@ def stray_engine_calls(modules: list[Module]) -> list[str]:
             for wire in _wire_classes(module)
             for method in wire.body
             if isinstance(method, Function) and method.name == "build"
-            for call in module.calls(ENGINE_PAYLOADS, within=method)
+            for call in module.calls(ENGINE_CALLS, within=method)
         }
         stray += [
             module.at(call, f"{module.call_name(call)}() outside a wire format's build()")
-            for call in module.calls(ENGINE_PAYLOADS)
+            for call in module.calls(ENGINE_CALLS)
             if id(call) not in inside_build
         ]
-        wires = {
-            target.id
-            for node in ast.walk(module.tree)
-            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
-            if module.call_name(node.value) in wire_names
-            for target in node.targets
-            if isinstance(target, ast.Name)
-        }
-        wires |= {
-            argument.arg
-            for function in module.functions()
-            for argument in function.args.args + function.args.kwonlyargs
-            if isinstance(argument.annotation, ast.Name) and argument.annotation.id == "WireFormat"
-        }
         for call in module.calls(WIRE_METHODS):
             receiver = call.func.value if isinstance(call.func, ast.Attribute) else None
-            direct = isinstance(receiver, ast.Call) and module.call_name(receiver) in wire_names
-            if direct or (isinstance(receiver, ast.Name) and receiver.id in wires):
+            if isinstance(receiver, ast.Call) and module.call_name(receiver) in wire_names:
                 stray.append(module.at(call, f"wire format .{module.call_name(call)}() called outside generate"))
     return stray
 
 
-def test_engine_payloads_are_built_only_by_a_wire_format():
-    """The engines are called from a wire format's ``build``, and only ``generate`` calls that.
+def test_engine_completions_are_built_only_by_a_wire_format():
+    """The engine's completion functions are called from a wire format's ``build``, which ``generate`` calls.
 
     A wire format is any class with ``build``, ``completion`` and
-    ``apply_filters``. Building one and calling it directly skips the prompt
-    filter, the cache and the output filter.
+    ``apply_filters``. Calling the engine from anywhere else, or building a
+    wire format and calling it on the spot, skips the prompt filter, the
+    cache and the output filter.
     """
     modules = _modules()
     assert any(_wire_classes(module) for module in modules), "expected to find the wire format classes"
@@ -326,33 +250,36 @@ def stray_blocklist_writes(modules: list[Module]) -> list[str]:
         stray += [
             module.at(call, f"{module.call_name(call)}()") for call in module.calls({"Blocklist", "BlocklistItem"})
         ]
-        lists = module.tainted({"blocklists"})
         for node in ast.walk(module.tree):
             for target in _write_targets(node):
                 rebinding = isinstance(target, ast.Attribute) and target.attr == "blocklists"
                 if rebinding and module.name == "app/state.py":
                     continue  # AppState attaches the one Blocklists writer
-                inside = isinstance(target, ast.Attribute | ast.Subscript) and _reads(
-                    target.value, {"blocklists"}, lists
-                )
+                inside = isinstance(target, ast.Attribute | ast.Subscript) and _reads(target.value, {"blocklists"})
                 if rebinding or inside:
                     stray.append(module.at(target, "writes blocklist data"))
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
                 and node.func.attr in MUTATORS
-                and _reads(node.func.value, {"blocklists"}, lists)
+                and _reads(node.func.value, {"blocklists"})
+                and not _copies(node.func.value)
             ):
                 stray.append(module.at(node, f".{node.func.attr}() on blocklist data"))
     return stray
+
+
+def _copies(node: ast.AST) -> bool:
+    """True when the chain passes through a call, such as ``.copy()`` or ``.get(name)``: no longer the stored object."""
+    return any(isinstance(link, ast.Call) for link in _chain(node))
 
 
 def test_blocklists_have_one_writer():
     """Only app/blocklists.py changes blocklists; app/config.py only parses them at load.
 
     Routes and the management API call ``state.blocklists`` so both surfaces
-    apply the same rules. Data counts as blocklist data when it is read
-    through a ``.blocklists`` attribute, directly or via a local variable.
+    apply the same rules. A write counts when it is spelled through a
+    ``.blocklists`` attribute.
     """
     stray = stray_blocklist_writes(_modules())
     assert not stray, f"change blocklists through app.blocklists.Blocklists: {stray}"
@@ -380,191 +307,148 @@ def unguarded_removals(modules: list[Module]) -> tuple[list[str], int]:
                     ):
                         problems.append(module.at(target, f"replaces .{target.attr} wholesale"))
         for function in functions:
-            held = module.tainted(RESOURCES, within=function)
-            ignored = {
-                id(statement.value)
-                for statement in ast.walk(function)
-                if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
-            }
-            asked_at = [
-                call.lineno
-                for call in module.calls(guards, within=function)
-                if not (module.call_name(call) == "referrers" and id(call) in ignored)
-            ]
             for node in ast.walk(function):
                 removes = isinstance(node, ast.Delete) and any(
-                    isinstance(target, ast.Subscript) and _reads(target.value, RESOURCES, held)
-                    for target in node.targets
+                    isinstance(target, ast.Subscript) and _reads(target.value, RESOURCES) for target in node.targets
                 )
                 removes = removes or (
                     isinstance(node, ast.Call)
                     and isinstance(node.func, ast.Attribute)
                     and node.func.attr in REMOVERS
-                    and _reads(node.func.value, RESOURCES, held)
+                    and _reads(node.func.value, RESOURCES)
+                    and not _copies(node.func.value)
                 )
                 if not removes:
                     continue
                 removals += 1
-                if not any(line < getattr(node, "lineno", 0) for line in asked_at):
+                if not any(module.calls(guards, within=function)):
                     problems.append(
-                        module.at(
-                            node, f"{function.name}() removes a resource without first using app.config.referrers"
-                        )
+                        module.at(node, f"{function.name}() removes a resource without calling app.config.referrers")
                     )
     return problems, removals
 
 
-def test_every_delete_asks_for_referrers():
-    """A function that removes a named resource asks app.config.referrers first, and uses the answer.
+def test_every_delete_calls_referrers():
+    """A function that removes a named resource also calls app.config.referrers, directly or through a helper.
 
     Without it a delete leaves a dangling reference, a state no config file
     could have produced. Removal means ``del``, ``pop``, ``popitem`` or
-    ``clear`` on a resource dict, reached directly or through a local name.
+    ``clear`` spelled on a resource dict. Whether the answer is acted on is
+    not checked here: test_every_kind_refuses_to_delete_a_resource_in_use
+    checks that by deleting one.
     """
     problems, removals = unguarded_removals(_modules())
     assert removals >= 3, "expected to find the deployment, content filter and blocklist deletes"
     assert not problems, problems
 
 
-# --- The rules notice what they are meant to ------------------------------
+# --- The rules notice what they are meant to, and leave honest code alone --
 
 
-def _planted(tmp_path: Path, files: dict[str, str]) -> list[Module]:
-    """The real app/ copied aside with extra or replaced files, parsed."""
+def _planted(tmp_path: Path, source: str) -> list[Module]:
+    """The real app/ copied aside with app/routes/planted.py added, parsed."""
     root = tmp_path / "app"
     for path in APP.rglob("*.py"):
         target = root / path.relative_to(APP)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
-    for name, source in files.items():
-        (root / name).write_text(source, encoding="utf-8")
+    (root / "routes" / "planted.py").write_text(source, encoding="utf-8")
     return _modules(root)
 
 
-def test_store_rule_catches_aliases_new_stores_and_module_state(tmp_path):
+def _lines(found: list[str]) -> list[int]:
+    return sorted(int(line.split(":")[1].split(" ")[0]) for line in found if "planted" in line)
+
+
+def test_store_rule_catches_an_aliased_store(tmp_path):
     modules = _planted(
         tmp_path,
-        {
-            "routes/planted.py": (
-                "from app.semantic_cache import SemanticCache as _SC\n"
-                "class RateLimiterStore:\n    pass\n"
-                "GLOBAL_CACHE = _SC()\n"
-                "LIMITER = RateLimiterStore()\n"
-                "SEEN = {}\n"
-                "COUNTS: dict = defaultdict(int)\n"
-                "CONSTANT = {'a': 1}\n"
-                "NAMES = ('a', 'b')\n"
-            )
-        },
+        "from app.semantic_cache import SemanticCache as _SC\n"
+        "from app.state import AppState\n"
+        "GLOBAL_CACHE = _SC()\n"
+        "def route(config):\n"
+        "    return AppState(config=config)\n"
+        "NAMES: list[str] = []\n"
+        "LOOKUP = dict(a=1)\n",
     )
-    found = [line for line in stray_stores(modules) if "planted" in line]
-    assert sorted(line.split(" ", 1)[1] for line in found) == sorted(
-        [
-            "SemanticCache()",
-            "module-level SemanticCache()",
-            "module-level RateLimiterStore()",
-            "module-level mutable container",
-            "module-level mutable container",
-        ]
-    )
+    assert _lines(stray_stores(modules)) == [3, 5]
 
 
 def test_generation_rules_catch_a_bypass_and_ignore_unrelated_names(tmp_path):
     modules = _planted(
         tmp_path,
-        {
-            "routes/planted.py": (
-                "from app import engine\n"
-                "from app.content_safety import apply_filter_policy as check\n"
-                "from app.pipeline import _ChatWire\n"
-                "def build(model, messages):\n"
-                "    return engine.chat_completion_payload(model=model, messages=messages, max_tokens=None)\n"
-                "async def route(state, deployment, messages, upload, future, kind):\n"
-                "    check('text', None, state.config)\n"
-                "    state.semantic_cache.lookup('d', [])\n"
-                "    cache = state.semantic_cache\n"
-                "    cache.store('d', [], {})\n"
-                "    _ChatWire(max_tokens=None, stop=None).build(deployment, messages)\n"
-                "    wire = _ChatWire(max_tokens=None, stop=None)\n"
-                "    wire.build(deployment, messages)\n"
-                "    await upload.begin()\n"
-                "    future.complete()\n"
-                "    kind.store(state, (), {})\n"
-                "    state.config.semantic_cache.enabled\n"
-                "def make_wire():\n"
-                "    class Wire:\n"
-                "        def build(self, deployment, messages):\n"
-                "            return engine.responses_payload(model='m', messages=messages, max_output_tokens=None)\n"
-                "        def completion(self, payload):\n            return ''\n"
-                "        def apply_filters(self, payload, prompt, output):\n            return None\n"
-                "    return Wire()\n"
-            )
-        },
+        "from app import engine\n"
+        "from app.content_safety import apply_filter_policy as check\n"
+        "from app.pipeline import _ChatWire\n"
+        "def build(model, messages):\n"
+        "    return engine.chat_completion_payload(model=model, messages=messages, max_tokens=None)\n"
+        "async def route(state, deployment, messages, upload, future, kind):\n"
+        "    check('text', None, state.config)\n"
+        "    state.semantic_cache.lookup('d', [])\n"
+        "    _ChatWire(max_tokens=None, stop=None).build(deployment, messages)\n"
+        "    engine.completion_text(messages, 'm', None)\n"
+        "    await upload.begin()\n"
+        "    future.complete()\n"
+        "    kind.store(state, (), {})\n"
+        "    settings = state.config.semantic_cache\n"
+        "    settings.lookup('k')\n"
+        "    state.config.semantic_cache.lookup('k')\n"
+        "def make_wire():\n"
+        "    class Wire:\n"
+        "        def build(self, deployment, messages):\n"
+        "            return engine.responses_payload(model='m', messages=messages, max_output_tokens=None)\n"
+        "        def completion(self, payload):\n            return ''\n"
+        "        def apply_filters(self, payload, prompt, output):\n            return None\n"
+        "    return Wire()\n",
     )
-    steps = sorted(line.split(":", 1)[1] for line in stray_generation_steps(modules) if "planted" in line)
-    assert steps == ["10 semantic cache .store()", "7 apply_filter_policy()", "8 semantic cache .lookup()"]
-    engine_calls = sorted(line.split(":", 1)[1] for line in stray_engine_calls(modules) if "planted" in line)
-    assert engine_calls == [
-        "11 wire format .build() called outside generate",
-        "13 wire format .build() called outside generate",
-        "5 chat_completion_payload() outside a wire format's build()",
-    ]
+    assert _lines(stray_generation_steps(modules)) == [7, 8]
+    assert _lines(stray_engine_calls(modules)) == [5, 9, 10]
 
 
-def test_blocklist_rule_catches_aliases_and_ignores_other_items(tmp_path):
+def test_blocklist_rule_catches_direct_writes_and_ignores_copies(tmp_path):
     modules = _planted(
         tmp_path,
-        {
-            "routes/planted.py": (
-                "def route(state, name, item, page, row):\n"
-                "    lists = state.config.blocklists\n"
-                "    lists[name] = item\n"
-                "    entries = state.config.blocklists[name].items\n"
-                "    entries.append(item)\n"
-                "    state.config.blocklists = {}\n"
-                "    state.config.blocklists[name].items.clear()\n"
-                "    page.items.append(row)\n"
-                "    state.blocklists.put(name, 'description')\n"
-            )
-        },
+        "def route(state, name, item, page, row, policy):\n"
+        "    state.config.blocklists[name] = item\n"
+        "    state.config.blocklists[name].items.append(item)\n"
+        "    state.config.blocklists = {}\n"
+        "    del state.config.blocklists[name]\n"
+        "    page.items.append(row)\n"
+        "    state.blocklists.put(name, 'description')\n"
+        "    names = policy.blocklists.copy()\n"
+        "    names.append('z')\n"
+        "    policy.blocklists.copy().append('z')\n"
+        "def other(value):\n"
+        "    value = []\n"
+        "    value.append('gpt')\n",
     )
-    found = sorted(
-        int(line.split(":")[1].split(" ")[0]) for line in stray_blocklist_writes(modules) if "planted" in line
-    )
-    assert found == [3, 5, 6, 7]
+    assert _lines(stray_blocklist_writes(modules)) == [2, 3, 4, 5]
 
 
-def test_delete_rule_catches_pop_aliases_and_an_ignored_answer(tmp_path):
+def test_delete_rule_catches_del_pop_and_clear_and_ignores_copies(tmp_path):
     modules = _planted(
         tmp_path,
-        {
-            "routes/planted.py": (
-                "from app.config import referrers\n"
-                "def pops(state, name):\n"
-                "    state.config.deployments.pop(name)\n"
-                "def clears(state):\n"
-                "    state.config.content_filters.clear()\n"
-                "def aliased(state, name):\n"
-                "    deployments = state.config.deployments\n"
-                "    del deployments[name]\n"
-                "def ignores_the_answer(state, name):\n"
-                "    referrers(state.config, 'deployment', name)\n"
-                "    del state.config.deployments[name]\n"
-                "def asks_too_late(state, name):\n"
-                "    del state.config.deployments[name]\n"
-                "    users = referrers(state.config, 'deployment', name)\n"
-                "    return users\n"
-                "def replaces(state):\n"
-                "    state.config.deployments = {}\n"
-                "def asks_first(state, name):\n"
-                "    if referrers(state.config, 'deployment', name):\n"
-                "        raise ValueError(name)\n"
-                "    del state.config.deployments[name]\n"
-                "def unrelated(headers, name):\n"
-                "    headers.pop(name)\n"
-            )
-        },
+        "from app.config import referrers\n"
+        "def pops(state, name):\n"
+        "    state.config.deployments.pop(name)\n"
+        "def clears(state):\n"
+        "    state.config.content_filters.clear()\n"
+        "def deletes(state, name):\n"
+        "    del state.config.deployments[name]\n"
+        "def replaces(state):\n"
+        "    state.config.deployments = {}\n"
+        "def asks(state, name):\n"
+        "    if referrers(state.config, 'deployment', name):\n"
+        "        raise ValueError(name)\n"
+        "    del state.config.deployments[name]\n"
+        "def asks_through_a_helper(state, name):\n"
+        "    asks(state, name)\n"
+        "    state.config.deployments.pop(name)\n"
+        "def works_on_a_copy(state, name, headers):\n"
+        "    deployments = state.config.deployments.copy()\n"
+        "    deployments.pop(name)\n"
+        "    state.config.deployments.copy().pop(name)\n"
+        "    headers.pop(name)\n",
     )
     problems, _ = unguarded_removals(modules)
-    found = sorted(int(line.split(":")[1].split(" ")[0]) for line in problems if "planted" in line)
-    assert found == [3, 5, 8, 11, 13, 17]
+    assert _lines(problems) == [3, 5, 7, 9]

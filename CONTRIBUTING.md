@@ -16,7 +16,8 @@ make hooks          # lefthook pre-commit (staged lint) + pre-push (local-ci)
 make local-ci       # gitleaks, lint, test, compose-config, provider-check, verify-test
 ```
 
-The gate needs gitleaks, Go, shellcheck and bats as well as uv. After
+The gate needs uv, Docker, gitleaks, Go, shellcheck and bats, and names any
+that is missing. After
 changing management resources or the Terraform provider, also run
 `make provider-testacc`: the gate runs only the provider's unit tests, which
 never talk to the simulator.
@@ -29,8 +30,11 @@ locally. Skip it only with a reason (`LEFTHOOK=0 git push`).
 - **Honest labels.** Any behaviour that simulates rather than mirrors Azure
   is labelled `adapted` in [contracts/contract_matrix.yml](contracts/contract_matrix.yml)
   and explained in [docs/SCOPE.md](docs/SCOPE.md). New surfaces need a
-  matrix entry with an owning test — `tests/test_contract_matrix.py`
-  and the route ownership gate in `tests/conftest.py` enforce this.
+  matrix entry with an owning test: `tests/test_contract_matrix.py` keeps
+  ids and tests in step, and the route gate in `tests/conftest.py` fails a
+  full run if any route gets no non-error answer from a contract-marked
+  test. The gate does not check which id that test carries; that is for
+  review.
 - **Config is the source of truth.** Management writes are process-local
   and must leave a state a config file could produce
   ([ADR 0002](docs/adr/0002-runtime-writable-management-resources.md)); the
