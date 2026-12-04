@@ -5,9 +5,11 @@ description = "Config-driven Azure AI Foundry simulator for local Docker-first t
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.115.0",
+    "httptools>=0.6.4",
     "httpx>=0.28.1",
     "pyjwt[crypto]>=2.10.1",
     "uvicorn>=0.34.0",
+    "uvloop>=0.21.0 ; sys_platform != 'win32'",
 ]
 
 [project.optional-dependencies]
