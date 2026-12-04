@@ -31,6 +31,14 @@ contracts:
     owner_tests: [tests/test_management.py::test_root_hint_lists_entrypoints]
     assertion_kind: http-json
 
+  - id: FDY-OPENAPI
+    status: supported
+    surface: simulator
+    module: app/main.py
+    doc_refs: [docs/SCOPE.md]
+    owner_tests: [tests/test_management.py::test_openapi_schema_lists_the_served_routes]
+    assertion_kind: http-json
+
   - id: CONFIG-LOAD
     status: supported
     surface: config

@@ -97,6 +97,11 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   other resource noticing
 - A Terraform/OpenTofu provider over those resources, built from this
   checkout ([terraform-provider-foundrysim](../terraform-provider-foundrysim/README.md))
+- `GET /openapi.json`: the simulator's own generated route list, served
+  without authentication. It has no Azure counterpart and is not Azure's
+  published specification: it lists every route with its path parameters,
+  but not request or response bodies, which the handlers validate
+  themselves. The interactive `/docs` and `/redoc` pages are turned off
 
 `foundrysim inspect` composes existing read-only endpoints into a versioned JSON
 evidence envelope; partial failures produce exit 1. It is a non-atomic client

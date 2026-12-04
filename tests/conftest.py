@@ -192,7 +192,8 @@ def _generation_steps_run_inside_generate(monkeypatch):
 # The gate does not check which contract id that test carries, or what it
 # asserts: tests/test_contract_matrix.py ties ids to tests, and review ties
 # the test to the route. Mounted apps, websockets and plain Starlette routes
-# (FastAPI's own /openapi.json and /docs) are outside it. Checked only when
+# are outside it; of those the app serves only FastAPI's /openapi.json, which
+# has its own contract (FDY-OPENAPI). Checked only when
 # every test file was collected, nothing was deselected, and the run passed.
 
 # Routes whose only possible answer is an error, with the reason.

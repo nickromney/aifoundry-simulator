@@ -4,7 +4,17 @@ import json
 
 import pytest
 
-from tests.conftest import ADMIN_HEADERS, ANALYZE_PATH, API_HEADERS, API_KEY, SHIELD_PATH, base_config, chat_body
+from tests.conftest import (
+    ADMIN_HEADERS,
+    ANALYZE_PATH,
+    API_HEADERS,
+    API_KEY,
+    METHODS,
+    SHIELD_PATH,
+    _api_routes,
+    base_config,
+    chat_body,
+)
 
 
 @pytest.mark.contract("FDY-HEALTH")
@@ -31,6 +41,36 @@ def test_root_hint_lists_entrypoints(client):
     assert "azure_openai_chat" in entrypoints
     assert "content_safety_analyze" in entrypoints
     assert entrypoints["language_pii"] == "/language/:analyze-text?api-version=2026-05-01"
+
+
+@pytest.mark.contract("FDY-OPENAPI")
+def test_openapi_schema_lists_the_served_routes(client):
+    """The simulator's own route list: generated, unauthenticated, and without the interactive docs."""
+    response = client.get("/openapi.json")
+    assert response.status_code == 200
+    schema = response.json()
+    assert schema["openapi"].startswith("3.")
+    assert schema["info"] == {"title": "Azure AI Foundry Simulator", "version": "0.1.0"}
+
+    listed = {
+        (method.upper(), path)
+        for path, operations in schema["paths"].items()
+        for method in operations
+        if method.upper() in METHODS
+    }
+    served = {
+        (method, template)
+        for route, template in _api_routes(client.app.routes)
+        for method in route.methods or ()
+        if method in METHODS
+    }
+    assert listed == served, "every route is listed, and nothing is listed that is not served"
+    chat = schema["paths"]["/openai/deployments/{deployment_name}/chat/completions"]["post"]
+    assert [parameter["name"] for parameter in chat["parameters"]] == ["deployment_name"]
+    assert "requestBody" not in chat, "bodies are validated by the handlers, so the schema does not describe them"
+
+    assert client.get("/docs").status_code == 404
+    assert client.get("/redoc").status_code == 404
 
 
 @pytest.mark.contract("MGMT-AUTH")
