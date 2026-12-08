@@ -37,10 +37,6 @@ packages = ["app"]
 
 [tool.uv]
 exclude-newer = "7 days"
-# ty 1.0.0 was published on 2026-12-01, inside the seven-day cooldown. This
-# fixed cutoff admits that release and nothing newer. Remove the line on or
-# after 2026-12-08, when the cooldown admits 1.0.0 by itself.
-exclude-newer-package = { ty = "2026-12-02T00:00:00Z" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
