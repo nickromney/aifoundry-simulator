@@ -1,11 +1,18 @@
 # Local AI Foundry Simulator
 
-Docker-first Azure AI Foundry lab for local model-serving work: chat,
-embeddings, and text-only Responses endpoints with real wire shapes, **semantic caching**, and
-**content safety** — the two capabilities the sibling
-[apim-simulator](https://github.com/nickromney/apim-simulator) deliberately
-defers because they belong to the service behind the gateway, not the
-gateway. This repo is that service.
+Develop and test against Azure AI Foundry's model-serving APIs on your own
+machine, with no Azure account. The simulator runs in Docker and serves chat,
+embeddings and text-only Responses endpoints with real wire shapes, plus
+**semantic caching**, **content safety** and **PII detection**.
+
+The sibling [apim-simulator](https://github.com/nickromney/apim-simulator) is a
+gateway you can run in front of it. That gateway's AI policies call this
+simulator for content safety, embeddings and PII detection.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/dark.svg">
+  <img src="diagrams/light.svg" alt="Chat calls from your app go through a content filter and a semantic cache to a simulated model. Gateway policies call the content safety, PII detection and embeddings APIs.">
+</picture>
 
 Development and testing only. No model runs here and no agents are hosted:
 completions are deterministic echoes with real `usage` numbers, embeddings are
@@ -22,11 +29,21 @@ transparent simulation. Every "adapted" behaviour is labelled in
 
 ## Quick Start
 
+You need make, [Docker](https://docs.docker.com/get-started/get-docker/) with
+[Compose](https://docs.docker.com/compose/) and
+[Buildx](https://docs.docker.com/build/), and
+[uv](https://docs.astral.sh/uv/) for the smoke tests. The default base images
+also need `docker login dhi.io` once; to avoid that, use
+[public images](#container-hardening).
+
 ```bash
 make prereqs
 make up
 make smoke
 ```
+
+`make prereqs` says how to get anything missing, and `make help` lists every
+command. Stop the simulator with `make down`.
 
 `make up` publishes the simulator on [http://localhost:8020](http://localhost:8020)
 (override the port with `FOUNDRY_PORT`, a number only). The port is published on
@@ -43,9 +60,11 @@ The default config loads three deployments:
 Auth: send `api-key: local-foundry-key-alpha` (or `Authorization: Bearer`).
 Management endpoints take `X-Foundry-Admin-Key: local-foundry-admin-key`.
 
-## The two headline features
+## Headline features
 
 ### Semantic cache
+
+A repeated or near-identical prompt gets a cached answer:
 
 ```bash
 curl -si "http://localhost:8020/openai/deployments/gpt-demo/chat/completions?api-version=2024-10-21" \
@@ -61,14 +80,16 @@ curl -si "http://localhost:8020/openai/deployments/gpt-demo/chat/completions?api
 # age: 3                            (and it returned immediately)
 ```
 
-Real cosine-distance vector search, TTL, eviction, per-deployment
-partitions, SSE replay for streaming clients, stats and flush via the
-management API. The featurisation is lexical, not neural — the docs explain
+The cache has real cosine-distance vector search, TTL, eviction, per-deployment
+partitions and SSE replay for streaming clients. The management API reports its
+stats and flushes it. The featurisation is lexical, not neural — the docs explain
 what that limitation teaches (including why "capital of Spain" is the
 classic semantic-cache wrong-answer hazard):
 [docs/SEMANTIC-CACHE.md](docs/SEMANTIC-CACHE.md).
 
 ### Content safety
+
+The examples below use [jq](https://jqlang.org/) to pick out part of the response.
 
 ```bash
 # Standalone Content Safety service surface
@@ -85,9 +106,9 @@ curl -s "http://localhost:8020/openai/deployments/gpt-demo/chat/completions?api-
 # "content_filter"
 ```
 
-Category severities, Prompt Shields (`text:shieldPrompt`), blocklist CRUD,
-per-deployment RAI policies with low/medium/high/off thresholds, filter
-annotations on success, output-side filtering. Verdicts come from
+The simulator covers category severities, Prompt Shields (`text:shieldPrompt`),
+blocklist CRUD, per-deployment RAI policies with low/medium/high/off thresholds,
+filter annotations on success, and output-side filtering. Verdicts come from
 simulation triggers, configurable lexicons, and jailbreak heuristics —
 transparent by design: [docs/CONTENT-SAFETY.md](docs/CONTENT-SAFETY.md).
 
@@ -102,7 +123,7 @@ curl -s "http://localhost:8020/language/:analyze-text?api-version=2026-05-01" \
 # Mail ****************, I am ******** [simulate:pii=Person:********]
 ```
 
-The Azure AI Language PII call APIM makes from a `send-request` policy.
+This is the Azure AI Language PII call that APIM makes from a `send-request` policy.
 Regex detectors find emails, phone numbers, Luhn-valid card numbers, US SSNs,
 UK National Insurance numbers and IPv4 addresses; `[simulate:pii=Person:<name>]`
 forces a name. `characterMask` redaction keeps the text the same length, so a
@@ -113,12 +134,12 @@ redacted JSON body stays valid JSON: [docs/PII.md](docs/PII.md).
 The simulator follows the Azure/OpenAI wire contract for the model-serving
 features it implements, while keeping the local model deterministic:
 
-- Deployment names are the inference `model` value and response `model` value.
-  The configured underlying model name is management metadata, not a second
-  routing identity.
 - Chat completions support text messages, stop sequences, token limits, SSE,
   and streamed usage. Embeddings support text input plus `float` and `base64`
   encoding.
+- Deployment names are the inference `model` value and response `model` value.
+  The configured underlying model name is management metadata, not a second
+  routing identity.
 - Responses supports synchronous and text-only streaming, stored response
   retrieval, input-item listing, and deletion. Its state is process-local.
 - Tools, function calling, multimodal input, background work, conversations,
@@ -133,19 +154,18 @@ The complete supported/adapted/deferred boundary is kept in
 
 | Surface | Path | Notes |
 | --- | --- | --- |
-| Azure OpenAI deployment-scoped | `POST /openai/deployments/{d}/chat/completions`, `/embeddings` (+`?api-version=`) | SSE streaming supported |
-| Foundry v1 | `POST /openai/v1/chat/completions`, `/embeddings`, `/responses`; `GET /openai/v1/models`; Responses lifecycle routes | `model` in body routes to a deployment; optional `api-version=v1|preview` |
-| Azure AI Model Inference | `POST /models/chat/completions`, `/embeddings` (+`?api-version=2025-04-01`) | text-only model serving; `extra-parameters` is an explicit request header |
-| Content Safety | `POST /contentsafety/text:analyze`, `text:shieldPrompt`; blocklist CRUD (+`?api-version=`) | 2024-09-01 shapes |
 | Azure AI Language PII | `POST /language/:analyze-text?api-version=2026-05-01` | `PiiEntityRecognition` only; accepts `Ocp-Apim-Subscription-Key` |
-| Management | `GET /foundry/health`, `/startup`; `/foundry/management/{status,deployments,semantic-cache,content-safety}` | admin-key gated; cache flush via `DELETE` |
-| Route list | `GET /openapi.json` | generated, unauthenticated; routes and path parameters only, not Azure's specification |
-| Management resources | `PUT`, `GET`, `DELETE /foundry/management/{deployments,content-filters,blocklists}/{name}`, `/blocklists/{name}/items/{item_id}` | admin-key gated; config-file body shape; process-local ([ADR 0002](docs/adr/0002-runtime-writable-management-resources.md)) |
+| Azure AI Model Inference | `POST /models/chat/completions`, `/embeddings` (+`?api-version=2025-04-01`) | text-only model serving; `extra-parameters` is an explicit request header |
+| Azure OpenAI deployment-scoped | `POST /openai/deployments/{d}/chat/completions`, `/embeddings` (+`?api-version=`) | SSE streaming supported |
+| Content Safety | `POST /contentsafety/text:analyze`, `text:shieldPrompt`; blocklist CRUD (+`?api-version=`) | 2024-09-01 shapes |
 | Deployment rate limits | `tokens_per_minute`, `requests_per_minute` on a deployment; `GET /foundry/management/rate-limits` | 429 with `Retry-After` and `x-ratelimit-*` headers; off unless set ([docs/RATE-LIMITS.md](docs/RATE-LIMITS.md)) |
 | Fault rules and reset | `GET`, `PUT`, `DELETE /foundry/management/faults`; `POST /foundry/management/reset` | admin-key gated; inject 429/500/503 and latency per deployment, return to the config file's state ([docs/FAULTS-AND-RESET.md](docs/FAULTS-AND-RESET.md)) |
+| Foundry v1 | `POST /openai/v1/chat/completions`, `/embeddings`, `/responses`; `GET /openai/v1/models`; Responses lifecycle routes | `model` in body routes to a deployment; optional `api-version=v1\|preview` |
+| Management | `GET /foundry/health`, `/startup`; `/foundry/management/{status,deployments,semantic-cache,content-safety}` | admin-key gated; cache flush via `DELETE` |
+| Management resources | `PUT`, `GET`, `DELETE /foundry/management/{deployments,content-filters,blocklists}/{name}`, `/blocklists/{name}/items/{item_id}` | admin-key gated; config-file body shape; process-local ([ADR 0002](docs/adr/0002-runtime-writable-management-resources.md)) |
+| Route list | `GET /openapi.json` | generated, unauthenticated; routes and path parameters only, not Azure's specification |
 
 `curl http://localhost:8020/` lists every entrypoint.
-
 
 ## CLI
 
@@ -163,8 +183,8 @@ uv run foundrysim safety-stats
 
 ## Configuration
 
-One JSON file describes the resource — deployments, content filter
-policies, blocklists, semantic cache, auth keys:
+One JSON file describes the resource: its deployments, content filter
+policies, blocklists, semantic cache and auth keys. See
 [examples/foundry.json](examples/foundry.json). Point the container at your
 own with a bind mount and `AIFOUNDRY_CONFIG_PATH`, for example via a
 compose override:
@@ -184,7 +204,7 @@ Data-plane requests authenticate with a key from `auth.api_keys`
 (`api-key`, `Authorization: Bearer <key>`, or `Ocp-Apim-Subscription-Key`
 on Language). For keyless managed identity auth, enable `auth.entra`: a
 bearer JWT from a trusted issuer is validated (RS256, issuer, audience,
-expiry) and authorized against `auth.entra.role_assignments`, which maps a
+expiry) and authorised against `auth.entra.role_assignments`, which maps a
 principal to built-in role names such as `Cognitive Services OpenAI User`.
 `auth.disable_local_auth: true` mirrors Azure's `disableLocalAuth` and
 rejects every key. Both are off by default. Details, the role table and
@@ -197,7 +217,7 @@ start with a line-item error rather than failing the first request.
 ## Pairing with the APIM simulator
 
 Run the APIM-shaped gateway in front of this Foundry-shaped backend for the
-full local story — subscription keys and `llm-token-limit` budgets at the
+full local story: subscription keys and `llm-token-limit` budgets at the
 gateway, semantic cache and content filtering behind it. With this repo's
 `make up` running, the apim-simulator checkout brings up and verifies the
 pairing with `make up-ai-foundry && make smoke-ai-foundry`; details and a
@@ -209,7 +229,7 @@ owns a forwarding lab: once the sibling gateway image is built, run
 gateway policy fragment runs and it never asserts a gateway 403.
 
 The sibling's `core-pii` and `core-content-safety` fragments in front of this
-simulator, with a seven-check smoke, are owned and tested by the sibling, in its
+simulator, with a smoke test, are owned and tested by the sibling, in its
 [examples/policy-fragments](https://github.com/nickromney/apim-simulator/tree/main/examples/policy-fragments)
 directory. What that pairing expects from this repo (deployment
 `gpt-nofilter`, the demo key, the echo text, Language redaction) and the
@@ -223,11 +243,16 @@ managed identity tokens from the gateway's issuer
 `system-assigned` identity `Cognitive Services User`. Keys still work, because
 `disable_local_auth` stays `false`.
 
+To run both simulators with [Langfuse](https://langfuse.com/) on a local
+[kind](https://kind.sigs.k8s.io/) cluster, see
+[langfuse-apim-foundry](https://github.com/nickromney/langfuse-apim-foundry).
+
 ## Container Hardening
 
 Same posture as the sibling repo: non-root user, read-only root filesystem,
 `cap_drop: [ALL]`, `no-new-privileges`, `tmpfs` scratch, healthcheck, and
-Docker Hardened Image bases by default. To use upstream images instead:
+[Docker Hardened Image](https://docs.docker.com/dhi/) bases by default. To use
+upstream images instead:
 
 ```bash
 cp .env.example .env
@@ -238,18 +263,29 @@ If you stay on the defaults, authenticate once with `docker login dhi.io`.
 
 ## Development
 
-```bash
-make hooks        # install lefthook pre-commit/pre-push gates
-make test         # pytest with branch coverage (gate: 75%)
-make lint         # ruff format --check, ruff check, ty check, yamllint
-make local-ci     # gitleaks, lint, test, compose-config, provider-check, verify-test (pre-push gate)
-```
+Run `make lint test` before committing. It needs
+[shellcheck](https://www.shellcheck.net/) and [uv](https://docs.astral.sh/uv/),
+which installs [yamllint](https://yamllint.readthedocs.io/) and the other Python
+tools, but no running stack.
 
-The Terraform provider in
+Run `make local-ci` before pushing, or let the pre-push hook run it. It needs no
+running stack either, but also needs [Bats](https://bats-core.readthedocs.io/),
+Docker, [gitleaks](https://github.com/gitleaks/gitleaks) and
+[Go](https://go.dev/doc/install).
+
+| Command | Does |
+| --- | --- |
+| `make diagrams` | Draws the README diagram. Needs [D2](https://d2lang.com/) |
+| `make hooks` | Installs the pre-commit and pre-push hooks. Needs [lefthook](https://lefthook.dev/) |
+| `make lint` | Runs [ruff](https://docs.astral.sh/ruff/) (format and lint checks), [ty](https://docs.astral.sh/ty/), shellcheck and yamllint |
+| `make local-ci` | Runs gitleaks, then `lint`, `test`, `compose-config`, `provider-check` and `verify-test` |
+| `make test` | Runs [pytest](https://docs.pytest.org/) and fails below 75% branch coverage |
+
+The [Terraform](https://developer.hashicorp.com/terraform) provider in
 [terraform-provider-foundrysim/](terraform-provider-foundrysim/README.md)
 manages deployments, content filters and blocklists on a running simulator.
-It needs Go; `make provider-check` runs its unit tests and `make
-provider-testacc` its acceptance tests against a throwaway simulator.
+It needs Go. `make provider-check` runs its unit tests, and
+`make provider-testacc` runs its acceptance tests against a throwaway simulator.
 
 The contract matrix gate (`tests/test_contract_matrix.py`) keeps
 [contracts/contract_matrix.yml](contracts/contract_matrix.yml) and the
@@ -258,14 +294,15 @@ owning test.
 
 ## Further Reading
 
-- Measured performance and repeatable profiling: [docs/FOUNDRY-PERFORMANCE.md](docs/FOUNDRY-PERFORMANCE.md)
-- Scope and honest labels: [docs/SCOPE.md](docs/SCOPE.md)
-- Model-serving contracts: [docs/MODEL-SERVING.md](docs/MODEL-SERVING.md)
-- Semantic cache guide: [docs/SEMANTIC-CACHE.md](docs/SEMANTIC-CACHE.md)
-- Content safety guide: [docs/CONTENT-SAFETY.md](docs/CONTENT-SAFETY.md)
-- PII detection guide: [docs/PII.md](docs/PII.md)
-- Azure vocabulary map: [docs/FOUNDRY-TERM-MAP.md](docs/FOUNDRY-TERM-MAP.md)
-- Why this repo exists: [docs/adr/0001-simulate-the-services-apim-defers-to.md](docs/adr/0001-simulate-the-services-apim-defers-to.md)
-- Why management resources are writable: [docs/adr/0002-runtime-writable-management-resources.md](docs/adr/0002-runtime-writable-management-resources.md)
-- Terraform provider: [terraform-provider-foundrysim](terraform-provider-foundrysim/README.md)
 - APIM pairing: [examples/apim-integration](examples/apim-integration/README.md)
+- Architecture decisions: [docs/adr](docs/adr/)
+- Azure vocabulary map: [docs/FOUNDRY-TERM-MAP.md](docs/FOUNDRY-TERM-MAP.md)
+- Content safety guide: [docs/CONTENT-SAFETY.md](docs/CONTENT-SAFETY.md)
+- Faults and reset: [docs/FAULTS-AND-RESET.md](docs/FAULTS-AND-RESET.md)
+- Measured performance and repeatable profiling: [docs/FOUNDRY-PERFORMANCE.md](docs/FOUNDRY-PERFORMANCE.md)
+- Model-serving contracts: [docs/MODEL-SERVING.md](docs/MODEL-SERVING.md)
+- PII detection guide: [docs/PII.md](docs/PII.md)
+- Rate limits: [docs/RATE-LIMITS.md](docs/RATE-LIMITS.md)
+- Scope and honest labels: [docs/SCOPE.md](docs/SCOPE.md)
+- Semantic cache guide: [docs/SEMANTIC-CACHE.md](docs/SEMANTIC-CACHE.md)
+- Terraform provider: [terraform-provider-foundrysim](terraform-provider-foundrysim/README.md)

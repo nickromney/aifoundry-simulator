@@ -7,6 +7,9 @@ pre-commit:
     ruff-check:
       glob: "*.py"
       run: uv run --extra dev ruff check {staged_files}
+    shellcheck:
+      glob: "scripts/*.sh"
+      run: shellcheck {staged_files}
     ty:
       glob: "*.py"
       run: uv run --extra dev ty check {staged_files}

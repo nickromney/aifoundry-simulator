@@ -17,8 +17,8 @@ make local-ci       # gitleaks, lint, test, compose-config, provider-check, veri
 ```
 
 The gate needs uv, Docker, gitleaks, Go, shellcheck and bats, and names any
-that is missing. After
-changing management resources or the Terraform provider, also run
+that is missing. `make prereqs` checks for them all at once. After changing
+management resources or the Terraform provider, also run
 `make provider-testacc`: the gate runs only the provider's unit tests, which
 never talk to the simulator.
 
