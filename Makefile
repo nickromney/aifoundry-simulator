@@ -15,7 +15,7 @@ BENCHMARK_ENTRIES ?= 128
 
 # `make help` is generated from the ## comments, under the ##@ headings. Keep targets
 # sorted within each heading, and the verification skill last: its targets are in the include.
-.PHONY: benchmark build compose-config down fmt golden-check help hooks lint lint-check lint-shell lint-yaml local-ci logs pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-testacc restart smoke smoke-cache smoke-foundry smoke-safety test up up-keyless
+.PHONY: benchmark build compose-config diagrams down fmt golden-check help hooks lint lint-check lint-shell lint-yaml local-ci logs pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-testacc restart smoke smoke-cache smoke-foundry smoke-safety test up up-keyless
 
 ##@ Stack lifecycle
 
@@ -60,6 +60,11 @@ benchmark: ## Measure CPU work (BENCHMARK_SCENARIO=embeddings|cache-hit|cache-mi
 compose-config: ## Validate the compose files
 	$(COMPOSE) config --quiet
 	$(MAKE) -C examples/apim-integration config
+
+diagrams: ## Draw the README diagram (needs D2)
+	@set -e; for theme in light dark; do \
+	  d2 --layout elk --pad 10 diagrams/$$theme.d2 diagrams/$$theme.svg; \
+	done
 
 fmt: ## Format Python with ruff
 	$(UV_RUN) --extra dev ruff format .

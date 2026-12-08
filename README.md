@@ -9,6 +9,11 @@ The sibling [apim-simulator](https://github.com/nickromney/apim-simulator) is a
 gateway you can run in front of it. That gateway's AI policies call this
 simulator for content safety, embeddings and PII detection.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/dark.svg">
+  <img src="diagrams/light.svg" alt="Chat calls from your app go through a content filter and a semantic cache to a simulated model. Gateway policies call the content safety, PII detection and embeddings APIs.">
+</picture>
+
 Development and testing only. No model runs here and no agents are hosted:
 completions are deterministic echoes with real `usage` numbers, embeddings are
 deterministic feature-hash vectors, and content-safety verdicts are
@@ -270,6 +275,7 @@ Docker, [gitleaks](https://github.com/gitleaks/gitleaks) and
 
 | Command | Does |
 | --- | --- |
+| `make diagrams` | Draws the README diagram. Needs [D2](https://d2lang.com/) |
 | `make hooks` | Installs the pre-commit and pre-push hooks. Needs [lefthook](https://lefthook.dev/) |
 | `make lint` | Runs [ruff](https://docs.astral.sh/ruff/) (format and lint checks), [ty](https://docs.astral.sh/ty/), shellcheck and yamllint |
 | `make local-ci` | Runs gitleaks, then `lint`, `test`, `compose-config`, `provider-check` and `verify-test` |

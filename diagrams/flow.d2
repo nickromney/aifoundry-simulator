@@ -1,0 +1,29 @@
+# What the README diagram shows. Draw it with `make diagrams`.
+grid-rows: 2
+grid-columns: 2
+horizontal-gap: 70
+vertical-gap: 30
+
+app: Your app {class: caller}
+chat: Chat {
+  class: group
+  grid-rows: 1
+  horizontal-gap: 100
+  filter: Content\nfilter {class: trace}
+  cache: Semantic\ncache {class: trace}
+  model: Simulated\nmodel {class: model}
+}
+policies: Gateway\npolicies {class: gateway}
+apis: Other APIs {
+  class: group
+  grid-rows: 1
+  horizontal-gap: 100
+  safety: Content\nsafety {class: gateway}
+  pii: PII\ndetection {class: gateway}
+  embeddings: Embeddings {class: gateway}
+}
+
+app -> chat {class: model-flow}
+chat.filter -> chat.cache {class: model-flow}
+chat.cache -> chat.model: Miss {class: model-flow}
+policies -> apis {class: manage-flow}
