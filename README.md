@@ -5,9 +5,9 @@ machine, with no Azure account. The simulator runs in Docker and serves chat,
 embeddings and text-only Responses endpoints with real wire shapes, plus
 **semantic caching**, **content safety** and **PII detection**.
 
-The sibling [apim-simulator](https://github.com/nickromney/apim-simulator)
-deliberately leaves semantic caching and content safety to the service behind
-the gateway. This repo is that service.
+The sibling [apim-simulator](https://github.com/nickromney/apim-simulator) is a
+gateway you can run in front of it. That gateway's AI policies call this
+simulator for content safety, embeddings and PII detection.
 
 Development and testing only. No model runs here and no agents are hosted:
 completions are deterministic echoes with real `usage` numbers, embeddings are
@@ -224,7 +224,7 @@ owns a forwarding lab: once the sibling gateway image is built, run
 gateway policy fragment runs and it never asserts a gateway 403.
 
 The sibling's `core-pii` and `core-content-safety` fragments in front of this
-simulator, with a seven-check smoke, are owned and tested by the sibling, in its
+simulator, with a smoke test, are owned and tested by the sibling, in its
 [examples/policy-fragments](https://github.com/nickromney/apim-simulator/tree/main/examples/policy-fragments)
 directory. What that pairing expects from this repo (deployment
 `gpt-nofilter`, the demo key, the echo text, Language redaction) and the
@@ -289,13 +289,14 @@ owning test.
 ## Further Reading
 
 - APIM pairing: [examples/apim-integration](examples/apim-integration/README.md)
+- Architecture decisions: [docs/adr](docs/adr/)
 - Azure vocabulary map: [docs/FOUNDRY-TERM-MAP.md](docs/FOUNDRY-TERM-MAP.md)
 - Content safety guide: [docs/CONTENT-SAFETY.md](docs/CONTENT-SAFETY.md)
+- Faults and reset: [docs/FAULTS-AND-RESET.md](docs/FAULTS-AND-RESET.md)
 - Measured performance and repeatable profiling: [docs/FOUNDRY-PERFORMANCE.md](docs/FOUNDRY-PERFORMANCE.md)
 - Model-serving contracts: [docs/MODEL-SERVING.md](docs/MODEL-SERVING.md)
 - PII detection guide: [docs/PII.md](docs/PII.md)
+- Rate limits: [docs/RATE-LIMITS.md](docs/RATE-LIMITS.md)
 - Scope and honest labels: [docs/SCOPE.md](docs/SCOPE.md)
 - Semantic cache guide: [docs/SEMANTIC-CACHE.md](docs/SEMANTIC-CACHE.md)
 - Terraform provider: [terraform-provider-foundrysim](terraform-provider-foundrysim/README.md)
-- Why management resources are writable: [docs/adr/0002-runtime-writable-management-resources.md](docs/adr/0002-runtime-writable-management-resources.md)
-- Why this repo exists: [docs/adr/0001-simulate-the-services-apim-defers-to.md](docs/adr/0001-simulate-the-services-apim-defers-to.md)
