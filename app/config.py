@@ -125,6 +125,9 @@ class Deployment:
     semantic_cache: SemanticCacheSettings | None = None
     latency_ms: int = 0
     dimensions: int = 256
+    # Rate limits over a 60-second window; None means unlimited (app/rate_limits.py).
+    tokens_per_minute: int | None = None
+    requests_per_minute: int | None = None
 
 
 @dataclass(frozen=True)
@@ -251,6 +254,14 @@ def parse_deployment(raw: Any, context: str, defaults: SemanticCacheSettings) ->
     semantic_cache = None
     if raw.get("semantic_cache") is not None:  # null, like absent, inherits the root defaults
         semantic_cache = _parse_semantic_cache(raw["semantic_cache"], context=context, defaults=defaults)
+    limits: dict[str, int | None] = {}
+    for limit in ("tokens_per_minute", "requests_per_minute"):
+        value = raw.get(limit)
+        _require(
+            value is None or (isinstance(value, int) and not isinstance(value, bool) and value >= 1),
+            f"{context}: {limit} must be a positive integer or null",
+        )
+        limits[limit] = value
     return Deployment(
         name=name,
         model=model,
@@ -259,6 +270,8 @@ def parse_deployment(raw: Any, context: str, defaults: SemanticCacheSettings) ->
         semantic_cache=semantic_cache,
         latency_ms=latency_ms,
         dimensions=dimensions,
+        tokens_per_minute=limits["tokens_per_minute"],
+        requests_per_minute=limits["requests_per_minute"],
     )
 
 

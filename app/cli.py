@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -174,6 +175,34 @@ def cmd_safety_stats(args: argparse.Namespace) -> int:
         return _show(client.get("/foundry/management/content-safety", headers=_admin_headers(args)))
 
 
+def cmd_rate_limits(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        return _show(client.get("/foundry/management/rate-limits", headers=_admin_headers(args)))
+
+
+def cmd_faults(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        return _show(client.get("/foundry/management/faults", headers=_admin_headers(args)))
+
+
+def cmd_faults_set(args: argparse.Namespace) -> int:
+    """Replace the fault rule set with the JSON document in a file ('-' reads stdin)."""
+    document = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+    headers = {**_admin_headers(args), "content-type": "application/json"}
+    with _client(args) as client:
+        return _show(client.put("/foundry/management/faults", headers=headers, content=document))
+
+
+def cmd_faults_clear(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        return _show(client.delete("/foundry/management/faults", headers=_admin_headers(args)))
+
+
+def cmd_reset(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        return _show(client.post("/foundry/management/reset", headers=_admin_headers(args)))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="foundrysim", description="Client for a running aifoundry-simulator")
     parser.add_argument(
@@ -232,6 +261,15 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("cache-events", help="Recent semantic cache events").set_defaults(func=cmd_cache_events)
     subparsers.add_parser("cache-flush", help="Flush the semantic cache").set_defaults(func=cmd_cache_flush)
     subparsers.add_parser("safety-stats", help="Content safety counters").set_defaults(func=cmd_safety_stats)
+    subparsers.add_parser("rate-limits", help="Deployment rate limits and current use").set_defaults(
+        func=cmd_rate_limits
+    )
+    subparsers.add_parser("faults", help="Show the fault rules and their fire counts").set_defaults(func=cmd_faults)
+    faults_set = subparsers.add_parser("faults-set", help="Replace the fault rules from a JSON file")
+    faults_set.add_argument("file", help="Path to a JSON rule set, or '-' for stdin")
+    faults_set.set_defaults(func=cmd_faults_set)
+    subparsers.add_parser("faults-clear", help="Remove every fault rule").set_defaults(func=cmd_faults_clear)
+    subparsers.add_parser("reset", help="Return to the config file's starting state").set_defaults(func=cmd_reset)
     return parser
 
 

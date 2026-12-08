@@ -23,6 +23,21 @@ def create_app(config_path: str | Path | None = None) -> FastAPI:
     application = FastAPI(title="Azure AI Foundry Simulator", version=SERVICE_VERSION, docs_url=None, redoc_url=None)
     application.state.foundry = AppState(config=config)
 
+    def reset() -> AppState:
+        """Replace the runtime state with a fresh one built from the config file.
+
+        The config is loaded before anything is replaced, so a file that has
+        become invalid raises ``ConfigError`` and leaves the running state
+        alone. The JWKS cache and the start time are carried over: fetched
+        signing keys are not simulator state, and uptime is the process's.
+        """
+        previous: AppState = application.state.foundry
+        fresh = AppState(config=load_config(config_path), jwks=previous.jwks, started_at=previous.started_at)
+        application.state.foundry = fresh
+        return fresh
+
+    application.state.reset = reset
+
     application.include_router(inference.azure_router)
     application.include_router(inference.v1_router)
     application.include_router(inference.models_router)
@@ -35,7 +50,7 @@ def create_app(config_path: str | Path | None = None) -> FastAPI:
         return {
             "service": SERVICE_NAME,
             "version": SERVICE_VERSION,
-            "resource": config.name,
+            "resource": application.state.foundry.config.name,
             "entrypoints": {
                 "azure_openai_chat": "/openai/deployments/{deployment}/chat/completions?api-version=2024-10-21",
                 "azure_openai_embeddings": "/openai/deployments/{deployment}/embeddings?api-version=2024-10-21",
@@ -54,6 +69,8 @@ def create_app(config_path: str | Path | None = None) -> FastAPI:
                 "language_pii": "/language/:analyze-text?api-version=2026-05-01",
                 "health": "/foundry/health",
                 "management_status": "/foundry/management/status",
+                "management_faults": "/foundry/management/faults",
+                "management_reset": "/foundry/management/reset",
             },
         }
 

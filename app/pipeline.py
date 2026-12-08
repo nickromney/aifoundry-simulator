@@ -67,6 +67,16 @@ _UNSUPPORTED_RESPONSE_FIELDS = {
 }
 
 
+# request.state attribute a runner sets to the tokens its answer reports, for
+# the deployment's rate limit (app/rate_limits.py). Unset means none.
+TOKENS_USED = "foundry_tokens_used"
+
+
+def _note_tokens(request: Request, payload: dict[str, Any], *, cached: bool = False) -> None:
+    """Record what this answer costs: its reported total, or nothing for a semantic-cache hit."""
+    setattr(request.state, TOKENS_USED, 0 if cached else int(payload["usage"]["total_tokens"]))
+
+
 def _base_headers() -> dict[str, str]:
     return {"x-request-id": uuid.uuid4().hex, "x-ms-region": REGION_HEADER_VALUE}
 
@@ -438,6 +448,7 @@ async def run_chat_completion(
         headers["x-semantic-cache-score"] = f"{generation.cache_hit.distance:.6f}"
         headers["age"] = str(int(generation.cache_hit.age_seconds))
     assert generation.payload is not None
+    _note_tokens(request, generation.payload, cached=generation.cache_hit is not None)
     return _respond(generation.payload, stream=stream, include_usage=include_usage, headers=headers)
 
 
@@ -534,6 +545,7 @@ async def run_embeddings(
         dimensions=dimensions,
         encoding_format=encoding_format,
     )
+    _note_tokens(request, payload)
     return JSONResponse(content=payload, headers=_base_headers())
 
 
@@ -709,6 +721,7 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
         return _prompt_blocked(generation.blocked, headers)
     payload = generation.payload
     assert payload is not None
+    _note_tokens(request, payload)
     if payload.get("store", True):
         state.responses.put(payload, input_items)
     if stream:

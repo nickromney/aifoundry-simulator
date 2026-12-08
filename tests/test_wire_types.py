@@ -100,6 +100,11 @@ TARGETS: dict[tuple[str, str], tuple[str, dict[str, str], dict[str, Any]]] = {
         {"categories": {"hate": "low"}, "blocklists": ["demo-blocklist"]},
     ),
     ("PUT", f"{M}/blocklists/{{name}}"): (f"{M}/blocklists/fuzz", ADMIN_HEADERS, {"description": "d"}),
+    ("PUT", f"{M}/faults"): (
+        f"{M}/faults",
+        ADMIN_HEADERS,
+        {"seed": 1, "rules": [{"name": "fuzz", "latency_ms": 1, "fault": {"type": "rate_limit"}}]},
+    ),
     ("PUT", f"{M}/blocklists/{{blocklist_name}}/items/{{item_id}}"): (
         f"{M}/blocklists/demo-blocklist/items/fuzz",
         ADMIN_HEADERS,
@@ -112,8 +117,11 @@ ALSO_READ_IN = {
     "app.routes.inference": ["app.pipeline"],
     "app.routes.content_safety_api": [],
     "app.routes.language_api": ["app.pii"],
-    "app.routes.management": ["app.management_resources", "app.config"],
+    "app.routes.management": ["app.management_resources", "app.config", "app.faults"],
 }
+
+# Routes with a body method that read no body at all, so there is nothing to fuzz.
+BODYLESS = {("POST", f"{M}/reset")}
 
 
 FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
@@ -150,7 +158,7 @@ def _body_routes() -> dict[tuple[str, str], str]:
         (method, template): route.endpoint.__module__
         for route, template in conftest._api_routes(application.routes)
         for method in (route.methods or ())
-        if method in BODY_METHODS
+        if method in BODY_METHODS and (method, template) not in BODYLESS
     }
 
 
@@ -176,7 +184,8 @@ def _send(client, route: tuple[str, str], body: Any):
 def test_every_route_that_takes_a_body_is_fuzzed():
     assert set(ROUTES) == set(TARGETS), "add a target for each new body-taking route, and drop removed ones"
     assert set(ROUTES.values()) == set(ALSO_READ_IN), "say where a new route module's handlers read body fields"
-    assert len(ROUTES) >= 18
+    assert len(ROUTES) >= 19
+    assert BODYLESS <= conftest.served_routes(conftest.create_app(conftest.EXAMPLE_CONFIG))
     # The harvest must see fields nobody listed by hand: read by key, read in a loop, and refused by name.
     chat = set(_fields(("POST", "/openai/v1/chat/completions")))
     assert {"stream_options", "max_completion_tokens", "presence_penalty", "frequency_penalty", "tools"} <= chat

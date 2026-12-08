@@ -129,6 +129,8 @@ def deployment_payload(deployment: Deployment) -> dict[str, Any]:
         "content_filter": deployment.content_filter,
         "latency_ms": deployment.latency_ms,
         "dimensions": deployment.dimensions,
+        "tokens_per_minute": deployment.tokens_per_minute,
+        "requests_per_minute": deployment.requests_per_minute,
         "semantic_cache": None if deployment.semantic_cache is None else _cache_payload(deployment.semantic_cache),
     }
 
@@ -307,7 +309,18 @@ KINDS: tuple[Kind, ...] = (
     Kind(
         name="deployment",
         path="deployments/{name}",
-        fields=frozenset({"model", "kind", "content_filter", "latency_ms", "dimensions", "semantic_cache"}),
+        fields=frozenset(
+            {
+                "model",
+                "kind",
+                "content_filter",
+                "latency_ms",
+                "dimensions",
+                "tokens_per_minute",
+                "requests_per_minute",
+                "semantic_cache",
+            }
+        ),
         load=_load_deployment,
         store=_store_deployment,
         remove=_remove_deployment,

@@ -17,4 +17,8 @@ pre-commit:
 pre-push:
   commands:
     local-ci:
-      run: make local-ci
+      # Git exports GIT_DIR and friends to hooks. On a push from a linked
+      # worktree they point at the main checkout, and a test fixture that runs
+      # `git init` would then write there (it has set core.bare=true). Drop
+      # them so the gate sees only its own working tree.
+      run: env $(git rev-parse --local-env-vars | sed 's/^/-u /') make local-ci
