@@ -65,6 +65,27 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   rules ([ADR 0002](adr/0002-runtime-writable-management-resources.md)).
   The config file sets the starting state; writes are process-local and lost
   on restart
+- The official `openai` Python client, unmodified, as a tested caller:
+  `AzureOpenAI` on the deployment-scoped routes and `OpenAI` on
+  `/openai/v1` (chat, streaming, embeddings, Responses and its lifecycle,
+  model listing), its error classes for the simulator's 400/401/404/429, and
+  its retry loop against injected faults (`tests/test_openai_sdk.py`). Other
+  SDKs (`azure-ai-inference`, `azure-ai-projects`, Semantic Kernel,
+  LangChain) are not tested
+- Per-deployment rate limits (`tokens_per_minute`, `requests_per_minute`):
+  429 with `Retry-After` and `x-ratelimit-*` headers once a deployment's
+  60-second window is spent. The status, headers and `Retry-After` are the
+  contract; admission is adapted (tokens are charged from reported usage
+  after the answer, one fixed window)
+  ([RATE-LIMITS.md](RATE-LIMITS.md), [ADR 0004](adr/0004-deployment-rate-limits.md))
+- Operator fault rules on the inference routes (`/foundry/management/faults`):
+  injected 429 with `Retry-After`, 500, 503 and added latency, selected by
+  deployment, probability and a hit budget, reproducible from a seed. The
+  status codes and `Retry-After` are the contract; the error bodies are
+  adapted ([FAULTS-AND-RESET.md](FAULTS-AND-RESET.md))
+- `POST /foundry/management/reset`: re-read the config file and drop every
+  runtime write, cache entry, counter, stored Response and fault rule
+  ([FAULTS-AND-RESET.md](FAULTS-AND-RESET.md))
 - A project may declare zero, one or several of each resource, and the config
   file and the management API agree on what is valid:
   - `deployments` may be empty or absent (the API can delete down to zero).
@@ -165,9 +186,12 @@ observation, with no new HTTP surface or hosted-agent capability.
   `semantic_cache`, `content_safety`) without a restart
 - The `azapi`/`azurerm` providers deploying to the simulator unchanged (an
   ARM facade); the sibling's analysis applies here too
-- Gateway concerns (token rate limits, quotas, products, subscriptions) —
-  that is the sibling APIM simulator's job; compose the two instead
-  (see [examples/apim-integration](../examples/apim-integration/README.md))
+- Gateway concerns (per-subscription or per-key token limits, quotas,
+  products, subscriptions) — that is the sibling APIM simulator's job;
+  compose the two instead
+  (see [examples/apim-integration](../examples/apim-integration/README.md)).
+  A deployment's own TPM/RPM is supported, above
+- Provisioned-throughput (PTU) behaviour and quota shared between deployments
 - Model quality of any kind, including tokenizer-accurate counting
 
 ## Out of scope permanently

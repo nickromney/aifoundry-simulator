@@ -13,6 +13,7 @@ Foundry exposes model deployments:
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
@@ -112,6 +113,33 @@ async def _model_from_body(
     return body["model"]
 
 
+async def _run(request: Request, deployment: Deployment, runner: Any, **options: Any) -> Response:
+    """Run ``runner`` for ``deployment`` unless an operator fault rule fires first.
+
+    Every inference route reaches its pipeline runner through here, after
+    authentication and deployment resolution, so fault rules and the
+    deployment's rate limits cover all three route families and never mask an
+    auth or routing error. A fault is decided first: an injected failure is
+    not counted against the deployment's limits.
+    """
+    state = _state(request)
+    decision = state.faults.decide(deployment.name)
+    if decision.latency_ms > 0:
+        await asyncio.sleep(decision.latency_ms / 1000)
+    if decision.fault is not None:
+        return errors.injected_fault(decision.fault)
+    admission = state.rate_limits.admit(deployment)
+    if admission is None:
+        return await runner(state, deployment, request, **options)
+    if not admission.allowed:
+        return errors.rate_limit_exceeded(admission)
+    response = await runner(state, deployment, request, **options)
+    # The runner notes the tokens its answer reports; an error answer notes none.
+    charged = state.rate_limits.charge(deployment, getattr(request.state, pipeline.TOKENS_USED, 0))
+    response.headers.update(charged.headers())
+    return response
+
+
 def _model_not_found(model: str) -> JSONResponse:
     return errors.openai_error(
         404,
@@ -132,7 +160,7 @@ async def azure_chat_completions(deployment_name: str, request: Request) -> Resp
     deployment = _resolve(request, deployment_name, "chat")
     if isinstance(deployment, JSONResponse):
         return deployment
-    return await pipeline.run_chat_completion(_state(request), deployment, request)
+    return await _run(request, deployment, pipeline.run_chat_completion)
 
 
 @azure_router.post("/openai/deployments/{deployment_name}/embeddings", response_model=None)
@@ -143,7 +171,7 @@ async def azure_embeddings(deployment_name: str, request: Request) -> Response:
     deployment = _resolve(request, deployment_name, "embeddings")
     if isinstance(deployment, JSONResponse):
         return deployment
-    return await pipeline.run_embeddings(_state(request), deployment, request)
+    return await _run(request, deployment, pipeline.run_embeddings)
 
 
 # --- Foundry v1 surface ---------------------------------------------------
@@ -190,8 +218,8 @@ async def _v1_dispatch(
     if isinstance(resolved, JSONResponse):
         return resolved
     if model_inference:
-        return await runner(_state(request), resolved, request, model_inference=True)
-    return await runner(_state(request), resolved, request)
+        return await _run(request, resolved, runner, model_inference=True)
+    return await _run(request, resolved, runner)
 
 
 @v1_router.post("/chat/completions", response_model=None)

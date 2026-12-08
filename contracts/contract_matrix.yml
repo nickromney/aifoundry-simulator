@@ -771,6 +771,158 @@ contracts:
       - tests/test_management.py::test_zero_to_one_to_two_to_zero_equals_the_empty_config
     assertion_kind: http-json
 
+  - id: MGMT-RESET
+    status: supported
+    surface: management
+    module: app/routes/management.py
+    doc_refs: [docs/SCOPE.md, docs/FAULTS-AND-RESET.md]
+    owner_tests:
+      - tests/test_faults_and_reset.py::test_reset_returns_to_the_config_file
+      - tests/test_faults_and_reset.py::test_reset_twice_clears_nothing_the_second_time
+      - tests/test_faults_and_reset.py::test_reset_keeps_uptime_and_reads_the_file_again
+      - tests/test_faults_and_reset.py::test_reset_refuses_an_invalid_file_and_keeps_the_running_state
+      - tests/test_faults_and_reset.py::test_reset_reads_no_body
+    assertion_kind: http-json
+
+  - id: MGMT-FAULT-RULES
+    status: supported
+    surface: management
+    module: app/faults.py
+    doc_refs: [docs/SCOPE.md, docs/FAULTS-AND-RESET.md]
+    owner_tests:
+      - tests/test_faults_and_reset.py::test_fault_rules_round_trip
+      - tests/test_faults_and_reset.py::test_fault_rules_need_admin_key
+      - tests/test_faults_and_reset.py::test_invalid_fault_rules_are_refused_and_change_nothing
+    assertion_kind: http-json
+
+  - id: FAULT-RATE-LIMIT
+    status: adapted
+    surface: management
+    module: app/errors.py
+    doc_refs: [docs/SCOPE.md, docs/FAULTS-AND-RESET.md]
+    owner_tests:
+      - tests/test_faults_and_reset.py::test_rate_limit_fault_is_a_429_with_retry_after
+      - tests/test_faults_and_reset.py::test_rate_limit_retry_after_defaults_to_one_second
+    assertion_kind: http-json
+
+  - id: FAULT-SERVER-ERRORS
+    status: adapted
+    surface: management
+    module: app/errors.py
+    doc_refs: [docs/SCOPE.md, docs/FAULTS-AND-RESET.md]
+    owner_tests:
+      - tests/test_faults_and_reset.py::test_server_faults
+    assertion_kind: http-json
+
+  - id: FAULT-ROUTE-COVERAGE
+    status: supported
+    surface: management
+    module: app/routes/inference.py
+    doc_refs: [docs/SCOPE.md, docs/FAULTS-AND-RESET.md]
+    owner_tests:
+      - tests/test_faults_and_reset.py::test_a_fault_covers_every_inference_route
+      - tests/test_faults_and_reset.py::test_a_fault_never_masks_auth_or_routing_errors
+    assertion_kind: http-json
+
+  - id: FAULT-SELECTION
+    status: supported
+    surface: management
+    module: app/faults.py
+    doc_refs: [docs/SCOPE.md, docs/FAULTS-AND-RESET.md]
+    owner_tests:
+      - tests/test_faults_and_reset.py::test_deployment_selector_and_first_firing_rule_wins
+      - tests/test_faults_and_reset.py::test_times_stops_a_rule_and_the_next_rule_takes_over
+      - tests/test_faults_and_reset.py::test_probability_is_reproducible_for_a_seed
+      - tests/test_faults_and_reset.py::test_probability_zero_never_fires_and_one_always_does
+    assertion_kind: http-json
+
+  - id: FAULT-LATENCY
+    status: supported
+    surface: management
+    module: app/faults.py
+    doc_refs: [docs/SCOPE.md, docs/FAULTS-AND-RESET.md]
+    owner_tests:
+      - tests/test_faults_and_reset.py::test_latency_rule_delays_a_successful_answer
+      - tests/test_faults_and_reset.py::test_latency_and_fault_combine_in_one_rule
+      - tests/test_faults_and_reset.py::test_latency_only_rules_add_up_and_the_first_fault_ends_the_walk
+    assertion_kind: http-json
+
+  - id: RATE-LIMIT-REQUESTS
+    status: adapted
+    surface: inference
+    module: app/rate_limits.py
+    doc_refs: [docs/SCOPE.md, docs/RATE-LIMITS.md, docs/adr/0004-deployment-rate-limits.md]
+    owner_tests:
+      - tests/test_rate_limits.py::test_requests_per_minute_refuses_the_request_after_the_limit
+      - tests/test_rate_limits.py::test_the_window_reopens_after_sixty_seconds
+    assertion_kind: http-json
+
+  - id: RATE-LIMIT-TOKENS
+    status: adapted
+    surface: inference
+    module: app/rate_limits.py
+    doc_refs: [docs/SCOPE.md, docs/RATE-LIMITS.md, docs/adr/0004-deployment-rate-limits.md]
+    owner_tests:
+      - tests/test_rate_limits.py::test_tokens_per_minute_charges_reported_usage_and_refuses_once_spent
+      - tests/test_rate_limits.py::test_streaming_answers_are_charged_and_carry_the_headers
+      - tests/test_rate_limits.py::test_embeddings_and_responses_are_charged
+      - tests/test_rate_limits.py::test_a_semantic_cache_hit_counts_as_a_request_but_costs_no_tokens
+    assertion_kind: http-json
+
+  - id: RATE-LIMIT-SCOPE
+    status: supported
+    surface: inference
+    module: app/routes/inference.py
+    doc_refs: [docs/SCOPE.md, docs/RATE-LIMITS.md, docs/adr/0004-deployment-rate-limits.md]
+    owner_tests:
+      - tests/test_rate_limits.py::test_limits_are_per_deployment_and_unlimited_deployments_send_no_headers
+      - tests/test_rate_limits.py::test_rejected_and_refused_requests_are_not_counted
+      - tests/test_rate_limits.py::test_every_route_family_shares_the_deployment_window
+    assertion_kind: http-json
+
+  - id: RATE-LIMIT-MANAGEMENT
+    status: supported
+    surface: inference
+    module: app/routes/management.py
+    doc_refs: [docs/SCOPE.md, docs/RATE-LIMITS.md, docs/adr/0004-deployment-rate-limits.md]
+    owner_tests:
+      - tests/test_rate_limits.py::test_rate_limit_status_lists_limited_deployments
+      - tests/test_rate_limits.py::test_limits_follow_a_deployment_write_and_reset_empties_the_windows
+      - tests/test_rate_limits.py::test_limits_must_be_positive_integers
+    assertion_kind: http-json
+
+  - id: SDK-OPENAI-AZURE
+    status: supported
+    surface: sdk
+    module: app/routes/inference.py
+    doc_refs: [docs/SCOPE.md]
+    owner_tests:
+      - tests/test_openai_sdk.py::test_azure_client_chat_completion
+      - tests/test_openai_sdk.py::test_azure_client_streams_a_chat_completion_with_usage
+      - tests/test_openai_sdk.py::test_azure_client_embeddings
+      - tests/test_openai_sdk.py::test_azure_client_maps_the_simulators_errors
+    assertion_kind: sdk-client
+
+  - id: SDK-OPENAI-V1
+    status: supported
+    surface: sdk
+    module: app/routes/inference.py
+    doc_refs: [docs/SCOPE.md]
+    owner_tests:
+      - tests/test_openai_sdk.py::test_v1_client_chat_responses_and_models
+      - tests/test_openai_sdk.py::test_v1_client_streams_a_response
+    assertion_kind: sdk-client
+
+  - id: SDK-OPENAI-RETRY
+    status: supported
+    surface: sdk
+    module: app/routes/inference.py
+    doc_refs: [docs/SCOPE.md]
+    owner_tests:
+      - tests/test_openai_sdk.py::test_the_sdk_raises_rate_limit_error_with_the_simulators_headers
+      - tests/test_openai_sdk.py::test_the_sdk_retries_injected_faults_and_succeeds
+    assertion_kind: sdk-client
+
   - id: CLI-CLIENT
     status: supported
     surface: cli

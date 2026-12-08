@@ -37,6 +37,8 @@ RESOURCES: dict[str, tuple[str, Any, dict[str, Any], dict[str, Any]]] = {
             "content_filter": "default",
             "latency_ms": 5,
             "dimensions": 256,
+            "tokens_per_minute": 1000,
+            "requests_per_minute": 6,
             "semantic_cache": {
                 "enabled": True,
                 "score_threshold": 0.2,
@@ -51,6 +53,8 @@ RESOURCES: dict[str, tuple[str, Any, dict[str, Any], dict[str, Any]]] = {
             "content_filter": None,
             "latency_ms": 0,
             "dimensions": 256,
+            "tokens_per_minute": None,
+            "requests_per_minute": None,
             "semantic_cache": None,
         },
     ),
@@ -162,6 +166,8 @@ def test_put_deployment_omitted_fields_take_config_defaults(client):
         "content_filter": "default",
         "latency_ms": 0,
         "dimensions": 256,
+        "tokens_per_minute": None,
+        "requests_per_minute": None,
         "semantic_cache": None,
     }
 

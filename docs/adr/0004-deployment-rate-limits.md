@@ -1,0 +1,54 @@
+# ADR 0004: Deployments carry their own rate limits
+
+- Status: proposed
+- Date: 2026-12-08
+- Deciders: repo maintainer
+
+## Context
+
+[ADR 0001](0001-simulate-the-services-apim-defers-to.md) left token rate
+limits and quotas out, as gateway concerns that belong to the sibling
+apim-simulator. That still holds for limits a gateway applies per
+subscription, product or key.
+
+A deployment's own TPM and RPM are a different thing. Azure OpenAI enforces
+them at the resource, whatever is in front of it, and the 429 with
+`Retry-After` that results is exactly what a gateway's retry,
+circuit-breaker and backend-pool policies exist to handle. With a backend
+that can never throttle, those policies could only be exercised with
+operator fault rules, which fail on a schedule rather than because load
+exceeded a quota.
+
+A survey of other LLM simulators (Microsoft's archived aoai-api-simulator,
+Dev Proxy's language-model rate limiting, CopilotKit's aimock) found a
+per-deployment token limiter with faithful 429s to be the feature gateway
+testers rely on most.
+
+## Decision
+
+1. A deployment may declare `tokens_per_minute` and `requests_per_minute`.
+   Both are optional, and a deployment with neither behaves as before.
+2. Limits are enforced on the inference routes after authentication and
+   deployment resolution, over one fixed 60-second window per deployment.
+3. Requests are counted at admission. Tokens are charged from the answer's
+   reported usage, after it is generated.
+4. A refused request gets 429 with `Retry-After`, `retry-after-ms` and the
+   `x-ratelimit-*` headers; an answered one gets the `x-ratelimit-*` headers.
+5. The contract is labelled **adapted** where admission differs from Azure
+   ([RATE-LIMITS.md](../RATE-LIMITS.md) lists how).
+6. Gateway-applied limits stay out of scope here.
+
+## Consequences
+
+- ADR 0001's exclusion now reads as "limits a gateway applies", not "any
+  rate limit".
+- Charging after the answer keeps the limiter out of request parsing and
+  makes the count equal to the `usage` a caller sees, at the cost of
+  admitting the request that crosses the limit.
+- The fixed window is easy to reason about in a test, and a test can move
+  the limiter's clock, but it does not reproduce Azure's burst behaviour.
+- The Terraform provider's deployment resource does not know the two new
+  fields. A deployment it writes has no limits, and limits set another way
+  are removed by its next apply.
+- The shipped example configs stay unlimited, so existing smoke and
+  benchmark runs are unaffected.

@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+import pytest
+
+from app.config import ConfigError, SemanticCacheSettings, parse_deployment
+from app.rate_limits import RateLimiter
+from tests.conftest import ADMIN_HEADERS, API_HEADERS, CHAT_PATH, EMBEDDINGS_PATH, base_config, chat_body
+
+LIMITS = "/foundry/management/rate-limits"
+FAULTS = "/foundry/management/faults"
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def limited_client(make_client, *, chat: dict | None = None, embeddings: dict | None = None):
+    """A client whose gpt-demo / text-embedding-demo deployments carry limits, on a clock the test moves."""
+    document = base_config()
+    document["deployments"][0].update(chat or {})
+    document["deployments"][0]["semantic_cache"] = {"enabled": False}
+    document["deployments"][2].update(embeddings or {})
+    client = make_client(document)
+    clock = Clock()
+    client.app.state.foundry.rate_limits.clock = clock
+    return client, clock
+
+
+def chat(client, prompt="hello", **extra):
+    return client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body(prompt, **extra))
+
+
+@pytest.mark.contract("RATE-LIMIT-REQUESTS")
+def test_requests_per_minute_refuses_the_request_after_the_limit(make_client):
+    client, clock = limited_client(make_client, chat={"requests_per_minute": 2})
+
+    first, second, third = chat(client), chat(client), chat(client)
+    assert [first.status_code, second.status_code, third.status_code] == [200, 200, 429]
+    assert first.headers["x-ratelimit-limit-requests"] == "2"
+    assert first.headers["x-ratelimit-remaining-requests"] == "1"
+    assert second.headers["x-ratelimit-remaining-requests"] == "0"
+    assert "x-ratelimit-limit-tokens" not in first.headers
+
+    assert third.headers["retry-after"] == "60"
+    assert third.headers["retry-after-ms"] == "60000"
+    assert third.headers["x-ms-error-code"] == "429"
+    assert third.headers["x-ratelimit-remaining-requests"] == "0"
+    assert "x-foundry-injected-fault" not in third.headers
+    error = third.json()["error"]
+    assert error["code"] == "429"
+    assert "request rate limit" in error["message"]
+    assert "retry after 60 seconds" in error["message"]
+
+    clock.now += 45.2
+    assert chat(client).headers["retry-after"] == "15"
+
+
+@pytest.mark.contract("RATE-LIMIT-REQUESTS")
+def test_the_window_reopens_after_sixty_seconds(make_client):
+    client, clock = limited_client(make_client, chat={"requests_per_minute": 1})
+    assert [chat(client).status_code, chat(client).status_code] == [200, 429]
+    clock.now += 59.9
+    assert chat(client).status_code == 429
+    clock.now += 0.1
+    reopened = chat(client)
+    assert reopened.status_code == 200
+    assert reopened.headers["x-ratelimit-remaining-requests"] == "0"
+    assert chat(client).headers["retry-after"] == "60"
+
+
+@pytest.mark.contract("RATE-LIMIT-TOKENS")
+def test_tokens_per_minute_charges_reported_usage_and_refuses_once_spent(make_client):
+    client, _ = limited_client(make_client, chat={"tokens_per_minute": 60})
+
+    first = chat(client, "count these tokens please")
+    used = first.json()["usage"]["total_tokens"]
+    assert first.status_code == 200
+    assert 0 < used < 60
+    assert first.headers["x-ratelimit-limit-tokens"] == "60"
+    assert first.headers["x-ratelimit-remaining-tokens"] == str(60 - used)
+    assert "x-ratelimit-limit-requests" not in first.headers
+
+    # The request that crosses the limit is answered; the one after it is refused.
+    statuses, remaining = [], []
+    for _ in range(10):
+        response = chat(client, "count these tokens please")
+        statuses.append(response.status_code)
+        remaining.append(int(response.headers["x-ratelimit-remaining-tokens"]))
+        if response.status_code == 429:
+            break
+    assert statuses[-1] == 429
+    assert set(statuses[:-1]) == {200}
+    assert remaining[-2:] == [0, 0]
+    assert len(statuses) == -(-60 // used)  # ceil(60 / used) requests in all, counting the first
+    assert "token rate limit" in response.json()["error"]["message"]
+
+
+@pytest.mark.contract("RATE-LIMIT-TOKENS")
+def test_streaming_answers_are_charged_and_carry_the_headers(make_client):
+    client, _ = limited_client(make_client, chat={"tokens_per_minute": 10_000})
+    streamed = chat(client, "stream this", stream=True)
+    assert streamed.status_code == 200
+    assert "data: [DONE]" in streamed.text
+    assert int(streamed.headers["x-ratelimit-remaining-tokens"]) < 10_000
+
+
+@pytest.mark.contract("RATE-LIMIT-TOKENS")
+def test_embeddings_and_responses_are_charged(make_client):
+    client, _ = limited_client(
+        make_client, chat={"tokens_per_minute": 10_000}, embeddings={"tokens_per_minute": 3, "requests_per_minute": 5}
+    )
+    first = client.post(EMBEDDINGS_PATH, headers=API_HEADERS, json={"input": "enough text to spend three tokens"})
+    assert first.status_code == 200
+    assert first.headers["x-ratelimit-remaining-tokens"] == "0"
+    assert first.headers["x-ratelimit-remaining-requests"] == "4"
+    refused = client.post(EMBEDDINGS_PATH, headers=API_HEADERS, json={"input": "more"})
+    assert refused.status_code == 429
+    assert refused.headers["x-ratelimit-remaining-requests"] == "4"
+
+    body = {"input": "hi", "model": "gpt-demo"}
+    answered = client.post("/openai/v1/responses", headers=API_HEADERS, json=body)
+    assert answered.status_code == 200
+    assert int(answered.headers["x-ratelimit-remaining-tokens"]) == 10_000 - answered.json()["usage"]["total_tokens"]
+
+
+@pytest.mark.contract("RATE-LIMIT-TOKENS")
+def test_a_semantic_cache_hit_counts_as_a_request_but_costs_no_tokens(make_client):
+    document = base_config()
+    document["deployments"][0].update({"tokens_per_minute": 10_000, "requests_per_minute": 10})
+    client = make_client(document)
+
+    miss = chat(client, "cache me")
+    hit = chat(client, "cache me")
+    assert (miss.headers["x-semantic-cache"], hit.headers["x-semantic-cache"]) == ("miss", "hit")
+    assert hit.headers["x-ratelimit-remaining-tokens"] == miss.headers["x-ratelimit-remaining-tokens"]
+    assert (miss.headers["x-ratelimit-remaining-requests"], hit.headers["x-ratelimit-remaining-requests"]) == ("9", "8")
+
+
+@pytest.mark.contract("RATE-LIMIT-SCOPE")
+def test_limits_are_per_deployment_and_unlimited_deployments_send_no_headers(make_client):
+    client, _ = limited_client(make_client, chat={"requests_per_minute": 1})
+    assert [chat(client).status_code, chat(client).status_code] == [200, 429]
+
+    other = "/openai/deployments/gpt-nofilter/chat/completions?api-version=2024-10-21"
+    for _ in range(3):
+        response = client.post(other, headers=API_HEADERS, json=chat_body("hi"))
+        assert response.status_code == 200
+        assert not [name for name in response.headers if name.startswith("x-ratelimit")]
+
+
+@pytest.mark.contract("RATE-LIMIT-SCOPE")
+def test_rejected_and_refused_requests_are_not_counted(make_client):
+    client, _ = limited_client(make_client, chat={"requests_per_minute": 2, "tokens_per_minute": 10_000})
+
+    assert client.post(CHAT_PATH, json=chat_body("hi")).status_code == 401
+    # A request the pipeline rejects was admitted, so it is a request, but it reports no tokens.
+    invalid = client.post(CHAT_PATH, headers=API_HEADERS, json={"messages": "nope"})
+    assert invalid.status_code == 400
+    assert invalid.headers["x-ratelimit-remaining-requests"] == "1"
+    assert invalid.headers["x-ratelimit-remaining-tokens"] == "10000"
+
+    client.put(
+        FAULTS,
+        headers=ADMIN_HEADERS,
+        json={"rules": [{"name": "down", "times": 3, "fault": {"type": "server_error"}}]},
+    )
+    assert [chat(client).status_code for _ in range(3)] == [500, 500, 500]
+    assert chat(client).headers["x-ratelimit-remaining-requests"] == "0"
+    assert chat(client).status_code == 429
+
+
+@pytest.mark.contract("RATE-LIMIT-SCOPE")
+def test_every_route_family_shares_the_deployment_window(make_client):
+    client, _ = limited_client(make_client, chat={"requests_per_minute": 3})
+    assert chat(client).status_code == 200
+    assert (
+        client.post(
+            "/openai/v1/chat/completions", headers=API_HEADERS, json=chat_body("hi", model="gpt-demo")
+        ).status_code
+        == 200
+    )
+    models = "/models/chat/completions?api-version=2025-04-01"
+    assert client.post(models, headers=API_HEADERS, json=chat_body("hi", model="gpt-demo")).status_code == 200
+    assert client.post(models, headers=API_HEADERS, json=chat_body("hi", model="gpt-demo")).status_code == 429
+
+
+@pytest.mark.contract("RATE-LIMIT-MANAGEMENT")
+def test_rate_limit_status_lists_limited_deployments(make_client):
+    client, clock = limited_client(make_client, chat={"requests_per_minute": 5, "tokens_per_minute": 500})
+    assert client.get(LIMITS).status_code == 401
+    assert client.get(LIMITS, headers=ADMIN_HEADERS).json() == {
+        "window_seconds": 60,
+        "deployments": {
+            "gpt-demo": {
+                "tokens_per_minute": 500,
+                "requests_per_minute": 5,
+                "tokens_used": 0,
+                "requests_used": 0,
+                "window_resets_in_seconds": None,
+            }
+        },
+    }
+
+    used = chat(client).json()["usage"]["total_tokens"]
+    clock.now += 20
+    status = client.get(LIMITS, headers=ADMIN_HEADERS).json()["deployments"]["gpt-demo"]
+    assert (status["tokens_used"], status["requests_used"], status["window_resets_in_seconds"]) == (used, 1, 40)
+
+    clock.now += 40
+    status = client.get(LIMITS, headers=ADMIN_HEADERS).json()["deployments"]["gpt-demo"]
+    assert (status["tokens_used"], status["requests_used"], status["window_resets_in_seconds"]) == (0, 0, None)
+
+
+@pytest.mark.contract("RATE-LIMIT-MANAGEMENT")
+def test_limits_follow_a_deployment_write_and_reset_empties_the_windows(make_client):
+    client, _ = limited_client(make_client, chat={"requests_per_minute": 1})
+    assert [chat(client).status_code, chat(client).status_code] == [200, 429]
+
+    url = "/foundry/management/deployments/gpt-demo"
+    current = client.get(url, headers=ADMIN_HEADERS).json()
+    assert current["requests_per_minute"] == 1
+    assert client.put(url, headers=ADMIN_HEADERS, json={**current, "requests_per_minute": 3}).status_code == 200
+    assert [chat(client).status_code for _ in range(3)] == [200, 200, 429]
+    listed = client.get("/foundry/management/deployments", headers=ADMIN_HEADERS).json()["deployments"][0]
+    assert (listed["tokens_per_minute"], listed["requests_per_minute"]) == (None, 3)
+
+    assert client.post("/foundry/management/reset", headers=ADMIN_HEADERS).status_code == 200
+    assert [chat(client).status_code, chat(client).status_code] == [200, 429]
+
+
+@pytest.mark.contract("RATE-LIMIT-MANAGEMENT")
+@pytest.mark.parametrize("field", ["tokens_per_minute", "requests_per_minute"])
+@pytest.mark.parametrize("value", [0, -1, True, 1.5, "100", []])
+def test_limits_must_be_positive_integers(make_client, field, value):
+    document = base_config()
+    document["deployments"][0][field] = value
+    with pytest.raises(ConfigError, match=f"{field} must be a positive integer or null"):
+        make_client(document)
+    assert (
+        parse_deployment({"name": "d", "model": "m", field: None}, "deployments[0]", SemanticCacheSettings())
+        is not None
+    )
+
+
+def test_a_charge_after_the_window_was_dropped_reports_a_fresh_window():
+    limiter = RateLimiter()
+    deployment = parse_deployment({"name": "d", "model": "m", "tokens_per_minute": 10}, "d", SemanticCacheSettings())
+    charged = limiter.charge(deployment, 4)
+    assert (charged.allowed, charged.remaining_tokens, charged.retry_after_seconds) == (True, 6, 60)
+    assert limiter.snapshot({"d": deployment})["deployments"]["d"]["tokens_used"] == 0

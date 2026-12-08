@@ -21,6 +21,8 @@ from fastapi.responses import JSONResponse
 from app import SERVICE_NAME, SERVICE_VERSION
 from app import management_resources as resources
 from app.auth import is_admin
+from app.config import ConfigError
+from app.faults import FaultError, parse_rule_set
 from app.management_resources import Kind, ManagementError
 from app.state import AppState
 
@@ -138,6 +140,8 @@ async def deployments(request: Request) -> Response:
                 "content_filter": deployment.content_filter,
                 "latency_ms": deployment.latency_ms,
                 "dimensions": deployment.dimensions if deployment.kind == "embeddings" else None,
+                "tokens_per_minute": deployment.tokens_per_minute,
+                "requests_per_minute": deployment.requests_per_minute,
                 "semantic_cache": {
                     "enabled": cache.enabled and deployment.kind == "chat",
                     "score_threshold": cache.score_threshold,
@@ -180,6 +184,70 @@ async def content_safety_stats(request: Request) -> Response:
     if gate is not None:
         return gate
     return JSONResponse(content=_state(request).safety_stats.snapshot())
+
+
+@router.get("/management/rate-limits", response_model=None)
+async def rate_limits(request: Request) -> Response:
+    return await _managed(request, lambda state: state.rate_limits.snapshot(state.config.deployments))
+
+
+# Fault rules: one runtime resource, replaced whole by PUT (app/faults.py).
+
+
+@router.get("/management/faults", response_model=None)
+async def faults_read(request: Request) -> Response:
+    return await _managed(request, lambda state: state.faults.snapshot())
+
+
+@router.put("/management/faults", response_model=None)
+async def faults_replace(request: Request) -> Response:
+    def replace(state: AppState, body: Any) -> dict[str, Any]:
+        try:
+            seed, rules = parse_rule_set(body)
+        except FaultError as exc:
+            raise ManagementError(422, "InvalidFaultRules", str(exc)) from exc
+        unknown = sorted({rule.deployment for rule in rules if rule.deployment} - set(state.config.deployments))
+        if unknown:
+            raise ManagementError(422, "InvalidFaultRules", f"rules name unknown deployment(s): {', '.join(unknown)}")
+        state.faults.replace(seed, rules)
+        return state.faults.snapshot()
+
+    return await _managed_put(request, replace)
+
+
+@router.delete("/management/faults", response_model=None)
+async def faults_clear(request: Request) -> Response:
+    return await _managed(request, lambda state: {"cleared": True, "cleared_rules": state.faults.clear()})
+
+
+@router.post("/management/reset", response_model=None)
+async def reset(request: Request) -> Response:
+    """Return to the config file's starting state, dropping everything written or counted since."""
+
+    def run(state: AppState) -> dict[str, Any]:
+        try:
+            fresh: AppState = request.app.state.reset()
+        except ConfigError as exc:
+            raise ManagementError(
+                409, "BaselineInvalid", f"The config file no longer loads, so nothing was reset: {exc}"
+            ) from exc
+        # ``state`` is now the retired state. Emptying it reports what was
+        # dropped, and the cache flush makes a request still in flight against
+        # it discard its answer instead of storing it.
+        return {
+            "reset": True,
+            "resource": fresh.config.name,
+            "deployments": len(fresh.config.deployments),
+            "content_filters": sorted(fresh.config.content_filters),
+            "blocklists": fresh.blocklists.names(),
+            "cleared": {
+                "semantic_cache_entries": state.semantic_cache.flush(),
+                "stored_responses": state.responses.count(),
+                "fault_rules": state.faults.clear(),
+            },
+        }
+
+    return await _managed(request, run)
 
 
 # Writable resources (ADR 0002). Each kind in the catalogue gets one URL that

@@ -21,6 +21,8 @@ dev = [
     "ty>=1.0.0",
     "pyyaml>=6.0.2",
     "yamllint>=1.35.0",
+    # Test-only: drives the simulator through the official client (tests/test_openai_sdk.py).
+    "openai>=3.61.0",
 ]
 
 [project.scripts]

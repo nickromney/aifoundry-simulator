@@ -153,3 +153,46 @@ def response_not_found(response_id: str) -> JSONResponse:
         code="response_not_found",
         error_type="invalid_request_error",
     )
+
+
+def injected_fault(fault: Any) -> JSONResponse:
+    """The answer an operator-injected fault rule replaces the real one with.
+
+    The envelope is the Azure resource one (``error.code`` / ``error.message``
+    plus ``x-ms-error-code``). A ``rate_limit`` fault carries ``Retry-After``
+    and ``retry-after-ms``. ``x-foundry-injected-fault`` names the fault type
+    so a test can tell an injected failure from a real one.
+    """
+    headers = {"x-ms-error-code": fault.code, "x-foundry-injected-fault": fault.type}
+    if fault.retry_after_seconds is not None:
+        headers["Retry-After"] = str(fault.retry_after_seconds)
+        headers["retry-after-ms"] = str(fault.retry_after_seconds * 1000)
+    return JSONResponse(
+        status_code=fault.status,
+        content={"error": {"code": fault.code, "message": fault.message}},
+        headers=headers,
+    )
+
+
+def rate_limit_exceeded(admission: Any) -> JSONResponse:
+    """The 429 a deployment answers once its tokens-per-minute or requests-per-minute limit is spent."""
+    kind = "token" if admission.exceeded == "tokens" else "request"
+    retry_after = admission.retry_after_seconds
+    return JSONResponse(
+        status_code=429,
+        content={
+            "error": {
+                "code": "429",
+                "message": (
+                    f"Requests to this deployment have exceeded the {kind} rate limit of its configured quota. "
+                    f"Please retry after {retry_after} seconds."
+                ),
+            }
+        },
+        headers={
+            "x-ms-error-code": "429",
+            "Retry-After": str(retry_after),
+            "retry-after-ms": str(retry_after * 1000),
+            **admission.headers(),
+        },
+    )
