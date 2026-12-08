@@ -1,5 +1,7 @@
 # Dependency exposure assessment — 2026-10-29
 
+Superseded by the [2026-12-07 assessment](dependency-exposure-assessment-2026-12-07.md).
+
 **Status: inventory and advisory comparison complete; remediation follow-up
 remains.** This records the source evidence for
 [issue #7](https://github.com/nickromney/aifoundry-simulator/issues/7). The

@@ -165,7 +165,7 @@ dependencies: uvicorn selects both automatically when they import, and
 `tests/test_transport.py` fails if it stops doing so. In the same runs they
 brought an unfiltered chat completion from 165–190 µs to 94–111 µs and
 health to 76–84 µs. `uvloop` is skipped on Windows, where uvicorn keeps the
-asyncio loop. Both are compiled packages added after the 2026-10-29
-dependency exposure assessment, which does not cover them. With the example
+asyncio loop. Both are compiled packages, covered by the
+[2026-12-07 dependency exposure assessment](dependency-exposure-assessment-2026-12-07.md). With the example
 config's default `latency_ms: 400` on `gpt-demo`, the simulated model
 latency is over 99% of a chat request; `FOUNDRY_LATENCY_MS=0` removes it.
