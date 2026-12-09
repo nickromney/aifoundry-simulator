@@ -284,8 +284,9 @@ class Kind:
     """One writable resource kind: its URL, its body fields, and how it is stored.
 
     ``name`` is also the Terraform resource type (``foundrysim_<name>``) and
-    ``path`` its URL template under ``/foundry/management/``; the provider's
-    catalogue in ``terraform-provider-foundrysim`` must list the same paths.
+    ``path`` its URL template under ``/foundry/management/``. The provider's
+    catalogue in ``terraform-provider-foundrysim`` is held to the same paths
+    and fields through ``contracts/management_resources.json``.
     The last path parameter is the kind's identity: a body may repeat it, as
     a GET returns it, but may not contradict it.
     """

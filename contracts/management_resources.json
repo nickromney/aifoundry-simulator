@@ -1,0 +1,120 @@
+{
+  "blocklist": {
+    "fields": {
+      "description": {
+        "accepts_null": false,
+        "omitted": "",
+        "required": false
+      }
+    },
+    "path": "blocklists/{name}"
+  },
+  "blocklist_item": {
+    "fields": {
+      "description": {
+        "accepts_null": false,
+        "omitted": "",
+        "required": false
+      },
+      "is_regex": {
+        "accepts_null": false,
+        "omitted": false,
+        "required": false
+      },
+      "text": {
+        "required": true
+      }
+    },
+    "path": "blocklists/{blocklist_name}/items/{item_id}"
+  },
+  "content_filter": {
+    "fields": {
+      "blocklists": {
+        "accepts_null": false,
+        "omitted": [],
+        "required": false
+      },
+      "categories": {
+        "accepts_null": false,
+        "attributes": [
+          "hate",
+          "self_harm",
+          "sexual",
+          "violence"
+        ],
+        "omitted": {
+          "hate": "medium",
+          "self_harm": "medium",
+          "sexual": "medium",
+          "violence": "medium"
+        },
+        "required": false
+      },
+      "output_filter": {
+        "accepts_null": false,
+        "omitted": true,
+        "required": false
+      },
+      "prompt_shield": {
+        "accepts_null": false,
+        "omitted": true,
+        "required": false
+      }
+    },
+    "path": "content-filters/{name}"
+  },
+  "deployment": {
+    "fields": {
+      "content_filter": {
+        "accepts_null": true,
+        "null_reads_as": null,
+        "omitted": "default",
+        "required": false
+      },
+      "dimensions": {
+        "accepts_null": false,
+        "omitted": 256,
+        "required": false
+      },
+      "kind": {
+        "accepts_null": false,
+        "omitted": "chat",
+        "required": false
+      },
+      "latency_ms": {
+        "accepts_null": false,
+        "omitted": 0,
+        "required": false
+      },
+      "model": {
+        "required": true
+      },
+      "requests_per_minute": {
+        "accepts_null": true,
+        "null_reads_as": null,
+        "omitted": null,
+        "required": false
+      },
+      "semantic_cache": {
+        "accepts_null": true,
+        "attributes": [
+          "embeddings_deployment",
+          "enabled",
+          "max_entries",
+          "score_threshold",
+          "ttl_seconds"
+        ],
+        "null_reads_as": null,
+        "omitted": null,
+        "required": false
+      },
+      "tokens_per_minute": {
+        "accepts_null": true,
+        "null_reads_as": null,
+        "omitted": null,
+        "required": false
+      }
+    },
+    "path": "deployments/{name}"
+  }
+}

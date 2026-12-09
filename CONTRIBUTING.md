@@ -19,8 +19,9 @@ make local-ci       # gitleaks, lint, test, compose-config, provider-check, veri
 The gate needs uv, Docker, gitleaks, Go, shellcheck and bats, and names any
 that is missing. `make prereqs` checks for them all at once. After changing
 management resources or the Terraform provider, also run
-`make provider-testacc`: the gate runs only the provider's unit tests, which
-never talk to the simulator.
+`make provider-testacc`: the gate checks the provider's schema against
+`contracts/management_resources.json` (`make provider-contract` rewrites it
+from the app) but never applies a plan.
 
 There is no push-triggered CI; the pre-push hook runs the same gate
 locally. Skip it only with a reason (`LEFTHOOK=0 git push`).

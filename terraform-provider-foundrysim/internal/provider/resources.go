@@ -26,6 +26,10 @@ var resources = []func() resource.Resource{
 				"Terraform cannot tell an omitted attribute from `null`, so set `\"default\"` to use the built-in policy."),
 			"latency_ms": defaultedInt("Simulated latency added to each response, in milliseconds.", 0),
 			"dimensions": defaultedInt("Vector length for an `embeddings` deployment, 8 to 4096.", 256),
+			"tokens_per_minute": optionalInt("Tokens the deployment serves per minute before it answers 429. " +
+				"Leave it out for no limit."),
+			"requests_per_minute": optionalInt("Requests the deployment serves per minute before it answers 429. " +
+				"Leave it out for no limit."),
 			"semantic_cache": schema.SingleNestedAttribute{
 				Optional: true,
 				Description: "Semantic cache settings for this deployment. Leave it out to inherit the resource-level " +
@@ -78,14 +82,16 @@ var resources = []func() resource.Resource{
 }
 
 type deploymentModel struct {
-	ID            types.String `tfsdk:"id"`
-	Name          types.String `tfsdk:"name" fdy:"path"`
-	Model         types.String `tfsdk:"model"`
-	Kind          types.String `tfsdk:"kind"`
-	ContentFilter types.String `tfsdk:"content_filter"`
-	LatencyMS     types.Int64  `tfsdk:"latency_ms"`
-	Dimensions    types.Int64  `tfsdk:"dimensions"`
-	SemanticCache types.Object `tfsdk:"semantic_cache"`
+	ID                types.String `tfsdk:"id"`
+	Name              types.String `tfsdk:"name" fdy:"path"`
+	Model             types.String `tfsdk:"model"`
+	Kind              types.String `tfsdk:"kind"`
+	ContentFilter     types.String `tfsdk:"content_filter"`
+	LatencyMS         types.Int64  `tfsdk:"latency_ms"`
+	Dimensions        types.Int64  `tfsdk:"dimensions"`
+	TokensPerMinute   types.Int64  `tfsdk:"tokens_per_minute"`
+	RequestsPerMinute types.Int64  `tfsdk:"requests_per_minute"`
+	SemanticCache     types.Object `tfsdk:"semantic_cache"`
 }
 
 type contentFilterModel struct {

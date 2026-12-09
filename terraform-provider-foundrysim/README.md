@@ -184,7 +184,9 @@ acceptance test.
 make check
 ```
 
-Runs `gofmt`, `go vet` and the unit tests.
+Runs `gofmt`, `go vet` and the unit tests. One of them holds every resource's
+schema to `../contracts/management_resources.json`, which the simulator's
+tests derive from the app: fields, required, defaults and nulls.
 
 ```bash
 make testacc
