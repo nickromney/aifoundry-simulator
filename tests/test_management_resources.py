@@ -10,8 +10,6 @@ loaded state stays valid.
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -494,13 +492,6 @@ def test_every_kind_has_the_same_guards(client, kind):
     missing = _url(kind, (*EXISTING[kind.name][:-1], "no-such-thing"))
     assert client.get(missing, headers=ADMIN_HEADERS).status_code == 404
     assert client.delete(missing, headers=ADMIN_HEADERS).status_code == 404
-
-
-def test_catalogue_matches_the_terraform_provider():
-    """The provider's Go catalogue lists the same kinds at the same URL templates."""
-    source = (Path(__file__).parent.parent / "terraform-provider-foundrysim/internal/provider/resources.go").read_text()
-    provider = dict(re.findall(r'name:\s*"(\w+)",\s*path:\s*"([^"]+)"', source))
-    assert provider == {kind.name: kind.path for kind in KINDS}
 
 
 # A resource of each kind that something else still names, and the URL of the

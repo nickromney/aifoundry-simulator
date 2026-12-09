@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"testing"
@@ -76,6 +77,8 @@ func TestAccCatalogue(t *testing.T) {
 	full := catalogueConfig(suffix, fmt.Sprintf(`
   content_filter = foundrysim_content_filter.strict.name
   latency_ms     = 5
+  tokens_per_minute   = 1000
+  requests_per_minute = 6
   semantic_cache = {
     enabled               = true
     score_threshold       = 0.25
@@ -97,6 +100,8 @@ func TestAccCatalogue(t *testing.T) {
 					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "kind", "chat"),
 					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "content_filter", "strict-"+suffix),
 					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "semantic_cache.score_threshold", "0.25"),
+					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "tokens_per_minute", "1000"),
+					checkServer(t, "deployments/chat-"+suffix, "requests_per_minute", json.Number("6")),
 					// Left out of the block: filled from the config file's root defaults.
 					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "semantic_cache.ttl_seconds", "300"),
 					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "semantic_cache.max_entries", "512"),
@@ -116,6 +121,8 @@ func TestAccCatalogue(t *testing.T) {
 					resource.TestCheckNoResourceAttr("foundrysim_deployment.chat", "content_filter"),
 					resource.TestCheckNoResourceAttr("foundrysim_deployment.chat", "semantic_cache"),
 					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "latency_ms", "0"),
+					resource.TestCheckNoResourceAttr("foundrysim_deployment.chat", "tokens_per_minute"),
+					checkServer(t, "deployments/chat-"+suffix, "requests_per_minute", nil),
 					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "categories.violence", "medium"),
 					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "prompt_shield", "true"),
 					resource.TestCheckResourceAttr("foundrysim_blocklist.codenames", "description", ""),

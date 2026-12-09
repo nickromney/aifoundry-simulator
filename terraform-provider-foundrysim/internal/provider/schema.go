@@ -25,6 +25,10 @@ func optional(doc string) schema.StringAttribute {
 	return schema.StringAttribute{Optional: true, Description: doc}
 }
 
+func optionalInt(doc string) schema.Int64Attribute {
+	return schema.Int64Attribute{Optional: true, Description: doc}
+}
+
 func defaulted(doc, value string) schema.StringAttribute {
 	return schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(value), Description: doc}
 }

@@ -15,7 +15,7 @@ BENCHMARK_ENTRIES ?= 128
 
 # `make help` is generated from the ## comments, under the ##@ headings. Keep targets
 # sorted within each heading, and the verification skill last: its targets are in the include.
-.PHONY: benchmark build compose-config diagrams down fmt golden-check help hooks lint lint-check lint-shell lint-yaml local-ci logs pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-testacc restart smoke smoke-cache smoke-foundry smoke-safety test up up-keyless
+.PHONY: benchmark build compose-config diagrams down fmt golden-check help hooks lint lint-check lint-shell lint-yaml local-ci logs pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc restart smoke smoke-cache smoke-foundry smoke-safety test up up-keyless
 
 ##@ Stack lifecycle
 
@@ -123,6 +123,9 @@ test: ## Run pytest with branch coverage
 
 provider-check: ## gofmt, go vet and unit tests
 	$(MAKE) -C terraform-provider-foundrysim check
+
+provider-contract: ## Rewrite contracts/management_resources.json from the app (the gate checks both sides against it)
+	UPDATE_PROVIDER_CONTRACT=1 $(UV_RUN) --extra dev pytest -q --no-cov tests/test_provider_contract.py
 
 provider-testacc: ## Acceptance tests with terraform against a throwaway simulator
 	$(MAKE) -C terraform-provider-foundrysim testacc
