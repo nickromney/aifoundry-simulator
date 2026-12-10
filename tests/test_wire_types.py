@@ -134,7 +134,7 @@ TARGETS: dict[tuple[str, str], tuple[str, dict[str, str], dict[str, Any]]] = {
 
 # Where each route module's handlers read body fields, besides the module itself.
 ALSO_READ_IN = {
-    "app.routes.inference": ["app.pipeline"],
+    "app.routes.inference": ["app.pipeline", "app.responses", "app.wire"],
     "app.routes.content_safety_api": [],
     "app.routes.language_api": ["app.pii"],
     "app.routes.management": ["app.management_resources", "app.config", "app.faults"],

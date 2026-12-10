@@ -23,7 +23,7 @@ class RecordingWire:
         self.text = text
         self.calls: list[str] = []
 
-    def build(self, deployment, messages) -> dict[str, Any]:
+    def build(self, deployment, messages, prompt_text) -> dict[str, Any]:
         self.calls.append("build")
         return {"text": self.text}
 

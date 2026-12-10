@@ -14,6 +14,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -24,7 +25,10 @@ class StoredResponse:
     input_items: list[dict[str, Any]]
     # Every chat message that led to this response, and its answer: what a
     # response chained to this one starts from. Instructions are not in it.
-    context: list[dict[str, Any]] = field(default_factory=list)
+    # The message objects are shared with the responses before and after this
+    # one in the chain and with the conversation, never copied, so a chain of
+    # N turns holds N messages rather than N squared. Nothing may change one.
+    context: tuple[dict[str, Any], ...] = ()
 
 
 class ResponseStore:
@@ -38,13 +42,14 @@ class ResponseStore:
         self,
         payload: dict[str, Any],
         input_items: list[dict[str, Any]],
-        context: list[dict[str, Any]] | None = None,
+        context: Sequence[dict[str, Any]] = (),
     ) -> None:
+        """Store a response. ``context`` messages are kept as given, not copied: the caller gives them up."""
         with self._lock:
             self._responses[str(payload["id"])] = StoredResponse(
                 payload=dict(payload),
                 input_items=[dict(item) for item in input_items],
-                context=[dict(message) for message in context or []],
+                context=tuple(context),
             )
 
     def get(self, response_id: str) -> StoredResponse | None:
@@ -55,7 +60,7 @@ class ResponseStore:
             return StoredResponse(
                 payload=dict(record.payload),
                 input_items=[dict(item) for item in record.input_items],
-                context=[dict(message) for message in record.context],
+                context=record.context,
             )
 
     def delete(self, response_id: str) -> bool:
@@ -77,6 +82,11 @@ class _Conversation:
 Entries = list[tuple[dict[str, Any], dict[str, Any]]]
 
 
+def _copy(resource: dict[str, Any]) -> dict[str, Any]:
+    """A conversation resource a caller may change: ``metadata`` is its only nested value."""
+    return {**resource, "metadata": dict(resource["metadata"])}
+
+
 class ConversationStore:
     """Thread-safe process-local conversations for ``/openai/v1/conversations``."""
 
@@ -93,12 +103,12 @@ class ConversationStore:
         }
         with self._lock:
             self._conversations[resource["id"]] = _Conversation(resource=resource, entries=list(entries))
-        return dict(resource)
+        return _copy(resource)
 
     def get(self, conversation_id: str) -> dict[str, Any] | None:
         with self._lock:
             found = self._conversations.get(conversation_id)
-            return None if found is None else dict(found.resource)
+            return None if found is None else _copy(found.resource)
 
     def set_metadata(self, conversation_id: str, metadata: dict[str, str]) -> dict[str, Any] | None:
         with self._lock:
@@ -106,7 +116,7 @@ class ConversationStore:
             if found is None:
                 return None
             found.resource["metadata"] = dict(metadata)
-            return dict(found.resource)
+            return _copy(found.resource)
 
     def delete(self, conversation_id: str) -> bool:
         with self._lock:
@@ -119,9 +129,10 @@ class ConversationStore:
             return None if found is None else [dict(item) for item, _ in found.entries]
 
     def messages(self, conversation_id: str) -> list[dict[str, Any]] | None:
+        """The chat messages the items stand for, oldest first. The list is new; the messages are the stored ones."""
         with self._lock:
             found = self._conversations.get(conversation_id)
-            return None if found is None else [dict(message) for _, message in found.entries]
+            return None if found is None else [message for _, message in found.entries]
 
     def append(self, conversation_id: str, entries: Entries) -> bool:
         with self._lock:
@@ -141,4 +152,4 @@ class ConversationStore:
             if len(kept) == len(found.entries):
                 return None
             found.entries = kept
-            return dict(found.resource)
+            return _copy(found.resource)

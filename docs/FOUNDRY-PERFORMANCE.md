@@ -153,7 +153,7 @@ busy, so each figure is the range of p50 over three alternating runs.
 
 Streamed responses passed a plain iterator to `StreamingResponse`, which
 Starlette runs in its thread pool with one hop per SSE event. The events
-are already rendered in memory, so `app/pipeline.py` now replays them from
+are already rendered in memory, so `app/wire.py` now replays them from
 an async generator. The bytes and the one-write-per-event framing are
 unchanged. `test_streaming_stays_on_the_event_loop` fails if a stream goes
 back through the thread pool.
@@ -169,3 +169,84 @@ asyncio loop. Both are compiled packages, covered by the
 [2026-12-07 dependency exposure assessment](dependency-exposure-assessment-2026-12-07.md). With the example
 config's default `latency_ms: 400` on `gpt-demo`, the simulated model
 latency is over 99% of a chat request; `FOUNDRY_LATENCY_MS=0` removes it.
+
+## Long conversations, 2026-12-10
+
+Measured on macOS arm64 with CPython 3.13 using
+`scripts/benchmark_conversation.py --turns 2000`, which sends 2,000
+Responses requests that each continue the one before, either through a
+conversation or through `previous_response_id`. Requests go to the ASGI app
+in process, with `FOUNDRY_LATENCY_MS=0`. The baseline is the app tree at
+`ebc3cbf`, run with `--app-root .run/baseline`. The host was busy with
+unrelated work, so each cell is the range over three alternating runs.
+
+| 2,000 turns | Before | After |
+| --- | ---: | ---: |
+| Conversation, total seconds | 6.0–12.6 | 1.6–4.3 |
+| Conversation, p50 ms per turn | 1.29–1.85 | 0.49–0.79 |
+| Conversation, peak RSS MiB | 556–855 | 114 |
+| `previous_response_id`, total seconds | 3.2–8.9 | 2.8–3.8 |
+| `previous_response_id`, p50 ms per turn | 1.03–1.36 | 0.44–0.79 |
+| `previous_response_id`, peak RSS MiB | 750–855 | 107–113 |
+
+The memory figure is the result to rely on: it was the same to within
+7 MiB on every run after the change, and it is what would have ended a
+long-running simulator. The timings improved in five of six pairs but vary
+too much with host load to quote as a ratio.
+
+An in-process cProfile of 300 turns put `engine.prompt_text_from_messages`
+first among the app's own functions (0.25 of 0.43 seconds, 600 calls), then
+`ConversationStore.messages` and `ResponseStore.put`, both copying every
+message of the history on every turn.
+
+| Opportunity | Impact | Confidence | Effort | Score | Decision |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Stored responses share their history instead of copying it | 4 | 5 | 2 | 10 | Implemented |
+| Flatten the prompt once per request instead of twice | 3 | 5 | 2 | 7.5 | Implemented |
+| Keep a running flattened prompt per conversation | 2 | 3 | 4 | 1.5 | Not done |
+
+### Change: stored responses share their history
+
+Each stored response kept its own copy of every message before it, so a
+chain of N turns held about N²/2 message copies. `ResponseStore` now keeps
+`context` as a tuple of the message objects it was given, and
+`ConversationStore.messages` returns the stored messages in a new list.
+Nothing writes to a message after it is stored: the generation order, the
+filters, the engine and `tools.decide_tool_call` only read them.
+
+- Ordering preserved: yes. The tuple holds the same messages in the same order.
+- Tie-breaking unchanged: N/A.
+- Floating-point: N/A.
+- RNG seeds: N/A. Ids still come from `uuid4` at the same points.
+- Outputs: the benchmark digest matched the baseline in all six pairs
+  (`46d29bdb732e…` for a conversation, `16d701685a77…` for a chain).
+- Tests: `tests/test_response_store.py` checks that a chain shares message
+  objects, that a caller's list is not the stored one, and that payloads,
+  input items and conversation resources are still handed out as copies.
+- Rollback: revert the change to `app/response_store.py` and the
+  `list(previous.context)` line in `app/responses.py`.
+
+### Change: the prompt is flattened once per request
+
+`generate` flattened the messages for the filter and the cache, and the
+payload builders flattened them again to count tokens. `WireFormat.build`
+now receives the text `generate` already has and passes it to the engine.
+
+- Ordering preserved: yes. The same function runs once on the same list.
+- Tie-breaking unchanged: N/A.
+- Floating-point: N/A. Token counts are integers from the same string.
+- RNG seeds: N/A.
+- Outputs: the same digests as above, taken after this change.
+- Rollback: drop the `prompt_text` argument from `WireFormat.build` and the
+  two engine payload functions.
+
+After both changes the profile of the five request paths (plain chat,
+filtered and cached chat, a conversation, PII recognition, text analysis)
+shows the app's own code at 1–9% of a request, with no function above the
+score threshold. What remains in a conversation is one pass over the
+history per turn, which the request needs in order to filter, count and
+cache the prompt.
+
+To reproduce, archive the baseline with `mkdir -p .run/baseline` and
+`git archive ebc3cbf app | tar -x -C .run/baseline`, then run the script
+with and without `--app-root .run/baseline` and compare the `digest` fields.

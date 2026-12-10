@@ -86,7 +86,7 @@ def schema_instance(schema: Any, root: Any = None, depth: int = 0) -> Any:  # no
         return {name: schema_instance(properties[name], root, depth + 1) for name in names}
     if kind == "array":
         count = schema.get("minItems")
-        count = count if isinstance(count, int) and not isinstance(count, bool) and 0 < count <= 8 else 0
+        count = count if isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= 8 else 0
         return [schema_instance(schema.get("items"), root, depth + 1) for _ in range(count)]
     if kind == "string":
         return ""
@@ -130,7 +130,8 @@ def decide_tool_call(
     if not tools or mode == "none":
         return None
     by_name = {tool.name: tool for tool in tools}
-    arguments: Any = None
+    # A JSON object the trigger gave; None means "build them from the schema".
+    arguments: dict[str, Any] | None = None
     if mode == "required":
         tool = tools[0]
     elif mode == "function" and forced is not None:
@@ -146,10 +147,11 @@ def decide_tool_call(
         tool = by_name[match.group(1)]
         if match.group(2) is not None:
             try:
+                # The pattern only takes text in braces, so what parses is an object.
                 arguments = json.loads(match.group(2))
             except ValueError:
-                arguments = None
-    if not isinstance(arguments, dict):
-        instance = schema_instance(tool.parameters) if tool.parameters is not None else {}
+                pass
+    if arguments is None:
+        instance = schema_instance(tool.parameters)
         arguments = instance if isinstance(instance, dict) else {}
     return ToolCall(call_id=f"call_{uuid.uuid4().hex[:24]}", name=tool.name, arguments=_dump(arguments))

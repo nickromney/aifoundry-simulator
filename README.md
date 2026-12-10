@@ -284,6 +284,7 @@ Docker, [gitleaks](https://github.com/gitleaks/gitleaks) and
 | `make hooks` | Installs the pre-commit and pre-push hooks. Needs [lefthook](https://lefthook.dev/) |
 | `make lint` | Runs [ruff](https://docs.astral.sh/ruff/) (format and lint checks), [ty](https://docs.astral.sh/ty/), shellcheck and yamllint |
 | `make local-ci` | Runs gitleaks, then `lint`, `test`, `compose-config`, `provider-check` and `verify-test` |
+| `make mutation-gate` | Runs [mutmut](https://mutmut.readthedocs.io/) over the tool-calling, rate-limit and response-store modules and fails if a mutant survives. Takes several minutes; not part of `local-ci` |
 | `make test` | Runs [pytest](https://docs.pytest.org/) and fails below 75% branch coverage |
 
 The [Terraform](https://developer.hashicorp.com/terraform) provider in

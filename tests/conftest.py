@@ -144,6 +144,11 @@ GENERATION_STEPS: tuple[tuple[Any, str], ...] = (
 )
 
 
+def _is_generate(name: str) -> bool:
+    """``generate``, or the name mutmut gives its original and mutated copies under mutation testing."""
+    return name == "generate" or name.startswith("x_generate__mutmut_")
+
+
 def caller_outside_generate(own_file: str, depth: int = 2) -> str | None:
     """The app frame that reached a generation step with no ``generate`` above it, if any.
 
@@ -154,7 +159,7 @@ def caller_outside_generate(own_file: str, depth: int = 2) -> str | None:
     caller = None
     while frame is not None:
         code = frame.f_code
-        if code.co_name == "generate" and code.co_filename == str(Path(APP_DIR, "generation.py")):
+        if _is_generate(code.co_name) and code.co_filename == str(Path(APP_DIR, "generation.py")):
             return None
         if caller is None and code.co_filename.startswith(APP_DIR) and code.co_filename != own_file:
             caller = f"{Path(code.co_filename).name}:{frame.f_lineno} {code.co_name}()"
@@ -163,7 +168,8 @@ def caller_outside_generate(own_file: str, depth: int = 2) -> str | None:
 
 
 def guarded_step(function: Any, violations: list[str]) -> Any:
-    own_file = function.__code__.co_filename
+    # The module's file, not the code object's: mutmut wraps every function in a trampoline of its own.
+    own_file = str(sys.modules[function.__module__].__file__)
 
     @functools.wraps(function)
     def guarded(*args: Any, **kwargs: Any) -> Any:

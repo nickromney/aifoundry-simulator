@@ -23,6 +23,7 @@ dev = [
     "yamllint>=1.35.0",
     # Test-only: drives the simulator through the official client (tests/test_openai_sdk.py).
     "openai>=3.61.0",
+    "mutmut>=3.2.0",
 ]
 
 [project.scripts]
@@ -61,6 +62,8 @@ skip_covered = false
 [tool.ruff]
 line-length = 120
 target-version = "py313"
+# mutmut writes deliberately mutated copies of app/ here.
+extend-exclude = ["mutants"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "C4", "UP"]
@@ -69,3 +72,27 @@ ignore = ["E501"]
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
+
+[tool.mutmut]
+source_paths = ["app"]
+
+# The suite reads these by repo-root-relative path. mutmut runs inside a
+# `mutants/` copy, so anything not copied here fails collection before a single
+# mutant is scored.
+also_copy = ["contracts", "docs", "examples", "scripts"]
+
+# These files check the repository (docs, Makefile, Compose, the contract
+# matrix), not app behaviour. They can kill no mutant, and several read paths
+# that are not copied.
+pytest_add_cli_args = [
+    "-p", "no:cacheprovider",
+    "--ignore=tests/test_architecture.py",
+    "--ignore=tests/test_compose_bindings.py",
+    "--ignore=tests/test_contract_matrix.py",
+    "--ignore=tests/test_docs.py",
+    "--ignore=tests/test_provider_contract.py",
+    "--ignore=tests/test_tooling.py",
+    # Sends thousands of wrong-typed bodies and asserts only "not a 500": minutes
+    # of run time on every mutant its requests reach, and a weak way to kill one.
+    "--ignore=tests/test_wire_types.py",
+]

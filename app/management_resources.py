@@ -111,7 +111,7 @@ def _parse(parser: Any, *args: Any, **kwargs: Any) -> Any:
 # Serialization. Each payload is a body a PUT accepts unchanged.
 
 
-def _cache_payload(cache: SemanticCacheSettings) -> dict[str, Any]:
+def cache_payload(cache: SemanticCacheSettings) -> dict[str, Any]:
     return {
         "enabled": cache.enabled,
         "score_threshold": cache.score_threshold,
@@ -134,7 +134,7 @@ def deployment_payload(deployment: Deployment) -> dict[str, Any]:
         "sku": deployment.sku,
         "model_version": deployment.model_version,
         "version_upgrade_option": deployment.version_upgrade_option,
-        "semantic_cache": None if deployment.semantic_cache is None else _cache_payload(deployment.semantic_cache),
+        "semantic_cache": None if deployment.semantic_cache is None else cache_payload(deployment.semantic_cache),
     }
 
 

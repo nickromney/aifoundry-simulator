@@ -118,9 +118,13 @@ def chat_completion_payload(
     stop: str | list[str] | None = None,
     tool_call: ToolCall | None = None,
     structured: str | None = None,
+    prompt_text: str | None = None,
 ) -> dict[str, Any]:
-    """``tool_call`` replaces the text with a function call; ``structured`` is the text, already JSON."""
-    prompt_tokens = estimate_tokens(prompt_text_from_messages(messages))
+    """``tool_call`` replaces the text with a function call; ``structured`` is the text, already JSON.
+
+    ``prompt_text`` is ``prompt_text_from_messages(messages)`` when the caller already has it.
+    """
+    prompt_tokens = estimate_tokens(prompt_text_from_messages(messages) if prompt_text is None else prompt_text)
     message: dict[str, Any]
     if tool_call is not None:
         message = {"role": "assistant", "content": None, "tool_calls": [tool_call.chat_message_call()]}
@@ -173,9 +177,10 @@ def responses_payload(
     tool_choice: Any = None,
     parallel_tool_calls: bool = True,
     conversation: str | None = None,
+    prompt_text: str | None = None,
 ) -> dict[str, Any]:
     """``tool_call`` makes the output a ``function_call`` item; ``structured`` is the text, already JSON."""
-    input_tokens = estimate_tokens(prompt_text_from_messages(messages))
+    input_tokens = estimate_tokens(prompt_text_from_messages(messages) if prompt_text is None else prompt_text)
     response_id = f"resp_{uuid.uuid4().hex[:24]}"
     created_at = int(time.time())
     output_item: dict[str, Any]

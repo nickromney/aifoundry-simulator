@@ -111,13 +111,7 @@ async def status(request: Request) -> Response:
             "deployments": len(state.config.deployments),
             "content_filters": sorted(state.config.content_filters),
             "blocklists": state.blocklists.names(),
-            "semantic_cache_defaults": {
-                "enabled": state.config.semantic_cache.enabled,
-                "score_threshold": state.config.semantic_cache.score_threshold,
-                "ttl_seconds": state.config.semantic_cache.ttl_seconds,
-                "max_entries": state.config.semantic_cache.max_entries,
-                "embeddings_deployment": state.config.semantic_cache.embeddings_deployment,
-            },
+            "semantic_cache_defaults": resources.cache_payload(state.config.semantic_cache),
             "simulation_triggers": state.config.simulation_triggers,
         }
     )
@@ -134,17 +128,10 @@ async def deployments(request: Request) -> Response:
         cache = state.config.cache_settings_for(deployment)
         payload.append(
             {
-                "name": deployment.name,
-                "model": deployment.model,
-                "kind": deployment.kind,
-                "content_filter": deployment.content_filter,
-                "latency_ms": deployment.latency_ms,
+                # Every field the deployment resource has, then the two this
+                # list reports as they take effect rather than as written.
+                **resources.deployment_payload(deployment),
                 "dimensions": deployment.dimensions if deployment.kind == "embeddings" else None,
-                "tokens_per_minute": deployment.tokens_per_minute,
-                "requests_per_minute": deployment.requests_per_minute,
-                "sku": deployment.sku,
-                "model_version": deployment.model_version,
-                "version_upgrade_option": deployment.version_upgrade_option,
                 "semantic_cache": {
                     "enabled": cache.enabled and deployment.kind == "chat",
                     "score_threshold": cache.score_threshold,

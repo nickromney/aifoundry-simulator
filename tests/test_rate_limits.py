@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.config import ConfigError, SemanticCacheSettings, parse_deployment
-from app.rate_limits import RateLimiter
+from app.rate_limits import Admission, RateLimiter
 from tests.conftest import ADMIN_HEADERS, API_HEADERS, CHAT_PATH, EMBEDDINGS_PATH, base_config, chat_body
 
 LIMITS = "/foundry/management/rate-limits"
@@ -256,3 +256,88 @@ def test_a_charge_after_the_window_was_dropped_reports_a_fresh_window():
     charged = limiter.charge(deployment, 4)
     assert (charged.allowed, charged.remaining_tokens, charged.retry_after_seconds) == (True, 6, 60)
     assert limiter.snapshot({"d": deployment})["deployments"]["d"]["tokens_used"] == 0
+
+
+# --- The limiter itself, with a clock the test moves ----------------------
+
+
+def _deployment(name, **limits):
+    return parse_deployment({"name": name, "model": "m", **limits}, name, SemanticCacheSettings())
+
+
+def _limiter(**limits):
+    limiter = RateLimiter()
+    now = [1000.0]
+    limiter.clock = lambda: now[0]
+    return limiter, now, _deployment("d", **limits)
+
+
+def test_admission_headers_name_only_the_limits_that_are_set():
+    both = Admission(True, None, 42, limit_tokens=100, limit_requests=5, remaining_tokens=90, remaining_requests=4)
+    assert both.headers() == {
+        "x-ratelimit-limit-requests": "5",
+        "x-ratelimit-remaining-requests": "4",
+        "x-ratelimit-limit-tokens": "100",
+        "x-ratelimit-remaining-tokens": "90",
+        "x-ratelimit-reset-requests": "42",
+        "x-ratelimit-reset-tokens": "42",
+    }
+    tokens_only = Admission(True, None, 42, 100, None, 90, None)
+    assert tokens_only.headers() == {
+        "x-ratelimit-limit-tokens": "100",
+        "x-ratelimit-remaining-tokens": "90",
+        "x-ratelimit-reset-tokens": "42",
+    }
+    requests_only = Admission(True, None, 42, None, 5, None, 0)
+    assert requests_only.headers() == {
+        "x-ratelimit-limit-requests": "5",
+        "x-ratelimit-remaining-requests": "0",
+        "x-ratelimit-reset-requests": "42",
+    }
+
+
+def test_the_limiter_names_the_limit_that_refused():
+    limiter, _, by_requests = _limiter(requests_per_minute=1, tokens_per_minute=10)
+    assert limiter.admit(by_requests).exceeded is None
+    refused = limiter.admit(by_requests)
+    assert (refused.allowed, refused.exceeded) == (False, "requests")
+
+    limiter, _, by_tokens = _limiter(tokens_per_minute=10)
+    assert limiter.admit(by_tokens).allowed
+    assert limiter.charge(by_tokens, 9).remaining_tokens == 1
+    assert limiter.admit(by_tokens).allowed  # one token left is enough to be admitted
+    # Spending exactly the limit closes the window: nothing is left.
+    assert limiter.charge(by_tokens, 1).remaining_tokens == 0
+    refused = limiter.admit(by_tokens)
+    assert (refused.allowed, refused.exceeded) == (False, "tokens")
+
+
+def test_retry_after_counts_down_to_one_second_and_never_below():
+    limiter, now, deployment = _limiter(requests_per_minute=1)
+    assert limiter.admit(deployment).retry_after_seconds == 60
+    now[0] += 58.5
+    assert limiter.admit(deployment).retry_after_seconds == 2
+    assert limiter.snapshot({"d": deployment})["deployments"]["d"]["window_resets_in_seconds"] == 2
+    now[0] += 1.0  # half a second left rounds up to one
+    assert limiter.admit(deployment).retry_after_seconds == 1
+    assert limiter.snapshot({"d": deployment})["deployments"]["d"]["window_resets_in_seconds"] == 1
+    now[0] += 0.5  # the window is over: a new one opens
+    assert limiter.admit(deployment).allowed
+
+
+def test_snapshot_skips_unlimited_deployments_wherever_they_are_listed():
+    limiter, _, limited = _limiter(requests_per_minute=3)
+    unlimited = _deployment("free")
+    found = limiter.snapshot({"free": unlimited, "d": limited, "also-free": unlimited})
+    assert found == {
+        "window_seconds": 60,
+        "deployments": {
+            "d": {
+                "tokens_per_minute": None,
+                "requests_per_minute": 3,
+                "tokens_used": 0,
+                "requests_used": 0,
+                "window_resets_in_seconds": None,
+            }
+        },
+    }

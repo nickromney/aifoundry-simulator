@@ -281,7 +281,7 @@ contracts:
   - id: V1-RESPONSES-TOOLS
     status: adapted
     surface: inference
-    module: app/pipeline.py
+    module: app/responses.py
     doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
     owner_tests:
       - tests/test_tools_and_state.py::test_responses_call_a_function_and_take_its_output
@@ -721,7 +721,7 @@ contracts:
   - id: RAI-RESPONSES-CONTENT-FILTERS
     status: adapted
     surface: content-filter
-    module: app/pipeline.py
+    module: app/responses.py
     doc_refs: [docs/CONTENT-SAFETY.md]
     owner_tests:
       - tests/test_content_filter.py::test_responses_report_content_filters
