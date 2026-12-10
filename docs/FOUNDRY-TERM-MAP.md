@@ -1,11 +1,16 @@
-# Azure AI Foundry vocabulary in simulator terms
+# Microsoft Foundry vocabulary in simulator terms
 
-How the words in the Azure portal and docs map onto this repository.
+How the words in the Azure portal and docs map onto this repository. Microsoft
+renamed Azure AI Foundry to Microsoft Foundry in 2026; the two names mean the
+same service here.
 
 | Azure term | In the simulator | Notes |
 | --- | --- | --- |
 | AI Foundry resource (`*.services.ai.azure.com` / `*.openai.azure.com` / `*.cognitiveservices.azure.com`) | the one container on `localhost:8020` | Azure splits these hostnames by service; locally one origin serves all three route families |
-| Project / hub | not modelled | one config file plays the whole resource |
+| Project / hub | not modelled | one config file plays the whole resource; the project endpoint `/api/projects/{project}/openai/v1` serves the v1 API for any project name |
+| Deployment type (SKU), model version, version update policy | `sku`, `model_version`, `version_upgrade_option` on a deployment | metadata the management API reports; nothing a caller sees changes |
+| Model router (`model: "auto"`) | the first chat deployment answers | its name is the response's `model` |
+| Conversations | `/openai/v1/conversations` | in memory; a Responses request with `conversation` reads and appends |
 | Model deployment | `deployments[]` entry in the config | name is the routing key for both URL path and v1 `model` body field |
 | Deployed model (gpt-4o-mini etc.) | `model` field in management metadata | inference routes and response payloads use the deployment name, matching Azure's deployment-based routing |
 | API key (resource key) | `auth.api_keys[]`, sent as `api-key` header | demo values ship in the repo, local use only |
@@ -16,7 +21,7 @@ How the words in the Azure portal and docs map onto this repository.
 | Azure OpenAI data-plane (`/openai/deployments/...`) | `app/routes/inference.py` azure_router | chat completions + embeddings |
 | Foundry v1 API (`/openai/v1/...`) | v1_router | model in body routes to a deployment; no api-version required |
 | Azure AI Model Inference (`/models/...`) | models_router | the route non-OpenAI models use in Foundry |
-| Responses API | `POST /openai/v1/responses` plus retrieve/input-items/delete/cancel routes | text-only sync and SSE streaming; stored state is process-local and agent/tool features are rejected |
+| Responses API | `POST /openai/v1/responses` plus retrieve/input-items/delete/cancel routes | text-only sync and SSE streaming, function tools, `previous_response_id`; stored state is process-local and hosted tools and agents are rejected |
 | Responsible AI (RAI) policy / content filter | `content_filters[]` entry | severity thresholds low/medium/high/off per category |
 | Content filter categories | `hate`, `self_harm`, `sexual`, `violence` | annotation keys lowercase, Content Safety API names TitleCase, as in Azure |
 | Prompt Shields (jailbreak / indirect attack) | `prompt_shield` toggle + `text:shieldPrompt` | pattern heuristics + `[simulate:jailbreak]` |
@@ -80,7 +85,7 @@ token endpoint here.
 
 | Surface | Roles that grant access |
 | --- | --- |
-| Inference (chat, completions, embeddings, responses, models) | Cognitive Services OpenAI User, Cognitive Services OpenAI Contributor, Cognitive Services User, Azure AI User |
+| Inference (chat, completions, embeddings, responses, models) | Cognitive Services OpenAI User, Cognitive Services OpenAI Contributor, Cognitive Services User, Foundry User (also accepted under its old name, Azure AI User) |
 | Content Safety, Language | Cognitive Services User |
 | `/foundry/management` | none: admin keys only (management plane) |
 

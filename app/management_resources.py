@@ -131,6 +131,9 @@ def deployment_payload(deployment: Deployment) -> dict[str, Any]:
         "dimensions": deployment.dimensions,
         "tokens_per_minute": deployment.tokens_per_minute,
         "requests_per_minute": deployment.requests_per_minute,
+        "sku": deployment.sku,
+        "model_version": deployment.model_version,
+        "version_upgrade_option": deployment.version_upgrade_option,
         "semantic_cache": None if deployment.semantic_cache is None else _cache_payload(deployment.semantic_cache),
     }
 
@@ -319,6 +322,9 @@ KINDS: tuple[Kind, ...] = (
                 "dimensions",
                 "tokens_per_minute",
                 "requests_per_minute",
+                "sku",
+                "model_version",
+                "version_upgrade_option",
                 "semantic_cache",
             }
         ),

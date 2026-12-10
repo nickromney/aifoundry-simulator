@@ -173,10 +173,13 @@ def test_unsupported_chat_feature_is_explicit(client):
     response = client.post(
         CHAT_PATH,
         headers=API_HEADERS,
-        json=chat_body("hello", tools=[{"type": "function", "function": {"name": "lookup"}}]),
+        json=chat_body("hello", tools=[{"type": "file_search"}]),
     )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "parameter_not_supported"
+    for field, value in {"logprobs": True, "modalities": ["audio"], "functions": []}.items():
+        refused = client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body("hello", **{field: value}))
+        assert refused.json()["error"]["code"] == "parameter_not_supported", field
 
 
 @pytest.mark.contract("AOAI-CHAT-STREAM")
@@ -326,10 +329,16 @@ def test_v1_responses_reject_agent_state_and_unstored_response(client):
     unsupported = client.post(
         "/openai/v1/responses",
         headers=API_HEADERS,
-        json={"model": "gpt-demo", "input": "hello", "tools": []},
+        json={"model": "gpt-demo", "input": "hello", "background": True},
     )
     assert unsupported.status_code == 400
     assert unsupported.json()["error"]["code"] == "parameter_not_supported"
+    hosted = client.post(
+        "/openai/v1/responses",
+        headers=API_HEADERS,
+        json={"model": "gpt-demo", "input": "hello", "tools": [{"type": "code_interpreter"}]},
+    )
+    assert hosted.json()["error"]["code"] == "parameter_not_supported"
     unstored = client.post(
         "/openai/v1/responses",
         headers=API_HEADERS,

@@ -229,6 +229,9 @@ class FilterOutcome:
             }
         if include_jailbreak:
             result["jailbreak"] = {"filtered": self.jailbreak_detected, "detected": self.jailbreak_detected}
+            # Azure reports attacks hidden in grounding documents here. A chat
+            # prompt has no separate documents, so this is never detected.
+            result["indirect_attack"] = {"filtered": False, "detected": False}
         if self.blocklist_matches:
             result["custom_blocklists"] = {
                 "filtered": True,

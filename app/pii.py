@@ -56,7 +56,25 @@ CONFIDENCE = {
 
 # Characters Azure documents as valid ``redactionCharacter`` values.
 REDACTION_CHARACTERS = frozenset("!#$%&*+-=?@^_~")
-POLICY_KINDS = ("characterMask", "entityMask", "noMask")
+POLICY_KINDS = ("characterMask", "entityMask", "noMask", "syntheticReplacement")
+
+# ``syntheticReplacement`` stand-ins. Azure picks at random from a set it does
+# not publish; here the entity's text picks one, so the same value is always
+# replaced by the same stand-in. Every value is a reserved or documentation one.
+SYNTHETIC_VALUES: dict[str, tuple[str, ...]] = {
+    "Person": ("Sam Johnson", "Alex Morgan", "Jordan Lee"),
+    "Email": ("sam.johnson@example.com", "alex.morgan@example.org", "jordan.lee@example.net"),
+    "USSocialSecurityNumber": ("078-05-1120", "219-09-9999"),
+    "UKNationalInsuranceNumber": ("QQ 12 34 56 C", "QQ 65 43 21 A"),
+    "CreditCardNumber": ("4111 1111 1111 1111", "5555 5555 5555 4444"),
+    "IPAddress": ("192.0.2.10", "198.51.100.20", "203.0.113.30"),
+    "PhoneNumber": ("202-555-0101", "202-555-0145", "202-555-0188"),
+}
+
+
+def synthetic_value(category: str, text: str) -> str:
+    choices = SYNTHETIC_VALUES[category]
+    return choices[sum(text.encode("utf-8")) % len(choices)]
 
 
 def canonical_category(raw: str) -> str | None:
@@ -219,6 +237,8 @@ def redact(text: str, entities: list[PiiEntity], policies: list[RedactionPolicy]
                 counters[entity.category] = counters.get(entity.category, 0) + 1
                 labels[key] = f"[{entity.category.upper()}_{counters[entity.category]}]"
             parts.append(labels[key])
+        elif policy.kind == "syntheticReplacement":
+            parts.append(synthetic_value(entity.category, entity.text))
         else:  # noMask for this category
             parts.append(entity.text)
         cursor = entity.offset + entity.length

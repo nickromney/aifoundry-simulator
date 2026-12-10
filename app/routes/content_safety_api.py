@@ -28,6 +28,9 @@ from app.state import AppState
 
 router = APIRouter(prefix="/contentsafety")
 
+# The only way to get a detection: there is no corpus of protected text here.
+PROTECTED_MATERIAL_TRIGGER = "[simulate:protected-material]"
+
 MAX_TEXT_LENGTH = 10_000
 
 
@@ -162,6 +165,22 @@ async def shield_prompt(request: Request) -> Response:
     if user_prompt is not None:
         payload["userPromptAnalysis"] = {"attackDetected": prompt_attack}
     return JSONResponse(content=payload)
+
+
+@router.post("/text:detectProtectedMaterial", response_model=None)
+async def detect_protected_material(request: Request) -> Response:
+    gate = await _gates(request)
+    if gate is not None:
+        return gate
+    body = await _json_body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    text = body.get("text")
+    if not isinstance(text, str) or text == "":
+        return errors.content_safety_error(400, "InvalidRequestBody", "'text' is required and must be a string.")
+    state = _state(request)
+    detected = state.config.simulation_triggers and PROTECTED_MATERIAL_TRIGGER in text.lower()
+    return JSONResponse(content={"protectedMaterialAnalysis": {"detected": detected}})
 
 
 # --- Blocklist management -------------------------------------------------

@@ -37,6 +37,9 @@ RESOURCES: dict[str, tuple[str, Any, dict[str, Any], dict[str, Any]]] = {
             "dimensions": 256,
             "tokens_per_minute": 1000,
             "requests_per_minute": 6,
+            "sku": "DataZoneStandard",
+            "model_version": "2025-04-14",
+            "version_upgrade_option": "NoAutoUpgrade",
             "semantic_cache": {
                 "enabled": True,
                 "score_threshold": 0.2,
@@ -53,6 +56,9 @@ RESOURCES: dict[str, tuple[str, Any, dict[str, Any], dict[str, Any]]] = {
             "dimensions": 256,
             "tokens_per_minute": None,
             "requests_per_minute": None,
+            "sku": "GlobalStandard",
+            "model_version": None,
+            "version_upgrade_option": "OnceNewDefaultVersionAvailable",
             "semantic_cache": None,
         },
     ),
@@ -166,8 +172,16 @@ def test_put_deployment_omitted_fields_take_config_defaults(client):
         "dimensions": 256,
         "tokens_per_minute": None,
         "requests_per_minute": None,
+        "sku": "GlobalStandard",
+        "model_version": None,
+        "version_upgrade_option": "OnceNewDefaultVersionAvailable",
         "semantic_cache": None,
     }
+    for field, bad in (("sku", "Premium"), ("version_upgrade_option", "Never"), ("model_version", "")):
+        refused = client.put(f"{M}/deployments/minimal", json={"model": "gpt-4o", field: bad}, headers=ADMIN_HEADERS)
+        assert refused.status_code == 422, field
+    listed = client.get(f"{M}/deployments", headers=ADMIN_HEADERS).json()["deployments"]
+    assert {d["sku"] for d in listed} == {"GlobalStandard"}
 
 
 @pytest.mark.contract("MGMT-DEPLOYMENT-WRITE")

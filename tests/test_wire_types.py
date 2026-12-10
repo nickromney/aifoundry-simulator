@@ -49,6 +49,26 @@ TARGETS: dict[tuple[str, str], tuple[str, dict[str, str], dict[str, Any]]] = {
     ),
     ("POST", "/openai/v1/responses"): ("/openai/v1/responses", API_HEADERS, {"model": "gpt-demo", "input": "hello"}),
     ("POST", "/openai/v1/responses/{response_id}/cancel"): ("/openai/v1/responses/resp_none/cancel", API_HEADERS, {}),
+    ("POST", "/openai/v1/conversations"): (
+        "/openai/v1/conversations",
+        API_HEADERS,
+        {"metadata": {"k": "v"}, "items": [{"type": "message", "role": "user", "content": "hello"}]},
+    ),
+    ("POST", "/openai/v1/conversations/{conversation_id}"): (
+        "/openai/v1/conversations/conv_none",
+        API_HEADERS,
+        {"metadata": {"k": "v"}},
+    ),
+    ("POST", "/openai/v1/conversations/{conversation_id}/items"): (
+        "/openai/v1/conversations/conv_none/items",
+        API_HEADERS,
+        {"items": [{"type": "function_call_output", "call_id": "c", "output": "o"}]},
+    ),
+    ("POST", "/contentsafety/text:detectProtectedMaterial"): (
+        f"/contentsafety/text:detectProtectedMaterial?{CS_VERSION}",
+        API_HEADERS,
+        {"text": "hello"},
+    ),
     ("POST", "/models/chat/completions"): (
         "/models/chat/completions?api-version=2025-04-01",
         API_HEADERS,
@@ -178,6 +198,12 @@ def _fields(route: tuple[str, str]) -> list[str]:
 
 def _send(client, route: tuple[str, str], body: Any):
     url, headers, _ = TARGETS[route]
+    if "conv_none" in url:
+        # Conversation ids are made by the server, so each client makes one to aim at.
+        if not hasattr(client, "fuzz_conversation"):
+            created = client.post("/openai/v1/conversations", headers=API_HEADERS, json={})
+            client.fuzz_conversation = created.json()["id"]
+        url = url.replace("conv_none", client.fuzz_conversation)
     return client.request(route[0], url, headers=headers, json=body)
 
 

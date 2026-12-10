@@ -142,6 +142,9 @@ async def deployments(request: Request) -> Response:
                 "dimensions": deployment.dimensions if deployment.kind == "embeddings" else None,
                 "tokens_per_minute": deployment.tokens_per_minute,
                 "requests_per_minute": deployment.requests_per_minute,
+                "sku": deployment.sku,
+                "model_version": deployment.model_version,
+                "version_upgrade_option": deployment.version_upgrade_option,
                 "semantic_cache": {
                     "enabled": cache.enabled and deployment.kind == "chat",
                     "score_threshold": cache.score_threshold,

@@ -89,6 +89,12 @@
       "model": {
         "required": true
       },
+      "model_version": {
+        "accepts_null": true,
+        "null_reads_as": null,
+        "omitted": null,
+        "required": false
+      },
       "requests_per_minute": {
         "accepts_null": true,
         "null_reads_as": null,
@@ -108,10 +114,20 @@
         "omitted": null,
         "required": false
       },
+      "sku": {
+        "accepts_null": false,
+        "omitted": "GlobalStandard",
+        "required": false
+      },
       "tokens_per_minute": {
         "accepts_null": true,
         "null_reads_as": null,
         "omitted": null,
+        "required": false
+      },
+      "version_upgrade_option": {
+        "accepts_null": false,
+        "omitted": "OnceNewDefaultVersionAvailable",
         "required": false
       }
     },

@@ -44,8 +44,12 @@ def test_requests_per_minute_refuses_the_request_after_the_limit(make_client):
     assert first.headers["x-ratelimit-remaining-requests"] == "1"
     assert second.headers["x-ratelimit-remaining-requests"] == "0"
     assert "x-ratelimit-limit-tokens" not in first.headers
+    # Seconds until the window reopens; only for the limit that is set.
+    assert first.headers["x-ratelimit-reset-requests"] == "60"
+    assert "x-ratelimit-reset-tokens" not in first.headers
 
     assert third.headers["retry-after"] == "60"
+    assert third.headers["x-ratelimit-reset-requests"] == "60"
     assert third.headers["retry-after-ms"] == "60000"
     assert third.headers["x-ms-error-code"] == "429"
     assert third.headers["x-ratelimit-remaining-requests"] == "0"

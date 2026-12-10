@@ -193,7 +193,7 @@ def test_unknown_entra_role_rejected_with_the_known_ones_listed(tmp_path):
         load_config(write_config(tmp_path, _entra_document(["Cognitive Services User", "Not A Real Role"])))
     message = str(caught.value)
     assert "auth.entra.role_assignments.principal" in message
-    for known in ("Azure AI User", "Cognitive Services OpenAI Contributor", "Cognitive Services User"):
+    for known in ("Azure AI User", "Foundry User", "Cognitive Services OpenAI Contributor", "Cognitive Services User"):
         assert known in message
 
 
@@ -202,7 +202,7 @@ def test_every_known_entra_role_loads(tmp_path):
     from app.auth import SURFACE_ROLES
 
     known = sorted(set().union(*SURFACE_ROLES.values()))
-    assert len(known) == 4
+    assert len(known) == 5
     config = load_config(write_config(tmp_path, _entra_document(known)))
     assert set(config.auth.entra.role_assignments["principal"]) == set(known)
 

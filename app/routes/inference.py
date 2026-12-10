@@ -28,6 +28,7 @@ azure_router = APIRouter()
 v1_router = APIRouter(prefix="/openai/v1")
 models_router = APIRouter(prefix="/models")
 MODEL_INFERENCE_API_VERSIONS = {"2024-05-01-preview", "2025-04-01"}
+MODEL_ROUTER_AUTO = "auto"
 
 
 def _state(request: Request) -> AppState:
@@ -212,6 +213,11 @@ async def _v1_dispatch(
             )
         model = candidates[0].name
     deployment = _state(request).config.deployment(model)
+    if deployment is None and model == MODEL_ROUTER_AUTO and kind == "chat" and not model_inference:
+        # Model router: Azure picks a model and names it in the response. Here
+        # the first chat deployment answers, unless one is itself named "auto".
+        deployment = next((d for d in _state(request).config.deployments.values() if d.kind == "chat"), None)
+        model = deployment.name if deployment is not None else model
     if deployment is None:
         return _model_not_found(model)
     resolved = _resolve(request, model, kind)
@@ -303,6 +309,175 @@ async def v1_get_response(response_id: str, request: Request) -> Response:
         return result
     _, record = result
     return JSONResponse(content=record.payload)
+
+
+# Conversations: named lists of items that Responses requests read and append to.
+
+MAX_CONVERSATION_ITEMS_PER_REQUEST = 20
+
+
+async def _conversation_request(request: Request, *, body: bool) -> dict[str, Any] | JSONResponse:
+    """Run the v1 gates, then return the JSON object body (empty when the route has none)."""
+    for gate in (await _auth_or_error(request), _v1_api_version_or_error(request)):
+        if gate is not None:
+            return gate
+    if not body:
+        return {}
+    try:
+        parsed = await request.json()
+    except Exception:
+        return errors.openai_error(400, "Request body must be valid JSON.")
+    if not isinstance(parsed, dict):
+        return errors.openai_error(400, "Request body must be a JSON object.")
+    return parsed
+
+
+def _metadata(body: dict[str, Any]) -> dict[str, str] | JSONResponse:
+    metadata = body.get("metadata")
+    if metadata is None:
+        return {}
+    if not isinstance(metadata, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in metadata.items()
+    ):
+        return errors.openai_error(400, "'metadata' must be an object of string keys and values.", param="metadata")
+    return metadata
+
+
+def _conversation_entries(body: dict[str, Any], *, required: bool) -> list[pipeline.Entry] | JSONResponse:
+    items = body.get("items")
+    if items is None and not required:
+        return []
+    if isinstance(items, list) and len(items) > MAX_CONVERSATION_ITEMS_PER_REQUEST:
+        return errors.openai_error(
+            400, f"At most {MAX_CONVERSATION_ITEMS_PER_REQUEST} items may be added at a time.", param="items"
+        )
+    if not isinstance(items, list):
+        return errors.openai_error(400, "'items' must be an array of input items.", param="items")
+    return pipeline.response_input_entries(items, "items") if items else []
+
+
+def _item_list(items: list[dict[str, Any]], *, has_more: bool = False) -> JSONResponse:
+    return JSONResponse(
+        content={
+            "object": "list",
+            "data": items,
+            "has_more": has_more,
+            "first_id": items[0]["id"] if items else None,
+            "last_id": items[-1]["id"] if items else None,
+        }
+    )
+
+
+@v1_router.post("/conversations", response_model=None)
+async def v1_create_conversation(request: Request) -> Response:
+    body = await _conversation_request(request, body=True)
+    if isinstance(body, JSONResponse):
+        return body
+    metadata = _metadata(body)
+    if isinstance(metadata, JSONResponse):
+        return metadata
+    entries = _conversation_entries(body, required=False)
+    if isinstance(entries, JSONResponse):
+        return entries
+    return JSONResponse(content=_state(request).conversations.create(metadata, entries))
+
+
+@v1_router.get("/conversations/{conversation_id}", response_model=None)
+async def v1_get_conversation(conversation_id: str, request: Request) -> Response:
+    gate = await _conversation_request(request, body=False)
+    if isinstance(gate, JSONResponse):
+        return gate
+    resource = _state(request).conversations.get(conversation_id)
+    return errors.conversation_not_found(conversation_id) if resource is None else JSONResponse(content=resource)
+
+
+@v1_router.post("/conversations/{conversation_id}", response_model=None)
+async def v1_update_conversation(conversation_id: str, request: Request) -> Response:
+    body = await _conversation_request(request, body=True)
+    if isinstance(body, JSONResponse):
+        return body
+    metadata = _metadata(body)
+    if isinstance(metadata, JSONResponse):
+        return metadata
+    resource = _state(request).conversations.set_metadata(conversation_id, metadata)
+    return errors.conversation_not_found(conversation_id) if resource is None else JSONResponse(content=resource)
+
+
+@v1_router.delete("/conversations/{conversation_id}", response_model=None)
+async def v1_delete_conversation(conversation_id: str, request: Request) -> Response:
+    gate = await _conversation_request(request, body=False)
+    if isinstance(gate, JSONResponse):
+        return gate
+    if not _state(request).conversations.delete(conversation_id):
+        return errors.conversation_not_found(conversation_id)
+    return JSONResponse(content={"id": conversation_id, "object": "conversation.deleted", "deleted": True})
+
+
+@v1_router.get("/conversations/{conversation_id}/items", response_model=None)
+async def v1_list_conversation_items(conversation_id: str, request: Request) -> Response:
+    gate = await _conversation_request(request, body=False)
+    if isinstance(gate, JSONResponse):
+        return gate
+    items = _state(request).conversations.items(conversation_id)
+    if items is None:
+        return errors.conversation_not_found(conversation_id)
+    query = request.query_params
+    order = query.get("order", "desc")
+    limit = query.get("limit", "20")
+    if order not in ("asc", "desc"):
+        return errors.openai_error(400, "'order' must be 'asc' or 'desc'.", param="order")
+    if not limit.isdigit() or not 1 <= int(limit) <= 100:
+        return errors.openai_error(400, "'limit' must be between 1 and 100.", param="limit")
+    if order == "desc":
+        items.reverse()
+    after = query.get("after")
+    if after is not None:
+        position = next((index for index, item in enumerate(items) if item["id"] == after), None)
+        if position is None:
+            return errors.openai_error(400, f"No item with id '{after}' in this conversation.", param="after")
+        items = items[position + 1 :]
+    return _item_list(items[: int(limit)], has_more=len(items) > int(limit))
+
+
+@v1_router.post("/conversations/{conversation_id}/items", response_model=None)
+async def v1_create_conversation_items(conversation_id: str, request: Request) -> Response:
+    body = await _conversation_request(request, body=True)
+    if isinstance(body, JSONResponse):
+        return body
+    entries = _conversation_entries(body, required=True)
+    if isinstance(entries, JSONResponse):
+        return entries
+    if not _state(request).conversations.append(conversation_id, entries):
+        return errors.conversation_not_found(conversation_id)
+    return _item_list([item for item, _ in entries])
+
+
+@v1_router.get("/conversations/{conversation_id}/items/{item_id}", response_model=None)
+async def v1_get_conversation_item(conversation_id: str, item_id: str, request: Request) -> Response:
+    gate = await _conversation_request(request, body=False)
+    if isinstance(gate, JSONResponse):
+        return gate
+    items = _state(request).conversations.items(conversation_id)
+    if items is None:
+        return errors.conversation_not_found(conversation_id)
+    item = next((found for found in items if found["id"] == item_id), None)
+    if item is None:
+        return errors.openai_error(404, f"Item with id '{item_id}' not found.", code="item_not_found")
+    return JSONResponse(content=item)
+
+
+@v1_router.delete("/conversations/{conversation_id}/items/{item_id}", response_model=None)
+async def v1_delete_conversation_item(conversation_id: str, item_id: str, request: Request) -> Response:
+    gate = await _conversation_request(request, body=False)
+    if isinstance(gate, JSONResponse):
+        return gate
+    conversations = _state(request).conversations
+    if conversations.get(conversation_id) is None:
+        return errors.conversation_not_found(conversation_id)
+    resource = conversations.delete_item(conversation_id, item_id)
+    if resource is None:
+        return errors.openai_error(404, f"Item with id '{item_id}' not found.", code="item_not_found")
+    return JSONResponse(content=resource)
 
 
 def _model_payload(state: AppState, deployment: Deployment) -> dict[str, Any]:

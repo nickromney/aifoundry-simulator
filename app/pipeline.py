@@ -19,11 +19,12 @@ from typing import Any
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app import engine, errors
+from app import engine, errors, tools
 from app.config import Deployment
 from app.content_safety import FilterOutcome
 from app.generation import generate, latency_ms
 from app.state import AppState
+from app.tools import FunctionTool, ToolCall
 
 REGION_HEADER_VALUE = "local-simulator"
 
@@ -48,22 +49,13 @@ _UNSUPPORTED_CHAT_FIELDS = {
     "functions",
     "logprobs",
     "modalities",
-    "parallel_tool_calls",
     "prediction",
-    "response_format",
-    "tool_choice",
-    "tools",
 }
 _UNSUPPORTED_RESPONSE_FIELDS = {
     "background",
-    "conversation",
     "include",
-    "parallel_tool_calls",
-    "previous_response_id",
     "prompt",
     "reasoning",
-    "tool_choice",
-    "tools",
 }
 
 
@@ -181,6 +173,124 @@ def _message_text(message: dict[str, Any], *, field: str = "messages") -> str | 
     return "".join(parts)
 
 
+def _valid_tool_calls(calls: Any) -> bool:
+    if not isinstance(calls, list) or not calls:
+        return False
+    for call in calls:
+        function = call.get("function") if isinstance(call, dict) else None
+        if (
+            not isinstance(call, dict)
+            or not isinstance(call.get("id"), str)
+            or call.get("type", "function") != "function"
+            or not isinstance(function, dict)
+            or not isinstance(function.get("name"), str)
+            or not isinstance(function.get("arguments"), str)
+        ):
+            return False
+    return True
+
+
+ToolChoice = tuple[str, str | None]
+
+
+def _parse_tools(body: dict[str, Any], *, nested: bool) -> tuple[list[FunctionTool], ToolChoice] | JSONResponse:
+    """Check ``tools``, ``tool_choice`` and ``parallel_tool_calls``; return the tools and the choice.
+
+    ``nested`` is chat completions' shape, ``{"type": "function", "function": {...}}``;
+    Responses puts the function's fields beside ``type``. The choice comes back
+    as (mode, name): mode is "none", "auto", "required" or "function", and only
+    "function" has a name, a declared tool's.
+    """
+    raw_tools = body.get("tools")
+    declared: list[FunctionTool] = []
+    if raw_tools is not None:
+        if not isinstance(raw_tools, list):
+            return _validation_error("'tools' must be an array.", "tools", model_inference=False)
+        for index, raw in enumerate(raw_tools):
+            field = f"tools[{index}]"
+            if not isinstance(raw, dict):
+                return _validation_error(f"'{field}' must be an object.", field, model_inference=False)
+            if raw.get("type") != "function":
+                # Hosted tools (file search, code interpreter, MCP, ...) need a runtime the simulator lacks.
+                return errors.openai_error(
+                    400,
+                    "Only function tools are supported by the simulator.",
+                    param=f"{field}.type",
+                    code="parameter_not_supported",
+                )
+            function = raw.get("function") if nested else raw
+            name = function.get("name") if isinstance(function, dict) else None
+            if not isinstance(function, dict) or not isinstance(name, str) or not name:
+                return _validation_error(f"'{field}' needs a function name.", field, model_inference=False)
+            parameters = function.get("parameters")
+            if parameters is not None and not isinstance(parameters, dict):
+                return _validation_error(
+                    f"'{field}' parameters must be a JSON Schema object.", field, model_inference=False
+                )
+            declared.append(FunctionTool(name=name, parameters=parameters))
+    if "parallel_tool_calls" in body and not isinstance(body["parallel_tool_calls"], bool):
+        return _validation_error(
+            "'parallel_tool_calls' must be a boolean.", "parallel_tool_calls", model_inference=False
+        )
+    choice = body.get("tool_choice")
+    if choice is None:
+        return declared, ("auto", None)
+    if isinstance(choice, dict):
+        named = choice.get("function") if nested else choice
+        name = named.get("name") if isinstance(named, dict) else None
+        if choice.get("type") != "function" or not isinstance(name, str):
+            return _validation_error(
+                "'tool_choice' must be 'none', 'auto', 'required' or name a function.",
+                "tool_choice",
+                model_inference=False,
+            )
+        if name not in {tool.name for tool in declared}:
+            return _validation_error(
+                f"'tool_choice' names '{name}', which is not in 'tools'.", "tool_choice", model_inference=False
+            )
+        return declared, ("function", name)
+    if not isinstance(choice, str) or choice not in ("none", "auto", "required"):
+        return _validation_error(
+            "'tool_choice' must be 'none', 'auto', 'required' or name a function.",
+            "tool_choice",
+            model_inference=False,
+        )
+    if choice != "none" and not declared:
+        return _validation_error("'tool_choice' needs 'tools'.", "tool_choice", model_inference=False)
+    return declared, (choice, None)
+
+
+def _parse_format(raw: Any, field: str, *, nested: bool) -> dict[str, Any] | None | JSONResponse:
+    """Check a chat ``response_format`` or a Responses ``text.format``; return ``{"type", "schema"?}``."""
+    if raw is None:
+        return None
+    kind = raw.get("type") if isinstance(raw, dict) else None
+    if not isinstance(kind, str) or kind not in ("text", "json_object", "json_schema"):
+        return _validation_error(
+            f"'{field}.type' must be 'text', 'json_object' or 'json_schema'.", field, model_inference=False
+        )
+    if kind != "json_schema":
+        return {"type": kind}
+    described = raw.get("json_schema") if nested else raw
+    if not isinstance(described, dict) or not isinstance(described.get("name"), str) or not described["name"]:
+        return _validation_error(f"'{field}' needs a schema name.", field, model_inference=False)
+    schema = described.get("schema", {})
+    if not isinstance(schema, dict):
+        return _validation_error(f"'{field}' schema must be a JSON Schema object.", field, model_inference=False)
+    return {"type": kind, "schema": schema}
+
+
+def _parse_service_tier(body: dict[str, Any]) -> str | None | JSONResponse:
+    tier = body.get("service_tier")
+    if tier is None:
+        return None
+    if not isinstance(tier, str) or tier not in tools.SERVICE_TIERS:
+        return _validation_error(
+            f"'service_tier' must be one of {', '.join(tools.SERVICE_TIERS)}.", "service_tier", model_inference=False
+        )
+    return tier
+
+
 def _validate_messages(
     messages: Any, *, model_inference: bool
 ) -> tuple[list[dict[str, Any]], list[str]] | JSONResponse:
@@ -201,10 +311,26 @@ def _validate_messages(
                 f"{field}.role",
                 model_inference=model_inference,
             )
-        if role == "tool":
-            return _unsupported_parameter("messages.role", role, model_inference=model_inference)
+        if model_inference and role == "tool":
+            return _unsupported_parameter("messages.role", role, model_inference=True)
+        if model_inference and "tool_calls" in message:
+            return _unsupported_parameter("messages.tool_calls", message["tool_calls"], model_inference=True)
+        if role == "tool" and (not isinstance(message.get("tool_call_id"), str) or not message["tool_call_id"]):
+            return _validation_error(
+                f"{field}.tool_call_id is required for a tool message.", f"{field}.tool_call_id", model_inference=False
+            )
         if "tool_calls" in message:
-            return _unsupported_parameter("messages.tool_calls", message["tool_calls"], model_inference=model_inference)
+            if role != "assistant" or not _valid_tool_calls(message["tool_calls"]):
+                return _validation_error(
+                    f"{field}.tool_calls must be a non-empty array of function calls on an assistant message.",
+                    f"{field}.tool_calls",
+                    model_inference=False,
+                )
+            if message.get("content") is None:
+                # An assistant turn that only called a tool has no text.
+                validated.append(message)
+                text_values.append("")
+                continue
         text = _message_text(message, field=field)
         if isinstance(text, JSONResponse):
             if model_inference:
@@ -253,13 +379,18 @@ def _validate_chat_body(
             "max_tokens",
             "model",
             "n",
+            "parallel_tool_calls",
             "presence_penalty",
             "frequency_penalty",
+            "response_format",
             "seed",
+            "service_tier",
             "stop",
             "stream",
             "stream_options",
             "temperature",
+            "tool_choice",
+            "tools",
             "top_p",
             "user",
         }
@@ -345,8 +476,10 @@ def _wants_stream_usage(body: dict[str, Any]) -> bool:
     return isinstance(stream_options, dict) and stream_options.get("include_usage") is True
 
 
-def _cache_options(max_tokens: int | None, stop: str | list[str] | None) -> str:
-    return json.dumps({"max_tokens": max_tokens, "stop": stop}, sort_keys=True, separators=(",", ":"))
+def _cache_options(max_tokens: int | None, stop: str | list[str] | None, **more: Any) -> str:
+    """The request options that change the answer; ``more`` adds only the ones that are set."""
+    options = {"max_tokens": max_tokens, "stop": stop, **{key: value for key, value in more.items() if value}}
+    return json.dumps(options, sort_keys=True, separators=(",", ":"))
 
 
 async def _replay(chunks: list[str]) -> AsyncIterator[str]:
@@ -370,11 +503,20 @@ def _respond(payload: dict[str, Any], *, stream: bool, include_usage: bool, head
     return JSONResponse(content=payload, headers=headers)
 
 
-def _prompt_blocked(outcome: FilterOutcome, headers: dict[str, str], *, model_inference: bool = False) -> Response:
-    response = errors.content_filter_error(
-        outcome.content_filter_result(include_jailbreak=True),
-        model_inference=model_inference,
-    )
+def _prompt_blocked(
+    outcome: FilterOutcome,
+    headers: dict[str, str],
+    *,
+    model_inference: bool = False,
+    responses: bool = False,
+) -> Response:
+    if responses:
+        response = errors.responses_content_filter_error()
+    else:
+        response = errors.content_filter_error(
+            outcome.content_filter_result(include_jailbreak=True),
+            model_inference=model_inference,
+        )
     for key, value in headers.items():
         response.headers[key] = value
     return response
@@ -386,14 +528,27 @@ class _ChatWire:
 
     max_tokens: int | None
     stop: str | list[str] | None
+    tool_call: ToolCall | None = None
+    response_format: dict[str, Any] | None = None
+    service_tier: str | None = None
 
     def build(self, deployment: Deployment, messages: list[Any]) -> dict[str, Any]:
-        return engine.chat_completion_payload(
-            model=deployment.name, messages=messages, max_tokens=self.max_tokens, stop=self.stop
+        payload = engine.chat_completion_payload(
+            model=deployment.name,
+            messages=messages,
+            max_tokens=self.max_tokens,
+            stop=self.stop,
+            tool_call=self.tool_call,
+            structured=tools.structured_text(
+                self.response_format, model=deployment.name, prompt=engine.last_user_message(messages)
+            ),
         )
+        if self.service_tier is not None:
+            payload["service_tier"] = tools.served_tier(self.service_tier)
+        return payload
 
     def completion(self, payload: dict[str, Any]) -> str:
-        return payload["choices"][0]["message"]["content"]
+        return payload["choices"][0]["message"]["content"] or ""
 
     def apply_filters(self, payload: dict[str, Any], prompt: FilterOutcome, output: FilterOutcome | None) -> None:
         choice = payload["choices"][0]
@@ -431,14 +586,34 @@ async def run_chat_completion(
     if max_tokens is None and isinstance(body.get("max_completion_tokens"), int):
         max_tokens = body["max_completion_tokens"]
     stop = body.get("stop")
+    parsed_tools = _parse_tools(body, nested=True)
+    if isinstance(parsed_tools, JSONResponse):
+        return parsed_tools
+    declared, (mode, forced) = parsed_tools
+    response_format = _parse_format(body.get("response_format"), "response_format", nested=True)
+    if isinstance(response_format, JSONResponse):
+        return response_format
+    service_tier = _parse_service_tier(body)
+    if isinstance(service_tier, JSONResponse):
+        return service_tier
+    tool_call = tools.decide_tool_call(declared, mode, forced, messages, triggers=state.config.simulation_triggers)
 
     headers = _base_headers()
     generation = await generate(
         state,
         deployment,
         messages,
-        _ChatWire(max_tokens=max_tokens, stop=stop),
-        cache_options=_cache_options(max_tokens, stop),
+        _ChatWire(
+            max_tokens=max_tokens,
+            stop=stop,
+            tool_call=tool_call,
+            response_format=response_format,
+            service_tier=service_tier,
+        ),
+        # A request that declares tools is never cached: whether it calls one depends on more than the prompt.
+        cache_options=None
+        if declared
+        else _cache_options(max_tokens, stop, response_format=response_format, service_tier=service_tier),
     )
     if generation.blocked is not None:
         return _prompt_blocked(generation.blocked, headers, model_inference=model_inference)
@@ -549,81 +724,145 @@ async def run_embeddings(
     return JSONResponse(content=payload, headers=_base_headers())
 
 
-def _response_input_items(raw_input: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | JSONResponse:
-    if isinstance(raw_input, str):
-        message = {"role": "user", "content": raw_input}
-        item = {
-            "id": f"msg_{uuid.uuid4().hex[:24]}",
-            "type": "message",
-            "role": "user",
-            "content": [{"type": "input_text", "text": raw_input}],
-        }
-        return [message], [item]
-    if not isinstance(raw_input, list) or not raw_input:
-        return errors.openai_error(400, "'input' is required (string or array).", param="input")
-    messages: list[dict[str, Any]] = []
-    input_items: list[dict[str, Any]] = []
-    for index, raw_item in enumerate(raw_input):
-        if not isinstance(raw_item, dict):
-            return errors.openai_error(400, f"'input[{index}]' must be an input message object.", param="input")
-        if raw_item.get("type", "message") != "message":
+def _text_of(content: Any, field: str, part_types: tuple[str, ...]) -> str | JSONResponse:
+    """The text of a Responses message's content: a string, or text parts of the given types."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list) or not content:
+        return errors.openai_error(400, "Responses message content must be text.", param=field)
+    parts: list[str] = []
+    for index, part in enumerate(content):
+        if not isinstance(part, dict) or part.get("type") not in part_types:
             return errors.openai_error(
                 400,
-                "Only text message input items are supported by the simulator.",
-                param=f"input[{index}].type",
+                "Only text content is supported by the simulator.",
+                param=f"{field}[{index}]",
                 code="parameter_not_supported",
             )
-        role = raw_item.get("role")
-        content = raw_item.get("content")
-        if not isinstance(role, str) or role not in _MESSAGE_ROLES or role == "tool":
-            return errors.openai_error(400, "Responses input messages must use a supported text role.", param="input")
-        if isinstance(content, str):
-            text_parts = [content]
-        elif isinstance(content, list) and content:
-            text_parts = []
-            for part_index, part in enumerate(content):
-                if not isinstance(part, dict) or part.get("type") not in ("input_text", "text"):
-                    return errors.openai_error(
-                        400,
-                        "Only input_text content is supported by the simulator.",
-                        param=f"input[{index}].content[{part_index}]",
-                        code="parameter_not_supported",
-                    )
-                if not isinstance(part.get("text"), str):
-                    return errors.openai_error(
-                        400,
-                        "Responses text content requires a string 'text'.",
-                        param=f"input[{index}].content[{part_index}].text",
-                    )
-                text_parts.append(part["text"])
-        else:
-            return errors.openai_error(400, "Responses message content must be text.", param=f"input[{index}].content")
-        text = "".join(text_parts)
-        messages.append({"role": role, "content": text})
-        input_items.append(
-            {
-                "id": f"msg_{uuid.uuid4().hex[:24]}",
-                "type": "message",
-                "role": role,
-                "content": [{"type": "input_text", "text": text}],
-            }
+        if not isinstance(part.get("text"), str):
+            return errors.openai_error(
+                400, "Responses text content requires a string 'text'.", param=f"{field}[{index}].text"
+            )
+        parts.append(part["text"])
+    return "".join(parts)
+
+
+Entry = tuple[dict[str, Any], dict[str, Any]]
+
+
+def _input_entry(raw_item: Any, field: str) -> Entry | JSONResponse:  # noqa: C901 - one branch per item type
+    """One Responses input item as (the item as stored and listed, the chat message it stands for)."""
+    if not isinstance(raw_item, dict):
+        return errors.openai_error(400, f"'{field}' must be an input item object.", param=field)
+    kind = raw_item.get("type", "message")
+    if kind == "function_call":
+        call_id, name, arguments = raw_item.get("call_id"), raw_item.get("name"), raw_item.get("arguments")
+        if not all(isinstance(value, str) and value for value in (call_id, name)) or not isinstance(arguments, str):
+            return errors.openai_error(400, f"'{field}' needs string 'call_id', 'name' and 'arguments'.", param=field)
+        item_id = raw_item.get("id")
+        item = {
+            "id": item_id if isinstance(item_id, str) and item_id else f"fc_{uuid.uuid4().hex[:24]}",
+            "type": "function_call",
+            "call_id": call_id,
+            "name": name,
+            "arguments": arguments,
+            "status": "completed",
+        }
+        call = {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
+        return item, {"role": "assistant", "content": None, "tool_calls": [call]}
+    if kind == "function_call_output":
+        call_id, output = raw_item.get("call_id"), raw_item.get("output")
+        if not isinstance(call_id, str) or not call_id or not isinstance(output, str):
+            return errors.openai_error(400, f"'{field}' needs string 'call_id' and 'output'.", param=field)
+        item = {
+            "id": f"fco_{uuid.uuid4().hex[:24]}",
+            "type": "function_call_output",
+            "call_id": call_id,
+            "output": output,
+            "status": "completed",
+        }
+        return item, {"role": "tool", "tool_call_id": call_id, "content": output}
+    if kind != "message":
+        return errors.openai_error(
+            400,
+            "Only message, function_call and function_call_output input items are supported by the simulator.",
+            param=f"{field}.type",
+            code="parameter_not_supported",
         )
-    return messages, input_items
+    role = raw_item.get("role")
+    if not isinstance(role, str) or role not in _MESSAGE_ROLES or role == "tool":
+        return errors.openai_error(400, "Responses input messages must use a supported text role.", param="input")
+    # A client may send an earlier answer back as input: its parts are output_text.
+    part_type = "output_text" if role == "assistant" else "input_text"
+    text = _text_of(raw_item.get("content"), f"{field}.content", (part_type, "input_text", "text"))
+    if isinstance(text, JSONResponse):
+        return text
+    item = {
+        "id": f"msg_{uuid.uuid4().hex[:24]}",
+        "type": "message",
+        "role": role,
+        "content": [{"type": part_type, "text": text}],
+    }
+    return item, {"role": role, "content": text}
 
 
-def _validate_responses_body(
-    body: dict[str, Any],
-) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]] | JSONResponse:
+def response_input_entries(raw_input: Any, field: str = "input") -> list[Entry] | JSONResponse:
+    """Responses ``input`` (or a conversation's ``items``) as entries, oldest first."""
+    if isinstance(raw_input, str):
+        raw_input = [{"type": "message", "role": "user", "content": raw_input}]
+    if not isinstance(raw_input, list) or not raw_input:
+        return errors.openai_error(400, f"'{field}' is required (string or array).", param=field)
+    entries: list[Entry] = []
+    for index, raw_item in enumerate(raw_input):
+        entry = _input_entry(raw_item, f"{field}[{index}]")
+        if isinstance(entry, JSONResponse):
+            return entry
+        entries.append(entry)
+    return entries
+
+
+def _output_entry(payload: dict[str, Any]) -> Entry:
+    """A response's output as an entry, for the response it is chained to or the conversation it joins."""
+    item = payload["output"][0]
+    if item["type"] == "function_call":
+        call = {
+            "id": item["call_id"],
+            "type": "function",
+            "function": {"name": item["name"], "arguments": item["arguments"]},
+        }
+        return item, {"role": "assistant", "content": None, "tool_calls": [call]}
+    return item, {"role": "assistant", "content": item["content"][0]["text"]}
+
+
+@dataclass(frozen=True)
+class _ResponsesRequest:
+    body: dict[str, Any]
+    entries: list[Entry]
+    declared: list[FunctionTool]
+    tool_choice: ToolChoice
+    text_format: dict[str, Any] | None
+    service_tier: str | None
+    previous_response_id: str | None
+    conversation: str | None
+
+
+def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONResponse:  # noqa: C901 - one check per field
     supported = {
+        "conversation",
         "input",
         "instructions",
         "max_output_tokens",
         "metadata",
         "model",
+        "parallel_tool_calls",
+        "previous_response_id",
+        "service_tier",
         "stream",
         "store",
         "temperature",
         "text",
+        "tool_choice",
+        "tools",
         "top_p",
         "truncation",
     }
@@ -644,43 +883,77 @@ def _validate_responses_body(
         if field in body and not isinstance(body[field], bool):
             return _validation_error(f"'{field}' must be a boolean.", field, model_inference=False)
     metadata = body.get("metadata", {})
-    if not isinstance(metadata, dict) or not all(
-        isinstance(key, str) and isinstance(value, str) for key, value in metadata.items()
-    ):
+    if not _is_metadata(metadata):
         return _validation_error(
             "'metadata' must be an object of string keys and values.", "metadata", model_inference=False
         )
+    text_format: dict[str, Any] | None | JSONResponse = None
     if "text" in body:
         text = body["text"]
-        if (
-            not isinstance(text, dict)
-            or set(text) - {"format"}
-            or not isinstance(text.get("format"), dict)
-            or text["format"].get("type") != "text"
-        ):
+        if not isinstance(text, dict) or set(text) - {"format"} or not isinstance(text.get("format"), dict):
             return _unsupported_parameter("text", text, model_inference=False)
+        text_format = _parse_format(text["format"], "text.format", nested=False)
+        if isinstance(text_format, JSONResponse):
+            return text_format
     truncation = body.get("truncation", "disabled")
     if truncation != "disabled":
         return _unsupported_parameter("truncation", truncation, model_inference=False)
-    input_result = _response_input_items(body.get("input"))
-    if isinstance(input_result, JSONResponse):
-        return input_result
-    messages, input_items = input_result
-    instructions = body.get("instructions")
-    if instructions is not None:
-        messages.insert(0, {"role": "system", "content": instructions})
-    return body, messages, input_items
+    parsed_tools = _parse_tools(body, nested=False)
+    if isinstance(parsed_tools, JSONResponse):
+        return parsed_tools
+    service_tier = _parse_service_tier(body)
+    if isinstance(service_tier, JSONResponse):
+        return service_tier
+    previous = body.get("previous_response_id")
+    if previous is not None and (not isinstance(previous, str) or not previous):
+        return _validation_error(
+            "'previous_response_id' must be a response id.", "previous_response_id", model_inference=False
+        )
+    conversation = body.get("conversation")
+    if isinstance(conversation, dict):
+        conversation = conversation.get("id")
+    if (
+        "conversation" in body
+        and body["conversation"] is not None
+        and (not isinstance(conversation, str) or not conversation)
+    ):
+        return _validation_error(
+            "'conversation' must be a conversation id or an object with one.", "conversation", model_inference=False
+        )
+    if previous is not None and conversation is not None:
+        return _validation_error(
+            "Send 'previous_response_id' or 'conversation', not both.", "conversation", model_inference=False
+        )
+    entries = response_input_entries(body.get("input"))
+    if isinstance(entries, JSONResponse):
+        return entries
+    return _ResponsesRequest(
+        body=body,
+        entries=entries,
+        declared=parsed_tools[0],
+        tool_choice=parsed_tools[1],
+        text_format=text_format,
+        service_tier=service_tier,
+        previous_response_id=previous,
+        conversation=conversation,
+    )
+
+
+def _is_metadata(value: Any) -> bool:
+    return isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
 
 
 @dataclass(frozen=True)
 class _ResponsesWire:
     """The Responses surface as a generation wire format (see app/generation.py)."""
 
-    body: dict[str, Any]
+    request: _ResponsesRequest
+    tool_call: ToolCall | None
 
     def build(self, deployment: Deployment, messages: list[Any]) -> dict[str, Any]:
-        body = self.body
-        return engine.responses_payload(
+        request, body = self.request, self.request.body
+        text_format = body["text"]["format"] if "text" in body else None
+        payload = engine.responses_payload(
             model=deployment.name,
             messages=messages,
             max_output_tokens=body.get("max_output_tokens"),
@@ -689,13 +962,45 @@ class _ResponsesWire:
             temperature=body.get("temperature"),
             top_p=body.get("top_p"),
             store=body.get("store", True),
+            tool_call=self.tool_call,
+            structured=tools.structured_text(
+                request.text_format, model=deployment.name, prompt=engine.last_user_message(messages)
+            ),
+            text_format=text_format,
+            tools=body.get("tools"),
+            tool_choice=body.get("tool_choice"),
+            parallel_tool_calls=body.get("parallel_tool_calls", True),
+            previous_response_id=request.previous_response_id,
+            conversation=request.conversation,
         )
+        if request.service_tier is not None:
+            payload["service_tier"] = tools.served_tier(request.service_tier)
+        return payload
 
     def completion(self, payload: dict[str, Any]) -> str:
-        return payload["output"][0]["content"][0]["text"]
+        item = payload["output"][0]
+        return item["content"][0]["text"] if item["type"] == "message" else ""
 
     def apply_filters(self, payload: dict[str, Any], prompt: FilterOutcome, output: FilterOutcome | None) -> None:
-        # Responses carries no filter annotations; a filtered answer is an incomplete response.
+        # Azure's extension to the Responses object: one entry per checked text.
+        # The documented example carries these three fields; the offsets and
+        # ``task_adherence`` in Azure's schema are left out.
+        payload["content_filters"] = [
+            {
+                "source_type": "prompt",
+                "blocked": False,
+                "content_filter_results": prompt.content_filter_result(include_jailbreak=True),
+            }
+        ]
+        if output is not None:
+            payload["content_filters"].append(
+                {
+                    "source_type": "completion",
+                    "blocked": output.blocked,
+                    "content_filter_results": output.content_filter_result(include_jailbreak=False),
+                }
+            )
+        # A filtered answer is an incomplete response.
         if output is not None and output.blocked:
             payload["output"][0]["content"][0]["text"] = ""
             payload["output_text"] = ""
@@ -712,18 +1017,47 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     validated = _validate_responses_body(body)
     if isinstance(validated, JSONResponse):
         return validated
-    body, messages, input_items = validated
     stream = body.get("stream", False)
 
+    # What came before this request: a stored response's turns, or a conversation's.
+    history: list[dict[str, Any]] = []
+    if validated.previous_response_id is not None:
+        previous = state.responses.get(validated.previous_response_id)
+        if previous is None:
+            return errors.openai_error(
+                400,
+                f"Previous response with id '{validated.previous_response_id}' not found.",
+                param="previous_response_id",
+                code="previous_response_not_found",
+            )
+        history = previous.context
+    elif validated.conversation is not None:
+        found = state.conversations.messages(validated.conversation)
+        if found is None:
+            return errors.conversation_not_found(validated.conversation)
+        history = found
+    input_items = [item for item, _ in validated.entries]
+    context = history + [message for _, message in validated.entries]
+    messages = list(context)
+    if isinstance(body.get("instructions"), str):
+        messages.insert(0, {"role": "system", "content": body["instructions"]})
+    mode, forced = validated.tool_choice
+    tool_call = tools.decide_tool_call(
+        validated.declared, mode, forced, context, triggers=state.config.simulation_triggers
+    )
+
     headers = _base_headers()
-    generation = await generate(state, deployment, messages, _ResponsesWire(body))
+    generation = await generate(state, deployment, messages, _ResponsesWire(validated, tool_call))
     if generation.blocked is not None:
-        return _prompt_blocked(generation.blocked, headers)
+        return _prompt_blocked(generation.blocked, headers, responses=True)
     payload = generation.payload
     assert payload is not None
     _note_tokens(request, payload)
+    output_entry = _output_entry(payload)
     if payload.get("store", True):
-        state.responses.put(payload, input_items)
+        state.responses.put(payload, input_items, [*context, output_entry[1]])
+    if validated.conversation is not None:
+        state.conversations.append(validated.conversation, [*validated.entries, output_entry])
     if stream:
         return StreamingResponse(
             _replay(engine.response_sse_chunks(payload)),

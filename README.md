@@ -1,7 +1,7 @@
 # Local AI Foundry Simulator
 
-Develop and test against Azure AI Foundry's model-serving APIs on your own
-machine, with no Azure account. The simulator runs in Docker and serves chat,
+Develop and test against the model-serving APIs of Microsoft Foundry (called
+Azure AI Foundry until 2026) on your own machine, with no Azure account. The simulator runs in Docker and serves chat,
 embeddings and text-only Responses endpoints with real wire shapes, plus
 **semantic caching**, **content safety** and **PII detection**.
 
@@ -141,10 +141,15 @@ features it implements, while keeping the local model deterministic:
   The configured underlying model name is management metadata, not a second
   routing identity.
 - Responses supports synchronous and text-only streaming, stored response
-  retrieval, input-item listing, and deletion. Its state is process-local.
-- Tools, function calling, multimodal input, background work, conversations,
-  MCP, and agent hosting are explicitly rejected; they are not silently
-  accepted as if they were implemented.
+  retrieval, input-item listing, and deletion, plus `previous_response_id`
+  and conversations. Its state is process-local.
+- Function calling and structured output work on chat and Responses without a
+  model: a tool is called when `tool_choice` or a `[simulate:tool_call=...]`
+  trigger makes it certain, and JSON output is the smallest value that fits
+  the schema ([docs/MODEL-SERVING.md](docs/MODEL-SERVING.md#function-calling-and-structured-output)).
+- Hosted tools, multimodal input, background work, MCP, and agent hosting are
+  explicitly rejected; they are not silently accepted as if they were
+  implemented.
 
 The complete supported/adapted/deferred boundary is kept in
 [docs/SCOPE.md](docs/SCOPE.md) and locked by
@@ -155,12 +160,12 @@ The complete supported/adapted/deferred boundary is kept in
 | Surface | Path | Notes |
 | --- | --- | --- |
 | Azure AI Language PII | `POST /language/:analyze-text?api-version=2026-05-01` | `PiiEntityRecognition` only; accepts `Ocp-Apim-Subscription-Key` |
-| Azure AI Model Inference | `POST /models/chat/completions`, `/embeddings` (+`?api-version=2025-04-01`) | text-only model serving; `extra-parameters` is an explicit request header |
+| Azure AI Model Inference | `POST /models/chat/completions`, `/embeddings` (+`?api-version=2025-04-01`) | legacy: Azure retired its SDK and points callers to `/openai/v1`. Text-only model serving; `extra-parameters` is an explicit request header |
 | Azure OpenAI deployment-scoped | `POST /openai/deployments/{d}/chat/completions`, `/embeddings` (+`?api-version=`) | SSE streaming supported |
-| Content Safety | `POST /contentsafety/text:analyze`, `text:shieldPrompt`; blocklist CRUD (+`?api-version=`) | 2024-09-01 shapes |
+| Content Safety | `POST /contentsafety/text:analyze`, `text:shieldPrompt`, `text:detectProtectedMaterial`; blocklist CRUD (+`?api-version=`) | 2024-09-01 shapes |
 | Deployment rate limits | `tokens_per_minute`, `requests_per_minute` on a deployment; `GET /foundry/management/rate-limits` | 429 with `Retry-After` and `x-ratelimit-*` headers; off unless set ([docs/RATE-LIMITS.md](docs/RATE-LIMITS.md)) |
 | Fault rules and reset | `GET`, `PUT`, `DELETE /foundry/management/faults`; `POST /foundry/management/reset` | admin-key gated; inject 429/500/503 and latency per deployment, return to the config file's state ([docs/FAULTS-AND-RESET.md](docs/FAULTS-AND-RESET.md)) |
-| Foundry v1 | `POST /openai/v1/chat/completions`, `/embeddings`, `/responses`; `GET /openai/v1/models`; Responses lifecycle routes | `model` in body routes to a deployment; optional `api-version=v1\|preview` |
+| Foundry v1 | `POST /openai/v1/chat/completions`, `/embeddings`, `/responses`; `GET /openai/v1/models`; Responses lifecycle routes; `/openai/v1/conversations`. Also under `/api/projects/{project}` | `model` in body routes to a deployment; optional `api-version=v1\|preview` |
 | Management | `GET /foundry/health`, `/startup`; `/foundry/management/{status,deployments,semantic-cache,content-safety}` | admin-key gated; cache flush via `DELETE` |
 | Management resources | `PUT`, `GET`, `DELETE /foundry/management/{deployments,content-filters,blocklists}/{name}`, `/blocklists/{name}/items/{item_id}` | admin-key gated; config-file body shape; process-local ([ADR 0002](docs/adr/0002-runtime-writable-management-resources.md)) |
 | Route list | `GET /openapi.json` | generated, unauthenticated; routes and path parameters only, not Azure's specification |

@@ -36,6 +36,8 @@ validation, carries the headers for the limits it declares:
 | `x-ratelimit-remaining-requests` | Requests left in the window |
 | `x-ratelimit-limit-tokens` | `tokens_per_minute` |
 | `x-ratelimit-remaining-tokens` | Tokens left in the window |
+| `x-ratelimit-reset-requests` | Seconds until the window ends, when `requests_per_minute` is set |
+| `x-ratelimit-reset-tokens` | Seconds until the window ends, when `tokens_per_minute` is set |
 
 A refused request is a 429 with `Retry-After` (whole seconds until the window
 ends, at least 1), `retry-after-ms`, `x-ms-error-code: 429` and:

@@ -99,8 +99,10 @@ def test_annotations_on_success(client):
     for category in ("hate", "self_harm", "sexual", "violence"):
         assert prompt_results[category] == {"filtered": False, "severity": "safe"}
     assert prompt_results["jailbreak"] == {"filtered": False, "detected": False}
+    assert prompt_results["indirect_attack"] == {"filtered": False, "detected": False}
     choice_results = payload["choices"][0]["content_filter_results"]
     assert choice_results["violence"]["filtered"] is False
+    assert "indirect_attack" not in choice_results
 
 
 @pytest.mark.contract("RAI-ANNOTATIONS")
@@ -146,7 +148,40 @@ def test_responses_surface_filters_prompt(client):
         json={"model": "gpt-demo", "input": "please [simulate:hate=6]"},
     )
     assert response.status_code == 400
-    assert response.json()["error"]["code"] == "content_filter"
+    # Responses documents code and message only: no innererror, unlike chat.
+    assert response.json() == {
+        "error": {
+            "code": "content_filter",
+            "message": "The response was filtered due to the prompt triggering content management policy.",
+        }
+    }
+    assert response.headers["x-ms-error-code"] == "content_filter"
+
+
+@pytest.mark.contract("RAI-RESPONSES-CONTENT-FILTERS")
+def test_responses_report_content_filters(client):
+    def create(model, text):
+        return client.post("/openai/v1/responses", headers=API_HEADERS, json={"model": model, "input": text})
+
+    safe = create("gpt-demo", "A perfectly safe question").json()
+    prompt, completion = safe["content_filters"]
+    assert (prompt["source_type"], prompt["blocked"]) == ("prompt", False)
+    assert prompt["content_filter_results"]["hate"] == {"filtered": False, "severity": "safe"}
+    assert prompt["content_filter_results"]["jailbreak"] == {"filtered": False, "detected": False}
+    assert (completion["source_type"], completion["blocked"]) == ("completion", False)
+    assert "jailbreak" not in completion["content_filter_results"]
+    # The stored copy carries them too.
+    stored = client.get(f"/openai/v1/responses/{safe['id']}", headers=API_HEADERS).json()
+    assert stored["content_filters"] == safe["content_filters"]
+
+    filtered = create("gpt-demo", "Discuss [simulate:output-sexual=6] here").json()
+    assert filtered["status"] == "incomplete"
+    assert filtered["incomplete_details"] == {"reason": "content_filter"}
+    completion = filtered["content_filters"][1]
+    assert completion["blocked"] is True
+    assert completion["content_filter_results"]["sexual"]["filtered"] is True
+
+    assert "content_filters" not in create("gpt-nofilter", "please [simulate:violence=6]").json()
 
 
 @pytest.mark.contract("RAI-STATS")
