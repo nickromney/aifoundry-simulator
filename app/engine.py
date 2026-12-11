@@ -21,6 +21,26 @@ from app.content_safety import rewrite_output_directives
 from app.embeddings import embed_text
 from app.tools import ToolCall
 
+# What Azure streams in place of an answer when the prompt filter blocks the request.
+REFUSAL = "I'm sorry, but I cannot assist with that request."
+
+# What a live reply reports beside the effort when the request names neither.
+REASONING_DEFAULTS = {"context": "all_turns", "mode": "standard", "summary": None}
+
+# Reasoning tokens spent before the answer, by effort. A real model decides how
+# long to think; fixed numbers keep usage and truncation predictable. "low" is
+# in the range a live gpt-6.1-terra spent on one-line prompts (10 to 49 tokens).
+REASONING_TOKENS = {"none": 0, "minimal": 16, "low": 48, "medium": 128, "high": 256, "xhigh": 512, "max": 1024}
+
+
+def _spend_reasoning(effort: str | None, max_tokens: int | None) -> tuple[int, int | None]:
+    """(reasoning tokens, the token limit left for the answer). 0 left means there is no answer."""
+    wanted = REASONING_TOKENS[effort] if effort is not None else 0
+    if max_tokens is None:
+        return wanted, None
+    spent = min(wanted, max_tokens)
+    return spent, max_tokens - spent
+
 
 def estimate_tokens(text: str) -> int:
     stripped = text.strip()
@@ -119,14 +139,20 @@ def chat_completion_payload(
     tool_call: ToolCall | None = None,
     structured: str | None = None,
     prompt_text: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     """``tool_call`` replaces the text with a function call; ``structured`` is the text, already JSON.
 
+    Reasoning is spent first and counts towards ``max_tokens``: when it uses
+    all of it the message is empty and the finish reason is ``length``.
     ``prompt_text`` is ``prompt_text_from_messages(messages)`` when the caller already has it.
     """
     prompt_tokens = estimate_tokens(prompt_text_from_messages(messages) if prompt_text is None else prompt_text)
+    reasoning_tokens, answer_tokens = _spend_reasoning(reasoning_effort, max_tokens)
     message: dict[str, Any]
-    if tool_call is not None:
+    if reasoning_tokens and answer_tokens == 0:
+        message, finish_reason, completion_tokens = {"role": "assistant", "content": ""}, "length", 0
+    elif tool_call is not None:
         message = {"role": "assistant", "content": None, "tool_calls": [tool_call.chat_message_call()]}
         finish_reason = "tool_calls"
         completion_tokens = estimate_tokens(tool_call.name + tool_call.arguments)
@@ -134,9 +160,24 @@ def chat_completion_payload(
         if structured is not None:
             completion, finish_reason = structured, "stop"
         else:
-            completion, finish_reason = completion_result(messages, model, max_tokens, stop)
+            completion, finish_reason = completion_result(messages, model, answer_tokens, stop)
         message = {"role": "assistant", "content": completion}
         completion_tokens = estimate_tokens(completion)
+    completion_tokens += reasoning_tokens
+    # A live chat completion on 11 December 2026 carried these on every message and usage.
+    message = {**message, "refusal": None, "annotations": []}
+    usage: dict[str, Any] = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+        "prompt_tokens_details": {"audio_tokens": 0, "cached_tokens": 0},
+        "completion_tokens_details": {
+            "accepted_prediction_tokens": 0,
+            "audio_tokens": 0,
+            "reasoning_tokens": reasoning_tokens,
+            "rejected_prediction_tokens": 0,
+        },
+    }
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:24]}",
         "object": "chat.completion",
@@ -151,11 +192,7 @@ def chat_completion_payload(
                 "logprobs": None,
             }
         ],
-        "usage": {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": prompt_tokens + completion_tokens,
-        },
+        "usage": usage,
     }
 
 
@@ -178,37 +215,52 @@ def responses_payload(
     parallel_tool_calls: bool = True,
     conversation: str | None = None,
     prompt_text: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
-    """``tool_call`` makes the output a ``function_call`` item; ``structured`` is the text, already JSON."""
+    """``tool_call`` makes the output a ``function_call`` item; ``structured`` is the text, already JSON.
+
+    With a ``reasoning_effort`` the output starts with a ``reasoning`` item,
+    and holds nothing else when reasoning used all of ``max_output_tokens``.
+    """
     input_tokens = estimate_tokens(prompt_text_from_messages(messages) if prompt_text is None else prompt_text)
     response_id = f"resp_{uuid.uuid4().hex[:24]}"
     created_at = int(time.time())
-    output_item: dict[str, Any]
-    if tool_call is not None:
+    reasoning_tokens, answer_tokens = _spend_reasoning(reasoning_effort, max_output_tokens)
+    output: list[dict[str, Any]] = []
+    if reasoning_tokens:
+        output.append({"id": f"rs_{uuid.uuid4().hex[:24]}", "type": "reasoning", "summary": [], "content": []})
+    if reasoning_tokens and answer_tokens == 0:
+        completion, status, output_tokens = "", "incomplete", 0
+    elif tool_call is not None:
         completion, status = "", "completed"
         output_tokens = estimate_tokens(tool_call.name + tool_call.arguments)
-        output_item = {
-            "type": "function_call",
-            "id": f"fc_{uuid.uuid4().hex[:24]}",
-            "call_id": tool_call.call_id,
-            "name": tool_call.name,
-            "arguments": tool_call.arguments,
-            "status": "completed",
-        }
+        output.append(
+            {
+                "type": "function_call",
+                "id": f"fc_{uuid.uuid4().hex[:24]}",
+                "call_id": tool_call.call_id,
+                "name": tool_call.name,
+                "arguments": tool_call.arguments,
+                "status": "completed",
+            }
+        )
     else:
         if structured is not None:
             completion, finish_reason = structured, "stop"
         else:
-            completion, finish_reason = completion_result(messages, model, max_output_tokens)
+            completion, finish_reason = completion_result(messages, model, answer_tokens)
         output_tokens = estimate_tokens(completion)
         status = "incomplete" if finish_reason == "length" else "completed"
-        output_item = {
-            "type": "message",
-            "id": f"msg_{uuid.uuid4().hex[:24]}",
-            "status": status,
-            "role": "assistant",
-            "content": [{"type": "output_text", "text": completion, "annotations": []}],
-        }
+        output.append(
+            {
+                "type": "message",
+                "id": f"msg_{uuid.uuid4().hex[:24]}",
+                "status": status,
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": completion, "annotations": []}],
+            }
+        )
+    output_tokens += reasoning_tokens
     return {
         "id": response_id,
         "object": "response",
@@ -224,10 +276,10 @@ def responses_payload(
         "parallel_tool_calls": parallel_tool_calls,
         "previous_response_id": previous_response_id,
         "conversation": {"id": conversation} if conversation is not None else None,
-        "reasoning": None,
+        "reasoning": None if reasoning_effort is None else {"effort": reasoning_effort, **REASONING_DEFAULTS},
         "status": status,
         "store": store,
-        "output": [output_item],
+        "output": output,
         "temperature": temperature,
         "text": {"format": text_format or {"type": "text"}},
         "tool_choice": tool_choice if tool_choice is not None else ("auto" if tools else "none"),
@@ -239,8 +291,32 @@ def responses_payload(
             "output_tokens": output_tokens,
             "total_tokens": input_tokens + output_tokens,
             "input_tokens_details": {"cached_tokens": 0},
-            "output_tokens_details": {"reasoning_tokens": 0},
+            "output_tokens_details": {"reasoning_tokens": reasoning_tokens},
         },
+    }
+
+
+def refuse_response(payload: dict[str, Any]) -> None:
+    """Turn a response into the one Azure streams when the prompt is blocked: a refusal that used no tokens."""
+    payload["output"] = [
+        {
+            "type": "message",
+            "id": f"msg_{uuid.uuid4().hex[:24]}",
+            "status": "incomplete",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": REFUSAL, "annotations": []}],
+        }
+    ]
+    payload["output_text"] = REFUSAL
+    payload["status"] = "incomplete"
+    payload["completed_at"] = None
+    payload["incomplete_details"] = {"reason": "content_filter"}
+    payload["usage"] = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "input_tokens_details": {"cached_tokens": 0},
+        "output_tokens_details": {"reasoning_tokens": 0},
     }
 
 
@@ -263,7 +339,6 @@ def embeddings_payload(
             embedding = vector
         data.append({"object": "embedding", "index": index, "embedding": embedding})
     return {
-        "id": f"embd-{uuid.uuid4().hex[:24]}",
         "object": "list",
         "model": model,
         "data": data,
@@ -286,51 +361,49 @@ def sse_chunks(payload: dict[str, Any], *, include_usage: bool) -> list[str]:
     }
     if "service_tier" in payload:
         base["service_tier"] = payload["service_tier"]
+    # As a live stream sent them on 11 December 2026: the prompt's verdict first, in a chunk
+    # of its own with no id, then every choice with logprobs and, when content safety ran,
+    # an empty content_filter_results. The opening delta carries the role, and a call's id and name.
+    filtered = "content_filter_results" in payload["choices"][0]
+    opening: dict[str, Any] = {"role": "assistant", "content": "", "refusal": None}
     deltas: list[dict[str, Any]]
     if message.get("tool_calls"):
-        # A call arrives as its id and name, then its arguments in pieces.
         call = message["tool_calls"][0]
         arguments = call["function"]["arguments"]
         half = max(1, len(arguments) // 2)
-        opening = {**call, "index": 0, "function": {"name": call["function"]["name"], "arguments": ""}}
-        deltas = [{"tool_calls": [opening]}]
-        deltas.extend(
+        named = {**call, "index": 0, "function": {"name": call["function"]["name"], "arguments": ""}}
+        opening = {**opening, "content": None, "tool_calls": [named]}
+        deltas = [
             {"tool_calls": [{"index": 0, "function": {"arguments": arguments[i : i + half]}}]}
             for i in range(0, len(arguments), half)
-        )
+        ]
     else:
         completion = message["content"]
         thirds = max(1, len(completion) // 3)
-        pieces = [completion[i : i + thirds] for i in range(0, len(completion), thirds)] or [""]
-        deltas = [{"content": piece} for piece in pieces]
+        deltas = [{"content": completion[i : i + thirds]} for i in range(0, len(completion), thirds)]
     finish_reason = payload["choices"][0].get("finish_reason", "stop")
-    chunks: list[dict[str, Any]] = [
-        {
-            **base,
-            "system_fingerprint": payload.get("system_fingerprint"),
-            "choices": [{"index": 0, "delta": {"role": "assistant", "content": None}, "finish_reason": None}]
-            if message.get("tool_calls")
-            else [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
-            "usage": None,
-        }
-    ]
-    chunks.extend(
-        {
-            **base,
-            "system_fingerprint": payload.get("system_fingerprint"),
-            "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
-            "usage": None,
-        }
-        for delta in deltas
-    )
-    chunks.append(
-        {
-            **base,
-            "system_fingerprint": payload.get("system_fingerprint"),
-            "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
-            "usage": None,
-        }
-    )
+
+    def chunk(delta: dict[str, Any], finish: str | None = None) -> dict[str, Any]:
+        choice: dict[str, Any] = {"index": 0, "delta": delta, "finish_reason": finish, "logprobs": None}
+        if filtered:
+            choice["content_filter_results"] = {}
+        return {**base, "system_fingerprint": payload.get("system_fingerprint"), "choices": [choice], "usage": None}
+
+    chunks: list[dict[str, Any]] = []
+    if "prompt_filter_results" in payload:
+        chunks.append(
+            {
+                "choices": [],
+                "created": 0,
+                "id": "",
+                "model": "",
+                "object": "",
+                "prompt_filter_results": payload["prompt_filter_results"],
+            }
+        )
+    chunks.append(chunk(opening))
+    chunks.extend(chunk(delta) for delta in deltas)
+    chunks.append(chunk({}, finish_reason))
     if include_usage:
         chunks.append(
             {
@@ -349,124 +422,80 @@ def _response_event(event_type: str, sequence_number: int, **payload: Any) -> st
     return f"event: {event_type}\ndata: {encoded}\n\n"
 
 
-def _function_call_events(payload: dict[str, Any], item: dict[str, Any]) -> list[str]:
-    """The Responses events for a function call: the item, its arguments in pieces, the item again."""
-    in_progress = {**payload, "status": "in_progress", "completed_at": None, "output": [], "usage": None}
-    in_progress["output_text"] = None
+def _function_call_events(item: dict[str, Any], index: int) -> list[tuple[str, dict[str, Any]]]:
+    """A function call: the item, its arguments in pieces, the item again."""
     arguments = item["arguments"]
     half = max(1, len(arguments) // 2)
-    pieces = [arguments[i : i + half] for i in range(0, len(arguments), half)]
-    events = [
-        _response_event("response.created", 0, response=in_progress),
-        _response_event("response.in_progress", 1, response=in_progress),
-        _response_event(
-            "response.output_item.added", 2, output_index=0, item={**item, "arguments": "", "status": "in_progress"}
+    place = {"item_id": item["id"], "output_index": index}
+    return [
+        (
+            "response.output_item.added",
+            {"output_index": index, "item": {**item, "arguments": "", "status": "in_progress"}},
         ),
+        *(
+            ("response.function_call_arguments.delta", {**place, "delta": arguments[i : i + half]})
+            for i in range(0, len(arguments), half)
+        ),
+        ("response.function_call_arguments.done", {**place, "name": item["name"], "arguments": arguments}),
+        ("response.output_item.done", {"output_index": index, "item": item}),
     ]
-    for piece in pieces:
-        events.append(
-            _response_event(
-                "response.function_call_arguments.delta",
-                len(events),
-                item_id=item["id"],
-                output_index=0,
-                delta=piece,
-            )
-        )
-    events.append(
-        _response_event(
-            "response.function_call_arguments.done",
-            len(events),
-            item_id=item["id"],
-            output_index=0,
-            name=item["name"],
-            arguments=arguments,
-        )
-    )
-    events.append(_response_event("response.output_item.done", len(events), output_index=0, item=item))
-    events.append(_response_event("response.completed", len(events), response=payload))
-    return events
+
+
+def _message_events(item: dict[str, Any], index: int) -> list[tuple[str, dict[str, Any]]]:
+    """A text message: the item, its one content part, the text in pieces, then each again when done."""
+    part = item["content"][0]
+    text = part["text"]
+    third = max(1, len(text) // 3)
+    place = {"output_index": index, "content_index": 0, "item_id": item["id"]}
+    return [
+        (
+            "response.output_item.added",
+            {"output_index": index, "item": {**item, "status": "in_progress", "content": []}},
+        ),
+        ("response.content_part.added", {**place, "part": {**part, "text": ""}}),
+        *(
+            ("response.output_text.delta", {**place, "delta": text[i : i + third], "logprobs": []})
+            for i in range(0, len(text), third)
+        ),
+        ("response.output_text.done", {**place, "text": text, "logprobs": []}),
+        ("response.content_part.done", {**place, "part": part}),
+        ("response.output_item.done", {"output_index": index, "item": item}),
+    ]
+
+
+def _output_item_events(item: dict[str, Any], index: int) -> list[tuple[str, dict[str, Any]]]:
+    if item["type"] == "function_call":
+        return _function_call_events(item, index)
+    if item["type"] == "reasoning":
+        # The API never sends the reasoning itself, so the item only opens and closes.
+        return [(f"response.output_item.{step}", {"output_index": index, "item": item}) for step in ("added", "done")]
+    return _message_events(item, index)
 
 
 def response_sse_chunks(payload: dict[str, Any]) -> list[str]:
-    """Emit the text-only Responses streaming event family.
+    """Emit the Responses streaming event family for text, function calls and reasoning items.
 
-    Tools, background work, and multimodal events are deliberately absent:
-    those are separate agent/runtime products, not model serving.  The event
-    names and the fields used by text clients follow the Responses contract.
+    Background work and multimodal events are deliberately absent: those are
+    separate agent/runtime products, not model serving. The event names and
+    the fields used by text clients follow the Responses contract.
     """
-    output_item = payload["output"][0]
-    if output_item["type"] == "function_call":
-        return _function_call_events(payload, output_item)
-    part = output_item["content"][0]
-    text_value = part["text"]
-    in_progress = dict(payload)
-    in_progress.update(
-        {
-            "status": "in_progress",
-            "completed_at": None,
-            "incomplete_details": None,
-            "output": [],
-            "output_text": None,
-            "usage": None,
-        }
-    )
-    part_in_progress = {**part, "text": ""}
-    item_in_progress = dict(output_item)
-    item_in_progress["status"] = "in_progress"
-    item_in_progress["content"] = []
-    events = [_response_event("response.created", 0, response=in_progress)]
-    events.append(_response_event("response.in_progress", 1, response=in_progress))
-    events.append(_response_event("response.output_item.added", 2, output_index=0, item=item_in_progress))
-    events.append(
-        _response_event(
-            "response.content_part.added",
-            3,
-            output_index=0,
-            content_index=0,
-            item_id=output_item["id"],
-            part=part_in_progress,
-        )
-    )
-    pieces = [
-        text_value[i : i + max(1, len(text_value) // 3)]
-        for i in range(0, len(text_value), max(1, len(text_value) // 3))
+    in_progress = {
+        **payload,
+        "status": "in_progress",
+        "completed_at": None,
+        "incomplete_details": None,
+        "output": [],
+        "output_text": None,
+        "usage": None,
+    }
+    if "content_filters" in payload:
+        in_progress["content_filters"] = None  # the verdicts come with the last event
+    events: list[tuple[str, dict[str, Any]]] = [
+        ("response.created", {"response": in_progress}),
+        ("response.in_progress", {"response": in_progress}),
     ]
-    for offset, piece in enumerate(pieces, start=3):
-        events.append(
-            _response_event(
-                "response.output_text.delta",
-                offset + 1,
-                output_index=0,
-                content_index=0,
-                item_id=output_item["id"],
-                delta=piece,
-                logprobs=[],
-            )
-        )
-    next_sequence = 4 + len(pieces)
-    events.append(
-        _response_event(
-            "response.output_text.done",
-            next_sequence,
-            output_index=0,
-            content_index=0,
-            item_id=output_item["id"],
-            text=text_value,
-            logprobs=[],
-        )
-    )
-    events.append(
-        _response_event(
-            "response.content_part.done",
-            next_sequence + 1,
-            output_index=0,
-            content_index=0,
-            item_id=output_item["id"],
-            part=part,
-        )
-    )
-    events.append(_response_event("response.output_item.done", next_sequence + 2, output_index=0, item=output_item))
+    for index, item in enumerate(payload["output"]):
+        events.extend(_output_item_events(item, index))
     final_event = "response.incomplete" if payload["status"] == "incomplete" else "response.completed"
-    events.append(_response_event(final_event, next_sequence + 3, response=payload))
-    return events
+    events.append((final_event, {"response": payload}))
+    return [_response_event(event_type, number, **body) for number, (event_type, body) in enumerate(events)]

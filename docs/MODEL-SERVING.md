@@ -91,12 +91,59 @@ curl -s "http://localhost:8020/openai/v1/chat/completions" \
 ```
 
 Chat streams a call as `delta.tool_calls` chunks and finishes with
-`tool_calls`. Responses returns a `function_call` output item and streams
+`tool_calls`; the opening delta carries the role, the call's id and its name, as
+a live stream does. Responses returns a `function_call` output item and streams
 `response.function_call_arguments.delta` and `.done`.
+
+A chat stream with content safety on starts, as live, with a chunk holding only
+`prompt_filter_results`, an empty `id`, `object` and `model`, and `choices: []`.
+A client that reads `choices[0]` of every chunk has to skip it.
 
 `response_format` (chat) and `text.format` (Responses) take `json_object`,
 which returns `{"simulated":true,"model":...,"prompt":...}`, and `json_schema`,
 which returns the smallest value that fits the schema.
+
+## Reasoning
+
+Send `"reasoning": {"effort": "low"}` on Responses or `"reasoning_effort":
+"low"` on chat. Each effort spends a fixed number of tokens before the answer:
+
+| `none` | `minimal` | `low` | `medium` | `high` | `xhigh` | `max` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 16 | 48 | 128 | 256 | 512 | 1,024 |
+
+The numbers are the simulator's own; a real model decides for itself. A live
+`gpt-6.1-terra` spent 10 to 49 tokens on one-line prompts at `low`. Azure also
+limits efforts by model: that one refused `minimal`. Here every effort is taken. `max` is
+for Responses only, as on Azure.
+
+- A Responses answer starts with a `reasoning` item (`summary` and `content`
+  empty), so the message is `output[1]`, not `output[0]`. Streaming opens and
+  closes that item before the message's events, as a live stream does.
+- The tokens are in `output_tokens` and `output_tokens_details.reasoning_tokens`
+  (chat: `completion_tokens` and `completion_tokens_details`), and a deployment's
+  rate limit is charged for them.
+- They count towards `max_output_tokens` or `max_completion_tokens`. If they use
+  all of it there is no answer: Responses returns 200 `incomplete` with only the
+  reasoning item, and chat returns empty content with `finish_reason: "length"`.
+- Reasoning items can be sent back as input and are kept in conversations. They
+  add nothing to the next prompt.
+
+Some things a real reasoning model does are not simulated. It applies its own
+default effort when the request names none, though it may still spend nothing on
+an easy prompt; here nothing reasons unless asked. Live reasoning items also
+carry `encrypted_content` and a `response_id`, which are left out. And Azure documents that most reasoning models refuse `temperature`, `top_p` and
+chat's `max_tokens`; here they are still accepted. `reasoning.summary`
+is refused, and so are `reasoning.context` and `reasoning.mode` unless they have
+the values every reply reports, `all_turns` and `standard`.
+
+```bash
+curl -s "http://localhost:8020/openai/v1/responses" \
+  -H "api-key: local-foundry-key-alpha" -H "content-type: application/json" \
+  -d '{"model":"gpt-nofilter","input":"Hello","reasoning":{"effort":"low"},"max_output_tokens":16}' \
+  | jq -c '[.status, [.output[].type], .usage.output_tokens_details]'
+# ["incomplete",["reasoning"],{"reasoning_tokens":16}]
+```
 
 ## Smaller v1 inputs
 
@@ -113,7 +160,7 @@ The following are not implemented and therefore return a structured
 
 - hosted tools: file search, code interpreter, web search, computer use, MCP;
 - image, audio, and other multimodal content;
-- background jobs, reasoning items, and compaction;
+- background jobs, compaction, reasoning summaries and encrypted reasoning;
 - agent hosting or orchestration;
 - durable response storage and cross-instance state.
 

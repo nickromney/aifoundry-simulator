@@ -1,0 +1,199 @@
+{
+ "blocklist-items": {
+  "nextLink": "",
+  "value": [
+   {
+    "id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/account/raiBlocklists/tmpcapture/raiBlocklistItems/regex-term",
+    "name": "regex-term",
+    "properties": {
+     "isRegex": true,
+     "pattern": "tmpcapture-[0-9]{4}"
+    },
+    "type": "Microsoft.CognitiveServices/accounts/raiBlocklists/raiBlocklistItems"
+   },
+   {
+    "id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/account/raiBlocklists/tmpcapture/raiBlocklistItems/plain-term",
+    "name": "plain-term",
+    "properties": {
+     "isRegex": false,
+     "pattern": "tmpcapture-plain-term"
+    },
+    "type": "Microsoft.CognitiveServices/accounts/raiBlocklists/raiBlocklistItems"
+   }
+  ]
+ },
+ "blocklist": {
+  "etag": "\"etag\"",
+  "id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/account/raiBlocklists/tmpcapture",
+  "name": "tmpcapture",
+  "properties": {
+   "acsVersion": 0,
+   "description": "Temporary shape capture for the AI Foundry simulator; delete after capture."
+  },
+  "systemData": {
+   "createdAt": "2026-12-11T00:00:00Z",
+   "createdBy": "user@example.com",
+   "createdByType": "User",
+   "lastModifiedAt": "2026-12-11T00:00:00Z",
+   "lastModifiedBy": "user@example.com",
+   "lastModifiedByType": "User"
+  },
+  "type": "Microsoft.CognitiveServices/accounts/raiBlocklists"
+ },
+ "blocklists": {
+  "value": [
+   {
+    "etag": "\"etag\"",
+    "id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/account/raiBlocklists/tmpcapture",
+    "name": "tmpcapture",
+    "properties": {
+     "acsVersion": 0,
+     "description": "Temporary shape capture for the AI Foundry simulator; delete after capture."
+    },
+    "systemData": {
+     "createdAt": "2026-12-11T00:00:00Z",
+     "createdBy": "user@example.com",
+     "createdByType": "User",
+     "lastModifiedAt": "2026-12-11T00:00:00Z",
+     "lastModifiedBy": "user@example.com",
+     "lastModifiedByType": "User"
+    },
+    "type": "Microsoft.CognitiveServices/accounts/raiBlocklists"
+   }
+  ]
+ },
+ "guardrail": {
+  "etag": "\"etag\"",
+  "id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/account/raiPolicies/tmp-capture",
+  "name": "tmp-capture",
+  "properties": {
+   "basePolicyName": "Microsoft.DefaultV2",
+   "contentFilters": [
+    {
+     "action": "NONE",
+     "blocking": true,
+     "enabled": true,
+     "name": "Hate",
+     "severityThreshold": "Medium",
+     "source": "Prompt"
+    },
+    {
+     "action": "NONE",
+     "blocking": true,
+     "enabled": true,
+     "name": "Hate",
+     "severityThreshold": "Medium",
+     "source": "Completion"
+    },
+    {
+     "action": "NONE",
+     "blocking": true,
+     "enabled": true,
+     "name": "Sexual",
+     "severityThreshold": "High",
+     "source": "Prompt"
+    },
+    {
+     "action": "NONE",
+     "blocking": true,
+     "enabled": true,
+     "name": "Sexual",
+     "severityThreshold": "High",
+     "source": "Completion"
+    },
+    {
+     "action": "NONE",
+     "blocking": false,
+     "enabled": true,
+     "name": "Violence",
+     "severityThreshold": "Low",
+     "source": "Prompt"
+    },
+    {
+     "action": "NONE",
+     "blocking": true,
+     "enabled": true,
+     "name": "Violence",
+     "severityThreshold": "High",
+     "source": "Completion"
+    },
+    {
+     "action": "NONE",
+     "blocking": true,
+     "enabled": true,
+     "name": "Selfharm",
+     "severityThreshold": "Medium",
+     "source": "Prompt"
+    },
+    {
+     "action": "NONE",
+     "blocking": true,
+     "enabled": true,
+     "name": "Selfharm",
+     "severityThreshold": "Medium",
+     "source": "Completion"
+    },
+    {
+     "action": "NONE",
+     "blocking": true,
+     "enabled": true,
+     "name": "Jailbreak",
+     "source": "Prompt"
+    },
+    {
+     "action": "NONE",
+     "blocking": false,
+     "enabled": true,
+     "name": "Indirect Attack",
+     "source": "Prompt"
+    },
+    {
+     "action": "NONE",
+     "blocking": false,
+     "enabled": true,
+     "name": "Protected Material Text",
+     "source": "Completion"
+    },
+    {
+     "action": "NONE",
+     "blocking": false,
+     "enabled": true,
+     "name": "Protected Material Code",
+     "source": "Completion"
+    }
+   ],
+   "customBlocklists": [
+    {
+     "blocking": true,
+     "blocklistName": "tmpcapture",
+     "source": "Prompt"
+    },
+    {
+     "blocking": false,
+     "blocklistName": "tmpcapture",
+     "source": "Completion"
+    }
+   ],
+   "mode": "Blocking"
+  },
+  "systemData": {
+   "createdAt": "2026-12-11T00:00:00Z",
+   "createdBy": "user@example.com",
+   "createdByType": "User",
+   "lastModifiedAt": "2026-12-11T00:00:00Z",
+   "lastModifiedBy": "user@example.com",
+   "lastModifiedByType": "User"
+  },
+  "type": "Microsoft.CognitiveServices/accounts/raiPolicies"
+ },
+ "missing": {
+  "status": 404,
+  "body": {
+   "error": {
+    "code": "NotFound",
+    "message": "Specified resource '/subscriptions/sub/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/account/raiPolicies/nosuchpolicy' cannot be found."
+   }
+  }
+ },
+ "item_get": "HTTP 400, content-length 0, no error body"
+}

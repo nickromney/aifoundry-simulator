@@ -8,6 +8,12 @@ make up
 open http://localhost:8020/foundry/console/
 ```
 
+The menu is on the left, and each page's sections stack top to bottom, as in
+the Azure portal and apim-simulator's console; only small tiles and charts sit
+side by side. Below about 1,000px wide the menu moves to the top. The files are
+sent with `Cache-Control: no-cache`, so a restarted simulator never shows an old
+page.
+
 The first management call asks for the admin key. With the example config
 that is `local-foundry-admin-key`. The key is kept in the tab's
 `sessionStorage` and sent only to the simulator; **Forget key** removes it.

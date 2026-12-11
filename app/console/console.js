@@ -23,7 +23,7 @@ const UPGRADE_OPTIONS = ['OnceNewDefaultVersionAvailable', 'OnceCurrentVersionEx
 // Response headers the playground shows when present.
 const PLAYGROUND_HEADERS = ['x-request-id', 'x-semantic-cache', 'x-semantic-cache-score', 'x-ratelimit-limit-requests',
   'x-ratelimit-remaining-requests', 'x-ratelimit-reset-requests', 'x-ratelimit-limit-tokens', 'x-ratelimit-remaining-tokens',
-  'x-ratelimit-reset-tokens', 'retry-after', 'x-foundry-injected-fault', 'x-ms-error-code'];
+  'x-ratelimit-reset-tokens', 'x-ratelimit-renewalperiod-requests', 'x-ratelimit-renewalperiod-tokens', 'retry-after', 'x-foundry-injected-fault', 'x-ms-error-code'];
 const EXAMPLE_FAULTS = {
   seed: 42,
   rules: [
@@ -537,6 +537,7 @@ function detailsTab(container, page, initial, editButton) {
       card('Rate limits', kv([
         ['Tokens per minute', orNone(written.tokens_per_minute && fmtNum(written.tokens_per_minute), 'No limit')],
         ['Requests per minute', orNone(written.requests_per_minute && fmtNum(written.requests_per_minute), 'No limit')],
+        ['Request limit renews', `Every ${written.request_window_seconds} s`],
         ['Live usage', h('a', { href: '#/quota' }, 'Quota')],
       ])),
       card('Semantic cache', written.kind !== 'chat' ? stateMsg('Not used by embeddings deployments.') : kv([
@@ -623,7 +624,8 @@ function deploymentForm(written, { list, status }, onSaved, onCancel) {
     h('fieldset', null, h('legend', null, 'Guardrails and limits'), h('div', { class: 'form-grid' },
       field('Content filter', select('content_filter', [['', 'None (no filter)'], ...status.content_filters], written.content_filter ?? '')),
       field('Tokens per minute', number('tokens_per_minute', written.tokens_per_minute), 'Blank for no limit'),
-      field('Requests per minute', number('requests_per_minute', written.requests_per_minute), 'Blank for no limit'))),
+      field('Requests per minute', number('requests_per_minute', written.requests_per_minute), 'Blank for no limit'),
+      field('Request window (seconds)', number('request_window_seconds', written.request_window_seconds), 'How often the request limit renews, 1–60'))),
     h('fieldset', null, h('legend', null, 'Semantic cache'),
       h('label', { class: 'check' }, override, 'Override the resource defaults for this deployment'),
       h('p', { class: 'muted' }, 'Unticked, the deployment inherits the resource defaults. Saving any change flushes the semantic cache.'),
@@ -643,6 +645,7 @@ function deploymentForm(written, { list, status }, onSaved, onCancel) {
       dimensions: num('dimensions'),
       tokens_per_minute: num('tokens_per_minute'),
       requests_per_minute: num('requests_per_minute'),
+      request_window_seconds: num('request_window_seconds') ?? 60,
       sku: value('sku'),
       model_version: value('model_version') || null,
       version_upgrade_option: value('version_upgrade_option'),
@@ -1064,13 +1067,18 @@ function pageGuardrails(root, page) {
     const users = deployments.filter((d) => d.content_filter === policy.name).map((d) => d.name);
     const body = h('div', { class: 'card-body' });
     const showView = () => body.replaceChildren(
-      table([{ label: 'Category', value: ([c]) => c }, { label: 'Blocks at severity', value: ([, level]) => level }],
-        Object.entries(policy.categories)),
+      table([
+        { label: 'Category', value: ([c]) => c },
+        { label: 'Prompt blocks at', value: ([, level]) => level },
+        { label: 'Completion blocks at', value: ([c, level]) => (policy.output_filter ? (policy.output_categories || {})[c] || level : 'not checked') },
+      ], Object.entries(policy.categories)),
       spacer(),
       kv([
-        ['Prompt shield', onOff(policy.prompt_shield)],
+        ['Prompt shield', policy.prompt_shield ? (policy.prompt_shield_blocking === false ? 'Annotate only' : 'Block') : 'Off'],
         ['Output filter', onOff(policy.output_filter)],
-        ['Blocklists', policy.blocklists.length ? policy.blocklists.join(', ') : 'None'],
+        ['Blocklists on prompts', policy.blocklists.length ? policy.blocklists.join(', ') : 'None'],
+        ['Blocklists on completions', (policy.output_blocklists || []).length ? policy.output_blocklists.join(', ') : 'None'],
+        ['Annotate-only blocklists', (policy.annotate_blocklists || []).length ? policy.annotate_blocklists.join(', ') : 'None'],
         ['Used by', users.length ? users.map((u, i) => [i ? ', ' : '', h('a', { href: `#/models/${enc(u)}` }, u)]) : 'No deployment'],
         policy.name === 'default' && ['Built in', 'Deployments that omit content_filter use it; it can be replaced but not deleted.'],
       ]));
@@ -1292,12 +1300,12 @@ function pageQuota(root, page) {
       return stateMsg('No deployment has a rate limit. Set Tokens per minute or Requests per minute in a deployment’s Edit form (Models › deployment › Details).');
     }
     return [
-      h('p', { class: 'muted' }, `A window opens with a deployment's first request and lasts ${snapshot.window_seconds} s; use resets when it ends.`),
+      h('p', { class: 'muted' }, `A window opens with a deployment's first request and lasts ${snapshot.window_seconds} s for tokens; a deployment can set a shorter one for requests. Use resets when it ends.`),
       h('div', { class: 'grid' }, entries.map(([name, q]) => card(name,
         meter('Tokens per minute', q.tokens_used, q.tokens_per_minute),
-        meter('Requests per minute', q.requests_used, q.requests_per_minute),
-        h('p', { class: 'muted' }, q.window_resets_in_seconds === null ? 'No open window: nothing used in the last minute.'
-          : `Window resets in ${q.window_resets_in_seconds} s.`),
+        meter(`Requests per ${q.request_window_seconds} s`, q.requests_used, q.requests_per_window),
+        h('p', { class: 'muted' }, [['Token', q.window_resets_in_seconds], ['Request', q.request_window_resets_in_seconds]]
+          .map(([name, left]) => (left === null ? `${name} window: not open.` : `${name} window resets in ${left} s.`)).join(' ')),
         h('a', { href: `#/models/${enc(name)}` }, `Open ${name}`)))),
     ];
   });

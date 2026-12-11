@@ -164,6 +164,19 @@ def smoke_tools_and_conversations() -> None:
             json={"model": "gpt-nofilter", "input": "json", "text": {"format": {"type": "json_object"}}},
         )
         require(structured.json()["output_text"].startswith("{"), f"expected JSON output, got {structured.text}")
+        reasoned = http.post(
+            "/openai/v1/responses",
+            headers=API_HEADERS,
+            json={
+                "model": "gpt-nofilter",
+                "input": "ping",
+                "max_output_tokens": 256,
+                "reasoning": {"effort": "low"},
+            },
+        )
+        require(reasoned.status_code == 200, f"expected a reasoning response, got {reasoned.text}")
+        kinds = [item["type"] for item in reasoned.json()["output"]]
+        require(kinds == ["reasoning", "message"], f"expected reasoning then a message, got {kinds}")
 
 
 def smoke_console_and_request_log() -> None:

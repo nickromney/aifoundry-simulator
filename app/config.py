@@ -117,9 +117,22 @@ class ContentFilterPolicy:
     prompt_shield: bool = True
     blocklists: tuple[str, ...] = ()
     output_filter: bool = True
+    # A live guardrail sets each control apart for prompt and reply, and can annotate
+    # without blocking (docs/LIVE-COMPARISON-2026-12-11.md). These say how this one differs
+    # from the settings above; left out, it behaves as before.
+    output_categories: dict[str, str] = field(default_factory=dict)  # reply levels that differ
+    prompt_shield_blocking: bool = True  # False: a jailbreak is reported but not blocked
+    output_blocklists: tuple[str, ...] = ()  # checked against the reply, and block it
+    annotate_blocklists: tuple[str, ...] = ()  # checked against both, reported, never block
 
-    def block_threshold(self, category: str) -> int | None:
-        return BLOCK_LEVELS[self.categories.get(category, "medium")]
+    def block_threshold(self, category: str, *, output: bool = False) -> int | None:
+        level = self.categories.get(category, "medium")
+        if output:
+            level = self.output_categories.get(category, level)
+        return BLOCK_LEVELS[level]
+
+    def referenced_blocklists(self) -> tuple[str, ...]:
+        return (*self.blocklists, *self.output_blocklists, *self.annotate_blocklists)
 
 
 @dataclass
@@ -146,9 +159,11 @@ class Deployment:
     semantic_cache: SemanticCacheSettings | None = None
     latency_ms: int = 0
     dimensions: int = 256
-    # Rate limits over a 60-second window; None means unlimited (app/rate_limits.py).
+    # Rate limits; None means unlimited (app/rate_limits.py).
     tokens_per_minute: int | None = None
     requests_per_minute: int | None = None
+    # How often the request limit renews. Azure gives some models a share of it every 10 seconds.
+    request_window_seconds: int = 60
     # What Azure records about a deployment besides its model. Reported by the
     # management API and changes nothing a caller sees.
     sku: str = DEFAULT_SKU
@@ -288,6 +303,15 @@ def parse_deployment(raw: Any, context: str, defaults: SemanticCacheSettings) ->
             f"{context}: {limit} must be a positive integer or null",
         )
         limits[limit] = value
+    window = raw.get("request_window_seconds", 60)
+    _require(
+        isinstance(window, int) and not isinstance(window, bool) and 1 <= window <= 60,
+        f"{context}: request_window_seconds must be an integer from 1 to 60",
+    )
+    _require(
+        (limits["requests_per_minute"] or 0) * window % 60 == 0,
+        f"{context}: requests_per_minute must allow a whole number of requests every {window} seconds",
+    )
     sku = raw.get("sku", DEFAULT_SKU)
     _require(isinstance(sku, str) and sku in DEPLOYMENT_SKUS, f"{context}: sku must be one of {list(DEPLOYMENT_SKUS)}")
     model_version = raw.get("model_version")
@@ -310,6 +334,7 @@ def parse_deployment(raw: Any, context: str, defaults: SemanticCacheSettings) ->
         dimensions=dimensions,
         tokens_per_minute=limits["tokens_per_minute"],
         requests_per_minute=limits["requests_per_minute"],
+        request_window_seconds=window,
         sku=sku,
         model_version=model_version,
         version_upgrade_option=version_upgrade_option,
@@ -331,21 +356,36 @@ def parse_content_filter(raw: Any, context: str) -> ContentFilterPolicy:
             f"{context}: categories.{category} must be one of {sorted(BLOCK_LEVELS)}",
         )
         categories[category] = level
-    prompt_shield = raw.get("prompt_shield", True)
-    _require(isinstance(prompt_shield, bool), f"{context}: prompt_shield must be a boolean")
-    output_filter = raw.get("output_filter", True)
-    _require(isinstance(output_filter, bool), f"{context}: output_filter must be a boolean")
-    blocklists = raw.get("blocklists", [])
-    _require(
-        isinstance(blocklists, list) and all(isinstance(item, str) for item in blocklists),
-        f"{context}: blocklists must be a list of blocklist names",
-    )
+    output_raw = raw.get("output_categories", {})
+    _require(isinstance(output_raw, dict), f"{context}: output_categories must be an object")
+    output_categories: dict[str, str] = {}
+    for category, level in output_raw.items():
+        _require(category in CATEGORIES, f"{context}: unknown category '{category}' (expected one of {CATEGORIES})")
+        if level is None:  # null: the same as categories, as Terraform sends an unset attribute
+            continue
+        _require(
+            isinstance(level, str) and level in BLOCK_LEVELS,
+            f"{context}: output_categories.{category} must be one of {sorted(BLOCK_LEVELS)}",
+        )
+        output_categories[category] = level
+    flags = {}
+    for flag in ("prompt_shield", "output_filter", "prompt_shield_blocking"):
+        flags[flag] = raw.get(flag, True)
+        _require(isinstance(flags[flag], bool), f"{context}: {flag} must be a boolean")
+    lists = {}
+    for key in ("blocklists", "output_blocklists", "annotate_blocklists"):
+        value = raw.get(key, [])
+        _require(
+            isinstance(value, list) and all(isinstance(item, str) for item in value),
+            f"{context}: {key} must be a list of blocklist names",
+        )
+        lists[key] = tuple(value)
     return ContentFilterPolicy(
         name=name,
         categories=categories,
-        prompt_shield=prompt_shield,
-        blocklists=tuple(blocklists),
-        output_filter=output_filter,
+        output_categories=output_categories,
+        **flags,
+        **lists,
     )
 
 
@@ -624,7 +664,7 @@ def validate_references(config: FoundryConfig) -> None:
         if cache.embeddings_deployment is not None:
             _check_embeddings_target(config, cache.embeddings_deployment, f"deployment '{deployment.name}'")
     for policy in config.content_filters.values():
-        for blocklist_name in policy.blocklists:
+        for blocklist_name in policy.referenced_blocklists():
             _require(
                 blocklist_name in config.blocklists,
                 f"content filter '{policy.name}' references unknown blocklist '{blocklist_name}'",
@@ -643,7 +683,7 @@ def referrers(config: FoundryConfig, kind: str, name: str) -> list[str]:
     if kind == "content_filter":
         return sorted(d.name for d in config.deployments.values() if d.content_filter == name)
     if kind == "blocklist":
-        return sorted(p.name for p in config.content_filters.values() if name in p.blocklists)
+        return sorted(p.name for p in config.content_filters.values() if name in p.referenced_blocklists())
     if kind == "deployment":
         users = [
             d.name

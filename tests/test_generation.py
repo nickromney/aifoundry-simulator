@@ -31,6 +31,9 @@ class RecordingWire:
         self.calls.append("completion")
         return payload["text"]
 
+    def refuse(self, deployment, messages, prompt_text, prompt):
+        return None
+
     def apply_filters(self, payload, prompt, output) -> None:
         self.calls.append("apply_filters" if output is not None else "apply_filters(no output filter)")
         if output is not None and output.blocked:

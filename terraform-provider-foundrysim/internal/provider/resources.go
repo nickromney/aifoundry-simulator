@@ -30,6 +30,8 @@ var resources = []func() resource.Resource{
 				"Leave it out for no limit."),
 			"requests_per_minute": optionalInt("Requests the deployment serves per minute before it answers 429. " +
 				"Leave it out for no limit."),
+			"request_window_seconds": defaultedInt("Seconds between renewals of the request limit, 1 to 60. "+
+				"With `requests_per_minute = 6`, 10 allows one request every 10 seconds.", 60),
 			"sku": defaulted("Azure deployment type, such as `GlobalStandard`, `DataZoneStandard` or "+
 				"`ProvisionedManaged`. Metadata the simulator reports; it changes nothing a caller sees.", "GlobalStandard"),
 			"model_version": optional("Version of the model, such as `2024-07-18`. Metadata the simulator reports."),
@@ -63,6 +65,19 @@ var resources = []func() resource.Resource{
 			"prompt_shield": flag("Whether prompts are checked for jailbreak attempts.", true),
 			"blocklists":    defaultedList("Names of the `foundrysim_blocklist` resources checked against prompts."),
 			"output_filter": flag("Whether completions are filtered too.", true),
+			"output_categories": overrideStringObject("Level a harm category blocks completions at, where it differs "+
+				"from `categories`: "+severityLevels, map[string]string{
+				"hate":      "Hate and fairness, for completions.",
+				"self_harm": "Self-harm, for completions.",
+				"sexual":    "Sexual, for completions.",
+				"violence":  "Violence, for completions.",
+			}),
+			"prompt_shield_blocking": flag("Whether a detected jailbreak blocks the prompt. False reports it in "+
+				"the annotations only, as a guardrail set to annotate does.", true),
+			"output_blocklists": defaultedList("Names of the `foundrysim_blocklist` resources checked against " +
+				"completions; a match filters the completion."),
+			"annotate_blocklists": defaultedList("Names of the `foundrysim_blocklist` resources checked against " +
+				"prompts and completions; a match is reported but blocks nothing."),
 		},
 	}),
 	register[blocklistModel](spec{
@@ -96,6 +111,7 @@ type deploymentModel struct {
 	Dimensions        types.Int64  `tfsdk:"dimensions"`
 	TokensPerMinute   types.Int64  `tfsdk:"tokens_per_minute"`
 	RequestsPerMinute types.Int64  `tfsdk:"requests_per_minute"`
+	RequestWindow     types.Int64  `tfsdk:"request_window_seconds"`
 	SKU               types.String `tfsdk:"sku"`
 	ModelVersion      types.String `tfsdk:"model_version"`
 	VersionUpgrade    types.String `tfsdk:"version_upgrade_option"`
@@ -109,6 +125,11 @@ type contentFilterModel struct {
 	PromptShield types.Bool   `tfsdk:"prompt_shield"`
 	Blocklists   types.List   `tfsdk:"blocklists"`
 	OutputFilter types.Bool   `tfsdk:"output_filter"`
+	// How a live guardrail can differ between prompt and completion, and annotate without blocking.
+	OutputCategories     types.Object `tfsdk:"output_categories"`
+	PromptShieldBlocking types.Bool   `tfsdk:"prompt_shield_blocking"`
+	OutputBlocklists     types.List   `tfsdk:"output_blocklists"`
+	AnnotateBlocklists   types.List   `tfsdk:"annotate_blocklists"`
 }
 
 type blocklistModel struct {

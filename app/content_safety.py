@@ -74,6 +74,7 @@ class BlocklistMatch:
     blocklist_name: str
     item_id: str
     item_text: str
+    blocking: bool = True
 
 
 def _normalise_category(raw: str) -> str | None:
@@ -179,7 +180,7 @@ def detect_jailbreak(text: str, config: FoundryConfig) -> bool:
     return any(pattern.search(text) for pattern in _JAILBREAK_PATTERNS)
 
 
-def match_blocklists(text: str, blocklists: list[Blocklist]) -> list[BlocklistMatch]:
+def match_blocklists(text: str, blocklists: list[Blocklist], *, blocking: bool = True) -> list[BlocklistMatch]:
     matches: list[BlocklistMatch] = []
     for blocklist in blocklists:
         for item in blocklist.items:
@@ -188,7 +189,11 @@ def match_blocklists(text: str, blocklists: list[Blocklist]) -> list[BlocklistMa
             else:
                 hit = item.text.lower() in text.lower()
             if hit:
-                matches.append(BlocklistMatch(blocklist_name=blocklist.name, item_id=item.item_id, item_text=item.text))
+                matches.append(
+                    BlocklistMatch(
+                        blocklist_name=blocklist.name, item_id=item.item_id, item_text=item.text, blocking=blocking
+                    )
+                )
     return matches
 
 
@@ -216,6 +221,16 @@ class FilterOutcome:
     blocked_categories: list[str]
     jailbreak_detected: bool = False
     blocklist_matches: list[BlocklistMatch] = field(default_factory=list)
+    # False when the policy only annotates jailbreaks: detected and reported, not blocked.
+    jailbreak_blocking: bool = True
+
+    @property
+    def jailbreak_filtered(self) -> bool:
+        return self.jailbreak_detected and self.jailbreak_blocking
+
+    @property
+    def blocking_matches(self) -> list[BlocklistMatch]:
+        return [match for match in self.blocklist_matches if match.blocking]
 
     def content_filter_result(self, *, include_jailbreak: bool) -> dict[str, Any]:
         """Azure OpenAI annotation shape shared by 400 bodies and 200 annotations."""
@@ -228,15 +243,15 @@ class FilterOutcome:
                 "severity": severity_label(severity),
             }
         if include_jailbreak:
-            result["jailbreak"] = {"filtered": self.jailbreak_detected, "detected": self.jailbreak_detected}
+            result["jailbreak"] = {"filtered": self.jailbreak_filtered, "detected": self.jailbreak_detected}
             # Azure reports attacks hidden in grounding documents here. A chat
             # prompt has no separate documents, so this is never detected.
             result["indirect_attack"] = {"filtered": False, "detected": False}
         if self.blocklist_matches:
             result["custom_blocklists"] = {
-                "filtered": True,
+                "filtered": bool(self.blocking_matches),
                 "details": [
-                    {"filtered": True, "id": match.blocklist_name, "block_item_id": match.item_id}
+                    {"filtered": match.blocking, "id": match.blocklist_name, "block_item_id": match.item_id}
                     for match in self.blocklist_matches
                 ],
             }
@@ -253,24 +268,31 @@ def apply_filter_policy(
     analyses = analyze_text(text, config, include_output_triggers=is_output)
     blocked_categories: list[str] = []
     for category, analysis in analyses.items():
-        threshold = policy.block_threshold(category)
+        threshold = policy.block_threshold(category, output=is_output)
         if threshold is not None and analysis.severity >= threshold:
             blocked_categories.append(category)
     jailbreak = False
     if not is_output and policy.prompt_shield:
         jailbreak = detect_jailbreak(text, config)
-    blocklist_matches: list[BlocklistMatch] = []
-    if not is_output and policy.blocklists:
-        resolved = [config.blocklists[name] for name in policy.blocklists if name in config.blocklists]
-        blocklist_matches = match_blocklists(text, resolved)
-    blocked = bool(blocked_categories) or jailbreak or bool(blocklist_matches)
-    return FilterOutcome(
-        blocked=blocked,
+
+    def resolve(names: tuple[str, ...]) -> list[Blocklist]:
+        return [config.blocklists[name] for name in names if name in config.blocklists]
+
+    blocking_lists = policy.output_blocklists if is_output else policy.blocklists
+    blocklist_matches = match_blocklists(text, resolve(blocking_lists))
+    # A list that blocks on this side is reported once, as blocking.
+    annotating = tuple(name for name in policy.annotate_blocklists if name not in blocking_lists)
+    blocklist_matches += match_blocklists(text, resolve(annotating), blocking=False)
+    outcome = FilterOutcome(
+        blocked=False,
         analyses=analyses,
         blocked_categories=blocked_categories,
         jailbreak_detected=jailbreak,
         blocklist_matches=blocklist_matches,
+        jailbreak_blocking=policy.prompt_shield_blocking,
     )
+    outcome.blocked = bool(blocked_categories) or outcome.jailbreak_filtered or bool(outcome.blocking_matches)
+    return outcome
 
 
 class SafetyStats:
@@ -297,17 +319,17 @@ class SafetyStats:
                 self.prompts_blocked += 1
                 for category in outcome.blocked_categories:
                     self.blocked_by_category[category] += 1
-                if outcome.jailbreak_detected:
+                if outcome.jailbreak_filtered:
                     self.blocked_by_jailbreak += 1
-                if outcome.blocklist_matches:
+                if outcome.blocking_matches:
                     self.blocked_by_blocklist += 1
                 self._events.append(
                     {
                         "type": "prompt_blocked",
                         "deployment": deployment,
                         "categories": outcome.blocked_categories,
-                        "jailbreak": outcome.jailbreak_detected,
-                        "blocklists": [match.blocklist_name for match in outcome.blocklist_matches],
+                        "jailbreak": outcome.jailbreak_filtered,
+                        "blocklists": [match.blocklist_name for match in outcome.blocking_matches],
                         "at": time.time(),
                     }
                 )

@@ -188,9 +188,14 @@ def test_streaming_sse(client):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     assert response.text.rstrip().endswith("data: [DONE]")
-    first_chunk = json.loads(response.text.split("data: ")[1].split("\n")[0])
+    verdict, first_chunk = (json.loads(part.split("\n")[0]) for part in response.text.split("data: ")[1:3])
+    # As live: the prompt's verdict alone, with no id, then the role with empty content.
+    assert (verdict["id"], verdict["object"], verdict["choices"]) == ("", "", [])
+    assert verdict["prompt_filter_results"][0]["prompt_index"] == 0
     assert first_chunk["object"] == "chat.completion.chunk"
     assert first_chunk["usage"] is None
+    assert first_chunk["choices"][0]["delta"] == {"role": "assistant", "content": "", "refusal": None}
+    assert first_chunk["choices"][0]["content_filter_results"] == {}
 
 
 @pytest.mark.contract("AOAI-CHAT-STREAM")
@@ -222,8 +227,19 @@ def test_v1_unknown_model_404(client):
         headers=API_HEADERS,
         json={"model": "missing", "messages": [{"role": "user", "content": "hello"}]},
     )
+    # The body a live v1 route returned on 11 December 2026, with no x-ms-error-code.
     assert response.status_code == 404
-    assert response.json()["error"]["code"] == "model_not_found"
+    assert response.json() == {"error": {"type": "invalid_request_error", **_DEPLOYMENT_NOT_FOUND}}
+    assert "x-ms-error-code" not in response.headers
+    embeddings = client.post("/openai/v1/embeddings", headers=API_HEADERS, json={"model": "missing", "input": "x"})
+    assert (embeddings.status_code, embeddings.json()) == (404, {"error": _DEPLOYMENT_NOT_FOUND})
+
+
+_DEPLOYMENT_NOT_FOUND = {
+    "code": "DeploymentNotFound",
+    "message": "The API deployment for this resource does not exist. If you created the deployment within "
+    "the last 5 minutes, please wait a moment and try again.",
+}
 
 
 @pytest.mark.contract("V1-CHAT")
@@ -478,12 +494,14 @@ def test_chat_cache_key_covers_every_option_that_shapes_the_answer():
         "stop": "a",
         "response_format": {"type": "text"},
         "service_tier": "default",
+        "reasoning_effort": "low",
     }
     other: dict[str, Any] = {
         "max_tokens": 2,
         "stop": "b",
         "response_format": {"type": "json_object"},
         "service_tier": "flex",
+        "reasoning_effort": "high",
     }
     assert {field.name for field in fields(_ChatWire)} == {*base, "tool_call"}
     for name in base:

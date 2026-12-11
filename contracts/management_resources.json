@@ -29,6 +29,11 @@
   },
   "content_filter": {
     "fields": {
+      "annotate_blocklists": {
+        "accepts_null": false,
+        "omitted": [],
+        "required": false
+      },
       "blocklists": {
         "accepts_null": false,
         "omitted": [],
@@ -50,12 +55,33 @@
         },
         "required": false
       },
+      "output_blocklists": {
+        "accepts_null": false,
+        "omitted": [],
+        "required": false
+      },
+      "output_categories": {
+        "accepts_null": false,
+        "attributes": [
+          "hate",
+          "self_harm",
+          "sexual",
+          "violence"
+        ],
+        "omitted": {},
+        "required": false
+      },
       "output_filter": {
         "accepts_null": false,
         "omitted": true,
         "required": false
       },
       "prompt_shield": {
+        "accepts_null": false,
+        "omitted": true,
+        "required": false
+      },
+      "prompt_shield_blocking": {
         "accepts_null": false,
         "omitted": true,
         "required": false
@@ -93,6 +119,11 @@
         "accepts_null": true,
         "null_reads_as": null,
         "omitted": null,
+        "required": false
+      },
+      "request_window_seconds": {
+        "accepts_null": false,
+        "omitted": 60,
         "required": false
       },
       "requests_per_minute": {

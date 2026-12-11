@@ -75,6 +75,28 @@ func inheritedFloat(doc string) schema.Float64Attribute {
 	return schema.Float64Attribute{Optional: true, Computed: true, Description: doc}
 }
 
+// overrideStringObject is an object of optional string attributes, each
+// overriding another setting when set. Unset attributes stay null and are
+// left out of the PUT; left out entirely, the object is all nulls, which the
+// server stores and returns as an empty object.
+func overrideStringObject(doc string, names map[string]string) schema.SingleNestedAttribute {
+	attributes := make(map[string]schema.Attribute, len(names))
+	attrTypes := make(map[string]attr.Type, len(names))
+	values := make(map[string]attr.Value, len(names))
+	for name, innerDoc := range names {
+		attributes[name] = optional(innerDoc)
+		attrTypes[name] = types.StringType
+		values[name] = types.StringNull()
+	}
+	return schema.SingleNestedAttribute{
+		Optional:    true,
+		Computed:    true,
+		Attributes:  attributes,
+		Default:     objectdefault.StaticValue(types.ObjectValueMust(attrTypes, values)),
+		Description: doc,
+	}
+}
+
 // defaultedStringObject is an object of string attributes that each default
 // to the same value, as does the object as a whole when it is left out.
 func defaultedStringObject(doc, value string, names map[string]string) schema.SingleNestedAttribute {

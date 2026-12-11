@@ -326,6 +326,81 @@ contracts:
       - tests/test_tools_and_state.py::test_service_tier_is_validated_and_reported
     assertion_kind: http-json
 
+  - id: V1-RESPONSES-REASONING
+    status: adapted
+    surface: inference
+    module: app/responses.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_reasoning.py::test_a_reasoning_response_puts_a_reasoning_item_before_the_answer
+      - tests/test_reasoning.py::test_reasoning_that_spends_the_limit_leaves_no_answer
+      - tests/test_reasoning.py::test_the_answer_gets_what_reasoning_left_of_the_limit
+      - tests/test_reasoning.py::test_reasoning_streams_as_its_own_output_item
+      - tests/test_reasoning.py::test_reasoning_items_survive_every_way_of_continuing
+      - tests/test_reasoning.py::test_output_filter_blocks_the_message_after_the_reasoning
+      - tests/test_reasoning.py::test_reasoning_options_the_simulator_cannot_honour_are_refused
+    assertion_kind: http-json
+
+  - id: V1-RESPONSES-LIVE-SHAPE
+    status: adapted
+    surface: inference
+    module: app/responses.py
+    doc_refs: [docs/LIVE-CAPTURE.md, docs/MODEL-SERVING.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_live_replies.py::test_answers_have_the_live_shape
+      - tests/test_live_replies.py::test_streams_have_the_live_events
+      - tests/test_live_replies.py::test_a_blocked_prompt_is_an_error_but_streams_a_refusal
+      - tests/test_live_replies.py::test_a_spent_limit_is_refused_in_the_live_shape
+    assertion_kind: http-json
+
+  - id: V1-CHAT-LIVE-SHAPE
+    status: adapted
+    surface: inference
+    module: app/engine.py
+    doc_refs: [docs/LIVE-CAPTURE.md, docs/MODEL-SERVING.md, docs/RATE-LIMITS.md]
+    owner_tests:
+      - tests/test_live_v1_replies.py::test_chat_answers_have_the_live_shape
+      - tests/test_live_v1_replies.py::test_chat_streams_have_the_live_chunks
+      - tests/test_live_v1_replies.py::test_embeddings_have_the_live_shape
+      - tests/test_live_v1_replies.py::test_an_unknown_deployment_is_refused_as_live
+      - tests/test_live_v1_replies.py::test_a_blocked_chat_prompt_is_refused_as_live
+      - tests/test_live_v1_replies.py::test_a_request_with_no_credential_is_refused_as_live
+      - tests/test_live_v1_replies.py::test_a_spent_chat_limit_is_refused_as_live
+    assertion_kind: http-json
+
+  - id: RAI-GUARDRAIL-SOURCES
+    status: adapted
+    surface: content-filter
+    module: app/content_safety.py
+    doc_refs: [docs/CONTENT-SAFETY.md, docs/LIVE-COMPARISON-2026-12-11.md]
+    owner_tests:
+      - tests/test_content_filter.py::test_output_categories_set_the_reply_threshold_apart_from_the_prompt
+      - tests/test_content_filter.py::test_a_jailbreak_can_be_reported_without_blocking
+      - tests/test_content_filter.py::test_output_blocklists_filter_the_reply_and_not_the_prompt
+      - tests/test_content_filter.py::test_annotate_blocklists_report_matches_on_both_sides_without_blocking
+      - tests/test_content_filter.py::test_a_filter_cannot_name_an_unknown_blocklist_in_the_new_lists
+    assertion_kind: http-json
+
+  - id: MGMT-GUARDRAIL-LIVE-SHAPE
+    status: adapted
+    surface: management
+    module: app/management_resources.py
+    doc_refs: [docs/LIVE-CAPTURE.md, docs/CONTENT-SAFETY.md]
+    owner_tests:
+      - tests/test_live_guardrails.py::test_a_live_guardrail_maps_onto_a_content_filter_except_the_listed_controls
+      - tests/test_live_guardrails.py::test_live_blocklist_items_map_onto_simulator_items
+    assertion_kind: http-json
+
+  - id: AOAI-CHAT-REASONING
+    status: adapted
+    surface: inference
+    module: app/pipeline.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_reasoning.py::test_chat_reasoning_counts_towards_the_completion
+      - tests/test_reasoning.py::test_chat_refuses_efforts_azure_does_not_take
+    assertion_kind: http-json
+
   - id: V1-MODEL-ROUTER
     status: adapted
     surface: inference
@@ -969,6 +1044,7 @@ contracts:
     owner_tests:
       - tests/test_rate_limits.py::test_requests_per_minute_refuses_the_request_after_the_limit
       - tests/test_rate_limits.py::test_the_window_reopens_after_sixty_seconds
+      - tests/test_rate_limits.py::test_a_request_window_shorter_than_a_minute
     assertion_kind: http-json
 
   - id: RATE-LIMIT-TOKENS
@@ -1003,6 +1079,8 @@ contracts:
       - tests/test_rate_limits.py::test_rate_limit_status_lists_limited_deployments
       - tests/test_rate_limits.py::test_limits_follow_a_deployment_write_and_reset_empties_the_windows
       - tests/test_rate_limits.py::test_limits_must_be_positive_integers
+      - tests/test_rate_limits.py::test_the_request_window_must_fit_in_a_minute
+      - tests/test_rate_limits.py::test_the_request_limit_must_divide_into_its_window
     assertion_kind: http-json
 
   - id: SDK-OPENAI-AZURE

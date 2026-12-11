@@ -41,6 +41,11 @@ class WireFormat(Protocol):
     def completion(self, payload: dict[str, Any]) -> str:
         """The generated text inside a payload, for the output filter."""
 
+    def refuse(
+        self, deployment: Deployment, messages: list[Any], prompt_text: str, prompt: FilterOutcome
+    ) -> dict[str, Any] | None:
+        """The payload that tells the caller the prompt was blocked, or None when an error response does."""
+
     def apply_filters(
         self,
         payload: dict[str, Any],
@@ -56,7 +61,7 @@ class WireFormat(Protocol):
 
 @dataclass
 class Generation:
-    """Outcome of ``generate``. Exactly one of ``blocked`` and ``payload`` is set."""
+    """Outcome of ``generate``. ``payload`` is set unless the prompt was ``blocked`` and the format has no refusal payload."""
 
     payload: dict[str, Any] | None = None
     # The prompt-side outcome that refused the request.
@@ -95,7 +100,9 @@ async def generate(
         prompt_outcome = apply_filter_policy(prompt_text, policy, state.config)
         state.safety_stats.record_prompt_check(deployment.name, prompt_outcome)
         if prompt_outcome.blocked:
-            return Generation(blocked=prompt_outcome)
+            return Generation(
+                payload=wire.refuse(deployment, messages, prompt_text, prompt_outcome), blocked=prompt_outcome
+            )
 
     cache_status: str | None = None
     ticket: CacheTicket | None = None

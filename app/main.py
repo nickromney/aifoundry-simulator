@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app import SERVICE_NAME, SERVICE_VERSION
@@ -41,6 +43,18 @@ class ProjectEndpointAlias:
             if match is not None:
                 scope = {**scope, "path": match.group(1), "raw_path": match.group(1).encode("ascii", "ignore")}
         await self.app(scope, receive, send)
+
+
+class _ConsoleFiles(StaticFiles):
+    """The console's files, rechecked on every load so an upgraded simulator is not shown with an old page.
+
+    Without Cache-Control a browser guesses how long to keep them; the ETag makes the recheck a 304.
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def create_app(config_path: str | Path | None = None) -> FastAPI:
@@ -72,7 +86,7 @@ def create_app(config_path: str | Path | None = None) -> FastAPI:
     application.include_router(management.router)
     # The operator console: static files, no build step, same origin as the
     # management API it reads. It holds no secret; the page asks for the admin key.
-    application.mount("/foundry/console", StaticFiles(directory=CONSOLE_DIR, html=True), name="console")
+    application.mount("/foundry/console", _ConsoleFiles(directory=CONSOLE_DIR, html=True), name="console")
 
     @application.get("/")
     async def root_hint() -> dict[str, object]:
