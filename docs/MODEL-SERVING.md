@@ -1,7 +1,7 @@
 # Model serving
 
-This simulator implements a deliberately small, honest slice of Azure AI
-Foundry model serving. It is useful for testing clients and gateways that
+This simulator implements a deliberately small, honest slice of Microsoft
+Foundry (formerly Azure AI Foundry) model serving. It is useful for testing clients and gateways that
 need the route, validation, response, streaming, and error contracts. It is
 not a model-quality benchmark and it does not host agents.
 
@@ -28,7 +28,7 @@ changing the client-visible contract.
 | Surface | Implemented behavior |
 | --- | --- |
 | Azure OpenAI deployment routes | Text chat completions and text embeddings; `api-version` is required. |
-| Foundry v1 | Chat completions, embeddings, text-only Responses, and model catalog; `api-version` is optional and accepts `v1` or `preview` when supplied. |
+| Foundry v1 | Chat completions, embeddings, text-only Responses, conversations, and model catalog; `api-version` is optional and accepts `v1` or `preview` when supplied. |
 | Azure AI Model Inference | Chat and embeddings at `api-version=2025-04-01` (the legacy `2024-05-01-preview` version is also accepted); request `model` may be omitted only when exactly one compatible deployment exists. |
 
 Chat supports text messages, stop sequences, token limits, deterministic
@@ -53,14 +53,67 @@ text Responses event family (`response.created`, output-item/content-part
 events, text deltas, and `response.completed`) and does not use chat's
 `data: [DONE]` framing.
 
+A response can continue from an earlier one. `previous_response_id` names a
+stored response, and its turns and answer go in front of the new input; an
+unknown id is a 400 `previous_response_not_found`. A conversation is the named
+form: create one at `POST /openai/v1/conversations`, send `conversation` with
+each request, and the request's input and output are appended to it. Send one
+or the other, not both. `instructions` are never carried over.
+
+## Function calling and structured output
+
+No model runs, so nothing can judge that a prompt needs a tool. A function is
+called only when the request makes it certain:
+
+| Request | Result |
+| --- | --- |
+| `tool_choice` names a function | That function is called |
+| `tool_choice: "required"` | The first declared tool is called |
+| Last user message has `[simulate:tool_call=get_weather]` | `get_weather` is called, if declared |
+| Last user message has `[simulate:tool_call=get_weather:{"city":"Paris"}]` | Called with those arguments |
+| Anything else, or `tool_choice: "none"` | The usual text answer |
+
+Without arguments in the trigger, the arguments are the smallest value that
+fits the function's `parameters` schema: required properties only, `""` for a
+string, the first `enum` value, `minimum` or `0` for a number. Send the tool's
+result back (a `tool` message on chat, a `function_call_output` item on
+Responses) and the next answer is `The tool returned: "<result>"`.
+
+```bash
+curl -s "http://localhost:8020/openai/v1/chat/completions" \
+  -H "api-key: local-foundry-key-alpha" -H "content-type: application/json" \
+  -d '{"model":"gpt-nofilter","tool_choice":"required",
+       "messages":[{"role":"user","content":"Weather in Paris?"}],
+       "tools":[{"type":"function","function":{"name":"get_weather",
+         "parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]}' \
+  | jq -c '.choices[0].message.tool_calls[0].function'
+# {"name":"get_weather","arguments":"{\"city\":\"\"}"}
+```
+
+Chat streams a call as `delta.tool_calls` chunks and finishes with
+`tool_calls`. Responses returns a `function_call` output item and streams
+`response.function_call_arguments.delta` and `.done`.
+
+`response_format` (chat) and `text.format` (Responses) take `json_object`,
+which returns `{"simulated":true,"model":...,"prompt":...}`, and `json_schema`,
+which returns the smallest value that fits the schema.
+
+## Smaller v1 inputs
+
+- `service_tier` is checked and reported back; `auto` is reported as `default`.
+- `model: "auto"` is Azure's model router. Here the first chat deployment
+  answers and its name is the response's `model`.
+- `/api/projects/{project}/openai/v1/...` is the Foundry project endpoint. It
+  serves the same v1 API for any project name.
+
 ## Explicit boundaries
 
 The following are not implemented and therefore return a structured
 `parameter_not_supported` error rather than being silently ignored:
 
-- tools, function calling, and tool choice;
+- hosted tools: file search, code interpreter, web search, computer use, MCP;
 - image, audio, and other multimodal content;
-- background jobs, conversations, previous-response chaining, and MCP;
+- background jobs, reasoning items, and compaction;
 - agent hosting or orchestration;
 - durable response storage and cross-instance state.
 

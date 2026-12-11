@@ -110,6 +110,23 @@ wires, not to defend anything.
 **Do not evaluate moderation quality against any of this.** The wire
 shapes are faithful; the judgment is a demo.
 
+## Protected material
+
+`POST /contentsafety/text:detectProtectedMaterial` takes `{"text": ...}` and
+answers `{"protectedMaterialAnalysis": {"detected": false}}`. There is no
+corpus of song lyrics or articles here, so the only text it detects is text
+that carries `[simulate:protected-material]`:
+
+```bash
+curl -s "http://localhost:8020/contentsafety/text:detectProtectedMaterial?api-version=2024-09-01" \
+  -H "api-key: local-foundry-key-alpha" -H "content-type: application/json" \
+  -d '{"text":"Some lyrics [simulate:protected-material]"}'
+# {"protectedMaterialAnalysis":{"detected":true}}
+```
+
+The integrated filter does not use it: chat and Responses annotations carry no
+`protected_material_text` entry.
+
 ## Fixed inputs for gateway parity
 
 Two inputs have verdicts that are pinned by a test, because the
@@ -157,11 +174,31 @@ Thresholds map to the Azure filter levels: `low` blocks severity ≥ 2,
 response is Azure's documented shape — `error.code: "content_filter"`,
 `param: "prompt"`, `innererror.code: "ResponsibleAIPolicyViolation"`, and a
 `content_filter_result` with per-category `{filtered, severity}` plus
-`jailbreak` and `custom_blocklists` entries. Successful responses carry
-`prompt_filter_results` and per-choice `content_filter_results`, like the
-real annotations feature. Output-side trips keep HTTP 200 but empty the
+`jailbreak`, `indirect_attack` and `custom_blocklists` entries. Successful
+responses carry `prompt_filter_results` and per-choice
+`content_filter_results`, like the real annotations feature.
+`indirect_attack` is always `{"filtered": false, "detected": false}`: Azure
+uses it for attacks hidden in grounding documents, and a chat prompt here has
+none. Output-side trips keep HTTP 200 but empty the
 content and set `finish_reason: "content_filter"`; output-filtered
 responses are never stored in the semantic cache.
+
+The Responses API reports the same verdicts in Azure's Responses shape. A
+blocked prompt is a 400 whose body is only
+`{"error": {"code": "content_filter", "message": ...}}`, with no `innererror`.
+A served response has a `content_filters` array with one entry for the prompt
+and, when the policy filters output, one for the completion:
+
+```json
+"content_filters": [
+  {"source_type": "prompt", "blocked": false, "content_filter_results": {"hate": {"filtered": false, "severity": "safe"}, "...": {}}},
+  {"source_type": "completion", "blocked": false, "content_filter_results": {"...": {}}}
+]
+```
+
+A filtered completion has `blocked: true`, and the response is `incomplete`
+with `incomplete_details.reason: "content_filter"`. Azure's schema also has
+`content_filter_offsets` and `task_adherence`; the simulator leaves them out.
 
 ## Blocklists
 

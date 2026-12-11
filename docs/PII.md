@@ -84,7 +84,11 @@ Redaction policies:
 - `entityMask` replaces each entity with `[CATEGORY_N]`, for example
   `[EMAIL_1]`; the same text gets the same number.
 - `noMask` returns entities and omits `redactedText`.
-- `syntheticReplacement` is rejected with 400 rather than faked.
+- `syntheticReplacement` replaces each entity with a stand-in of its own kind,
+  such as `sam.johnson@example.com` for an email address. The stand-ins are a
+  small fixed set of reserved values (documentation domains and address ranges,
+  test card numbers). The entity's text picks one, so the same value is always
+  replaced the same way; Azure picks at random.
 
 ## Detection
 

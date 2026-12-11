@@ -179,8 +179,24 @@ def test_redaction_policies(client):
     assert scoped["redactedText"].endswith(", 078-05-1120")
     assert scoped["redactedText"].startswith("*" * 16)
 
+    synthetic = client.post(
+        PII_PATH,
+        headers=LANGUAGE_HEADERS,
+        json=pii_body(text, redactionPolicies=[{"policyKind": "syntheticReplacement"}]),
+    ).json()["results"]["documents"][0]
+    # Each value is swapped for a stand-in of its own kind, and the same way every time.
+    assert "jane@contoso.com" not in synthetic["redactedText"]
+    assert "@example." in synthetic["redactedText"]
+    assert "*" not in synthetic["redactedText"]
+    again = client.post(
+        PII_PATH,
+        headers=LANGUAGE_HEADERS,
+        json=pii_body(text, redactionPolicies=[{"policyKind": "syntheticReplacement"}]),
+    ).json()["results"]["documents"][0]
+    assert again["redactedText"] == synthetic["redactedText"]
+
     for bad in (
-        {"policyKind": "syntheticReplacement"},
+        {"policyKind": "madeUpMask"},
         {"policyKind": "characterMask", "redactionCharacter": '"'},
         {"policyKind": "characterMask", "entityTypes": "Email"},
         [],

@@ -156,6 +156,17 @@ def test_principal_falls_back_to_sub(entra_client, keys):
 
 
 @pytest.mark.contract("AOAI-ENTRA-AUTH")
+def test_foundry_user_is_the_renamed_azure_ai_user(entra_client, keys):
+    client = entra_client(roles={"app-sub": ["Foundry User"]})
+    token = keys.token(oid=None, sub="app-sub")
+    assert client.post(CHAT_PATH, headers=bearer(token), json=chat_body("hello")).status_code == 200
+    analyze = client.post(
+        "/contentsafety/text:analyze?api-version=2024-09-01", headers=bearer(token), json={"text": "hello"}
+    )
+    assert analyze.status_code == 401
+
+
+@pytest.mark.contract("AOAI-ENTRA-AUTH")
 def test_valid_token_without_role_is_permission_denied(entra_client, keys):
     client = entra_client(roles={"someone-else": ["Cognitive Services OpenAI User"]})
     response = client.post(CHAT_PATH, headers=bearer(keys.token()), json=chat_body("hello"))

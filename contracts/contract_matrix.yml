@@ -258,6 +258,82 @@ contracts:
       - tests/test_chat.py::test_v1_responses_reject_agent_state_and_unstored_response
     assertion_kind: http-json
 
+  - id: AOAI-CHAT-TOOLS
+    status: adapted
+    surface: inference
+    module: app/tools.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_tools_and_state.py::test_chat_calls_a_tool_only_when_the_request_makes_it_certain
+      - tests/test_tools_and_state.py::test_chat_answers_from_a_tool_result_and_streams_a_call
+      - tests/test_tools_and_state.py::test_chat_tool_requests_are_validated_and_never_cached
+    assertion_kind: http-json
+
+  - id: AOAI-CHAT-STRUCTURED
+    status: adapted
+    surface: inference
+    module: app/tools.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_tools_and_state.py::test_chat_structured_output_is_json_that_fits_the_schema
+    assertion_kind: http-json
+
+  - id: V1-RESPONSES-TOOLS
+    status: adapted
+    surface: inference
+    module: app/responses.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_tools_and_state.py::test_responses_call_a_function_and_take_its_output
+      - tests/test_tools_and_state.py::test_responses_stream_a_function_call_and_structured_text
+    assertion_kind: http-json
+
+  - id: V1-RESPONSES-CHAINING
+    status: adapted
+    surface: inference
+    module: app/response_store.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_tools_and_state.py::test_a_response_continues_from_a_stored_one
+    assertion_kind: http-json
+
+  - id: V1-CONVERSATIONS
+    status: adapted
+    surface: inference
+    module: app/response_store.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_tools_and_state.py::test_conversation_lifecycle_and_items
+      - tests/test_tools_and_state.py::test_responses_read_and_extend_a_conversation
+    assertion_kind: http-json
+
+  - id: V1-SERVICE-TIER
+    status: adapted
+    surface: inference
+    module: app/pipeline.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_tools_and_state.py::test_service_tier_is_validated_and_reported
+    assertion_kind: http-json
+
+  - id: V1-MODEL-ROUTER
+    status: adapted
+    surface: inference
+    module: app/routes/inference.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_tools_and_state.py::test_model_auto_is_answered_by_the_first_chat_deployment
+    assertion_kind: http-json
+
+  - id: V1-PROJECT-ENDPOINT
+    status: adapted
+    surface: inference
+    module: app/main.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_tools_and_state.py::test_the_project_endpoint_serves_the_v1_api
+    assertion_kind: http-json
+
   - id: MODELS-API-CHAT
     status: adapted
     surface: inference
@@ -440,6 +516,15 @@ contracts:
     module: app/content_safety.py
     doc_refs: [docs/CONTENT-SAFETY.md]
     owner_tests: [tests/test_content_safety_service.py::test_analyze_blocklist_match_and_halt]
+    assertion_kind: http-json
+
+  - id: CS-PROTECTED-MATERIAL
+    status: adapted
+    surface: content-safety
+    module: app/routes/content_safety_api.py
+    doc_refs: [docs/CONTENT-SAFETY.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_tools_and_state.py::test_protected_material_is_detected_only_by_its_trigger
     assertion_kind: http-json
 
   - id: CS-SHIELD-PROMPT
@@ -631,6 +716,15 @@ contracts:
     owner_tests:
       - tests/test_content_filter.py::test_annotations_on_success
       - tests/test_content_filter.py::test_unfiltered_deployment_has_no_annotations
+    assertion_kind: http-json
+
+  - id: RAI-RESPONSES-CONTENT-FILTERS
+    status: adapted
+    surface: content-filter
+    module: app/responses.py
+    doc_refs: [docs/CONTENT-SAFETY.md]
+    owner_tests:
+      - tests/test_content_filter.py::test_responses_report_content_filters
     assertion_kind: http-json
 
   - id: RAI-OUTPUT-FILTER

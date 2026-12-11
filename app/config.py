@@ -55,7 +55,10 @@ DEFAULT_LEXICONS: dict[str, dict[int, tuple[str, ...]]] = {
 # Built-in Azure roles whose data actions cover each surface. Inference roles
 # follow the Azure OpenAI RBAC guidance
 # (https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/role-based-access-control)
-# plus the broader Cognitive Services User and Foundry's Azure AI User roles.
+# plus the broader Cognitive Services User and Foundry's own user role. Azure
+# renamed "Azure AI User" to "Foundry User" in 2026 and kept the role ID
+# (https://learn.microsoft.com/en-us/azure/foundry/concepts/rbac-foundry), so
+# both names are accepted and grant the same access.
 # Role assignment here is a flat per-resource map: no scope inheritance.
 SURFACE_ROLES: dict[str, frozenset[str]] = {
     "inference": frozenset(
@@ -64,6 +67,7 @@ SURFACE_ROLES: dict[str, frozenset[str]] = {
             "Cognitive Services OpenAI Contributor",
             "Cognitive Services User",
             "Azure AI User",
+            "Foundry User",
         }
     ),
     "content_safety": frozenset({"Cognitive Services User"}),
@@ -71,6 +75,23 @@ SURFACE_ROLES: dict[str, frozenset[str]] = {
 }
 
 KNOWN_ENTRA_ROLES = tuple(sorted(set().union(*SURFACE_ROLES.values())))
+
+
+# Azure's deployment types (SKU names) and model version upgrade policies:
+# https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/deployment-types
+DEPLOYMENT_SKUS = (
+    "GlobalStandard",
+    "GlobalProvisionedManaged",
+    "GlobalBatch",
+    "DataZoneStandard",
+    "DataZoneProvisionedManaged",
+    "DataZoneBatch",
+    "Standard",
+    "ProvisionedManaged",
+    "DeveloperTier",
+)
+DEFAULT_SKU = DEPLOYMENT_SKUS[0]
+VERSION_UPGRADE_OPTIONS = ("OnceNewDefaultVersionAvailable", "OnceCurrentVersionExpired", "NoAutoUpgrade")
 
 
 class ConfigError(ValueError):
@@ -128,6 +149,11 @@ class Deployment:
     # Rate limits over a 60-second window; None means unlimited (app/rate_limits.py).
     tokens_per_minute: int | None = None
     requests_per_minute: int | None = None
+    # What Azure records about a deployment besides its model. Reported by the
+    # management API and changes nothing a caller sees.
+    sku: str = DEFAULT_SKU
+    model_version: str | None = None
+    version_upgrade_option: str = VERSION_UPGRADE_OPTIONS[0]
 
 
 @dataclass(frozen=True)
@@ -262,6 +288,18 @@ def parse_deployment(raw: Any, context: str, defaults: SemanticCacheSettings) ->
             f"{context}: {limit} must be a positive integer or null",
         )
         limits[limit] = value
+    sku = raw.get("sku", DEFAULT_SKU)
+    _require(isinstance(sku, str) and sku in DEPLOYMENT_SKUS, f"{context}: sku must be one of {list(DEPLOYMENT_SKUS)}")
+    model_version = raw.get("model_version")
+    _require(
+        model_version is None or (isinstance(model_version, str) and model_version != ""),
+        f"{context}: model_version must be a non-empty string or null",
+    )
+    version_upgrade_option = raw.get("version_upgrade_option", VERSION_UPGRADE_OPTIONS[0])
+    _require(
+        isinstance(version_upgrade_option, str) and version_upgrade_option in VERSION_UPGRADE_OPTIONS,
+        f"{context}: version_upgrade_option must be one of {list(VERSION_UPGRADE_OPTIONS)}",
+    )
     return Deployment(
         name=name,
         model=model,
@@ -272,6 +310,9 @@ def parse_deployment(raw: Any, context: str, defaults: SemanticCacheSettings) ->
         dimensions=dimensions,
         tokens_per_minute=limits["tokens_per_minute"],
         requests_per_minute=limits["requests_per_minute"],
+        sku=sku,
+        model_version=model_version,
+        version_upgrade_option=version_upgrade_option,
     )
 
 

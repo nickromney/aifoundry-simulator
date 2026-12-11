@@ -61,6 +61,9 @@ class Admission:
             "x-ratelimit-remaining-requests": self.remaining_requests,
             "x-ratelimit-limit-tokens": self.limit_tokens,
             "x-ratelimit-remaining-tokens": self.remaining_tokens,
+            # Seconds until the window reopens, as Azure documents these two.
+            "x-ratelimit-reset-requests": None if self.limit_requests is None else self.retry_after_seconds,
+            "x-ratelimit-reset-tokens": None if self.limit_tokens is None else self.retry_after_seconds,
         }
         return {name: str(value) for name, value in found.items() if value is not None}
 

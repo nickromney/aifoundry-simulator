@@ -206,3 +206,59 @@ def test_the_sdk_retries_injected_faults_and_succeeds(sdk):
     assert raw.retries_taken == 2
     assert "Hello from the SDK" in raw.parse().choices[0].message.content
     assert {rule["name"]: rule["fired"] for rule in faults["rules"]} == {"throttle": 1, "down": 1}
+
+
+@pytest.mark.contract("SDK-OPENAI-V1")
+def test_v1_client_parses_tool_calls_structured_output_and_conversations(sdk):
+    weather = {
+        "name": "get_weather",
+        "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
+    }
+
+    async def scenario(azure, v1, admin):
+        chat = await azure.chat.completions.create(
+            model="gpt-demo",
+            messages=USER,
+            tools=[{"type": "function", "function": weather}],
+            tool_choice="required",
+        )
+        chunks = [
+            chunk
+            async for chunk in await v1.chat.completions.create(
+                model="gpt-demo",
+                messages=USER,
+                tools=[{"type": "function", "function": weather}],
+                tool_choice="required",
+                stream=True,
+            )
+        ]
+        called = await v1.responses.create(
+            model="gpt-demo", input="Weather?", tools=[{"type": "function", **weather}], tool_choice="required"
+        )
+        answered = await v1.responses.create(
+            model="gpt-demo",
+            previous_response_id=called.id,
+            input=[{"type": "function_call_output", "call_id": called.output[0].call_id, "output": "sunny"}],
+        )
+        async with v1.responses.stream(
+            model="gpt-demo", input="Weather?", tools=[{"type": "function", **weather}], tool_choice="required"
+        ) as stream:
+            streamed = [event.type async for event in stream]
+        conversation = await v1.conversations.create(items=[{"role": "user", "content": "First"}])
+        in_conversation = await v1.responses.create(model="auto", input="Second", conversation=conversation.id)
+        items = [item async for item in v1.conversations.items.list(conversation.id, order="asc")]
+        deleted = await v1.conversations.delete(conversation.id)
+        return chat, chunks, called, answered, streamed, in_conversation, items, deleted
+
+    chat, chunks, called, answered, streamed, in_conversation, items, deleted = sdk(scenario)
+    call = chat.choices[0].message.tool_calls[0]
+    assert chat.choices[0].finish_reason == "tool_calls"
+    assert (call.function.name, json.loads(call.function.arguments)) == ("get_weather", {"city": ""})
+    pieces = [c.choices[0].delta.tool_calls[0].function.arguments for c in chunks if c.choices[0].delta.tool_calls]
+    assert json.loads("".join(pieces)) == {"city": ""}
+    assert called.output[0].type == "function_call" and called.output[0].name == "get_weather"
+    assert 'The tool returned: "sunny"' in answered.output_text
+    assert "response.function_call_arguments.done" in streamed and streamed[-1] == "response.completed"
+    assert in_conversation.model == "gpt-demo" and in_conversation.conversation.id.startswith("conv_")
+    assert [item.type for item in items] == ["message", "message", "message"]
+    assert deleted.deleted is True

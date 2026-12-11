@@ -8,14 +8,37 @@ config paths.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from fastapi import FastAPI
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app import SERVICE_NAME, SERVICE_VERSION
 from app.config import load_config
 from app.routes import content_safety_api, inference, language_api, management
 from app.state import AppState
+
+_PROJECT_V1 = re.compile(r"^/api/projects/[^/]+(/openai/v1(?:/.*)?)$")
+
+
+class ProjectEndpointAlias:
+    """Serve the v1 API at the Foundry project endpoint too.
+
+    Azure's SDKs are given ``.../api/projects/<project>`` and call
+    ``/openai/v1/...`` under it. Projects are not modelled, so any project
+    name reaches the one resource: the prefix is dropped before routing.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            match = _PROJECT_V1.match(scope["path"])
+            if match is not None:
+                scope = {**scope, "path": match.group(1), "raw_path": match.group(1).encode("ascii", "ignore")}
+        await self.app(scope, receive, send)
 
 
 def create_app(config_path: str | Path | None = None) -> FastAPI:
@@ -37,6 +60,7 @@ def create_app(config_path: str | Path | None = None) -> FastAPI:
         return fresh
 
     application.state.reset = reset
+    application.add_middleware(ProjectEndpointAlias)
 
     application.include_router(inference.azure_router)
     application.include_router(inference.v1_router)
@@ -61,6 +85,10 @@ def create_app(config_path: str | Path | None = None) -> FastAPI:
                 "foundry_v1_response_input_items": "/openai/v1/responses/{id}/input_items",
                 "foundry_v1_response_delete": "/openai/v1/responses/{id}",
                 "foundry_v1_models": "/openai/v1/models",
+                "foundry_project_v1": "/api/projects/{project}/openai/v1/...",
+                "content_safety_protected_material": (
+                    "/contentsafety/text:detectProtectedMaterial?api-version=2024-09-01"
+                ),
                 "model_inference_chat": "/models/chat/completions?api-version=2025-04-01",
                 "model_inference_embeddings": "/models/embeddings?api-version=2025-04-01",
                 "content_safety_analyze": "/contentsafety/text:analyze?api-version=2024-09-01",

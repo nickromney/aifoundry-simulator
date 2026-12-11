@@ -60,6 +60,24 @@ def unauthorized() -> JSONResponse:
     )
 
 
+def responses_content_filter_error() -> JSONResponse:
+    """The 400 the Responses API documents for a blocked prompt: code and message only.
+
+    The verdict is not in the body; Azure's v1 error has no ``innererror``
+    (https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses).
+    """
+    return JSONResponse(
+        status_code=400,
+        content={
+            "error": {
+                "code": "content_filter",
+                "message": "The response was filtered due to the prompt triggering content management policy.",
+            }
+        },
+        headers={"x-ms-error-code": "content_filter"},
+    )
+
+
 def auth_failure(failure: Any) -> JSONResponse:
     """Azure OpenAI 401 for a rejected credential, keeping key/token/role distinct."""
     if failure.kind == "key":
@@ -151,6 +169,15 @@ def response_not_found(response_id: str) -> JSONResponse:
         404,
         f"No response found with id '{response_id}'.",
         code="response_not_found",
+        error_type="invalid_request_error",
+    )
+
+
+def conversation_not_found(conversation_id: str) -> JSONResponse:
+    return openai_error(
+        404,
+        f"Conversation with id '{conversation_id}' not found.",
+        code="conversation_not_found",
         error_type="invalid_request_error",
     )
 

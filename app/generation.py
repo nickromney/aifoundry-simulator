@@ -31,8 +31,12 @@ from app.state import AppState
 class WireFormat(Protocol):
     """What one wire format contributes to a generation."""
 
-    def build(self, deployment: Deployment, messages: list[Any]) -> dict[str, Any]:
-        """Run the engine and return this format's response payload."""
+    def build(self, deployment: Deployment, messages: list[Any], prompt_text: str) -> dict[str, Any]:
+        """Run the engine and return this format's response payload.
+
+        ``prompt_text`` is the flattened ``messages``, which ``generate`` has
+        already built for the filter and the cache, so no format builds it again.
+        """
 
     def completion(self, payload: dict[str, Any]) -> str:
         """The generated text inside a payload, for the output filter."""
@@ -116,7 +120,7 @@ async def generate(
     if latency > 0:
         await asyncio.sleep(latency / 1000)
 
-    payload = wire.build(deployment, messages)
+    payload = wire.build(deployment, messages, prompt_text)
 
     output_blocked = False
     if policy is not None and prompt_outcome is not None:

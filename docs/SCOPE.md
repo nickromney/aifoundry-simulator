@@ -1,7 +1,7 @@
 # Scope
 
-The simulator is a local, Docker-first stand-in for the Azure AI Foundry
-resource surface. It exists to exercise client code, gateway policies, and
+The simulator is a local, Docker-first stand-in for the Microsoft Foundry
+(formerly Azure AI Foundry) resource surface. It exists to exercise client code, gateway policies, and
 operational behaviour — not to reproduce model quality or moderation
 quality. Scope decisions and rationale: [ADR 0001](adr/0001-simulate-the-services-apim-defers-to.md).
 
@@ -21,12 +21,17 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   `POST /openai/deployments/{deployment}/embeddings`
 - Foundry v1 routes (model routed by body): `POST /openai/v1/chat/completions`,
   `/openai/v1/embeddings`, `/openai/v1/responses`, `GET /openai/v1/models`,
-  and Responses retrieval, input-item listing, cancellation, and deletion
+  Responses retrieval, input-item listing, cancellation, and deletion, and
+  `/openai/v1/conversations`
 - Azure AI Model Inference routes: `POST /models/chat/completions`,
   `/models/embeddings` with the documented `2025-04-01` version (the legacy
   `2024-05-01-preview` version is accepted too) and
   `extra-parameters` request-header handling (`error`/`drop`; unsupported
-  pass-through is reported rather than silently ignored)
+  pass-through is reported rather than silently ignored). Azure treats this
+  surface as legacy: the `azure-ai-inference` SDK is retired and its
+  [migration guide](https://learn.microsoft.com/en-us/azure/foundry/how-to/model-inference-to-openai-migration)
+  sends callers to `/openai/v1`. The REST routes are kept here for gateways
+  and clients that still call them
 - Auth via `api-key` header or `Authorization: Bearer`, Azure-shaped 401/404
   error envelopes, `DeploymentNotFound`, `model_not_found`,
   `MissingApiVersionParameter`
@@ -44,7 +49,16 @@ Labels follow the sibling APIM simulator's discipline, enforced by
 - Integrated RAI content filtering per deployment: prompt-side 400
   `content_filter` with `ResponsibleAIPolicyViolation` innererror,
   success-path `prompt_filter_results`/`content_filter_results`
-  annotations, output-side filtering with `finish_reason: "content_filter"`
+  annotations (including `jailbreak` and an always-clear `indirect_attack`),
+  output-side filtering with `finish_reason: "content_filter"`. The
+  `innererror` follows the dated `2024-10-21` reference; Azure's v1 reference
+  no longer documents it, and what the live service sends is not verified
+- The Responses form of the same filtering: a blocked prompt is a 400 with
+  `code` and `message` only, and a served response carries Azure's
+  `content_filters` array (`source_type`, `blocked`,
+  `content_filter_results`) for the prompt and the completion. The
+  `content_filter_offsets` and `task_adherence` fields in Azure's schema are
+  not emitted
 - Semantic cache in front of chat deployments: cosine-distance lookup with
   `score_threshold` (distance; lower is stricter), TTL, per-deployment
   partitions, oldest-first eviction, hit/miss headers, SSE replay of cached
@@ -73,7 +87,8 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   SDKs (`azure-ai-inference`, `azure-ai-projects`, Semantic Kernel,
   LangChain) are not tested
 - Per-deployment rate limits (`tokens_per_minute`, `requests_per_minute`):
-  429 with `Retry-After` and `x-ratelimit-*` headers once a deployment's
+  429 with `Retry-After` and `x-ratelimit-*` headers (limit, remaining and
+  reset) once a deployment's
   60-second window is spent. The status, headers and `Retry-After` are the
   contract; admission is adapted (tokens are charged from reported usage
   after the answer, one fixed window)
@@ -106,7 +121,8 @@ Labels follow the sibling APIM simulator's discipline, enforced by
     deployment(s) [...]`
   - `auth.entra.role_assignments` accept only the roles the simulator
     recognises (Cognitive Services OpenAI User, Cognitive Services OpenAI
-    Contributor, Cognitive Services User, Azure AI User); an unknown role
+    Contributor, Cognitive Services User, Azure AI User and its 2026 name
+    Foundry User); an unknown role
     fails the load and the message lists the known ones
 - Names that arrive inside a request are checked when the request is served,
   not when config or management resources are written: `blocklistNames` in a
@@ -129,6 +145,41 @@ evidence envelope; partial failures produce exit 1. It is a non-atomic client
 observation, with no new HTTP surface or hosted-agent capability.
 
 ## Adapted (deterministic simulation, real wire shapes)
+
+- Function calling on chat completions and Responses. No model decides to
+  call a tool: one is called when `tool_choice` names a function or is
+  `required`, or when the last user message carries
+  `[simulate:tool_call=<name>]` or `[simulate:tool_call=<name>:{json}]` for a
+  declared tool. Arguments are the trigger's JSON, else the smallest value
+  that fits the function's `parameters` schema. A tool result sent back is
+  echoed in the next answer. A request that declares tools is never served
+  from the semantic cache. Hosted tool types are refused
+- Structured output (`response_format` on chat, `text.format` on Responses):
+  `json_object` returns a fixed JSON object that echoes the prompt, and
+  `json_schema` returns the smallest value that fits the schema (required
+  properties, first `enum` value, `minimum` for numbers, the first `anyOf`
+  branch). `max_tokens` does not cut it short
+- Responses state: `previous_response_id` continues from a stored response,
+  and `/openai/v1/conversations` (create, read, update, delete, and item
+  list, add, read, delete) holds items that a request with `conversation`
+  reads and appends to. The earlier turns are in the prompt, so `input_tokens`
+  grows, but the echo still answers only the last message. In memory only
+- `service_tier` (`auto`, `default`, `flex`, `priority`) is checked and
+  reported back, with `auto` reported as `default`. Nothing is faster or slower
+- `model: "auto"` (Azure's model router) on the v1 chat and Responses routes
+  is answered by the first chat deployment, whose name is the response's
+  `model`, unless a deployment is itself named `auto`
+- The Foundry project endpoint, `/api/projects/{project}/openai/v1/...`,
+  serves the same v1 API. Projects are not modelled: every project name
+  reaches the one resource
+- `text:detectProtectedMaterial` answers `detected: true` only for text that
+  carries `[simulate:protected-material]`; there is no corpus of protected text
+- PII `syntheticReplacement` swaps each entity for a stand-in of its own kind
+  from a small fixed set of reserved values, chosen by the entity's text, so
+  the same value is always replaced the same way. Azure picks at random
+- Deployment `sku`, `model_version` and `version_upgrade_option`: Azure's
+  deployment type and version policy, validated, stored and reported by the
+  management API and the Terraform provider. They change nothing a caller sees
 
 - Completions echo the prompt deterministically; `usage` numbers use a
   ~4-characters-per-token heuristic (good for exercising token policies,
@@ -165,11 +216,16 @@ observation, with no new HTTP surface or hosted-agent capability.
 ## Deferred
 
 - Image, multimodal, and audio surfaces (`image:analyze`, vision inputs)
-- Protected material detection, groundedness detection, custom categories
-- Other Language `analyze-text` kinds, async `analyze-text/jobs`, PII
-  `syntheticReplacement`, conversation and document PII
-- Tool/function calling, multimodal Responses input, background jobs,
-  conversations, MCP, and agent hosting
+- Groundedness detection and custom categories (Azure retires both on
+  30 April 2027), protected material for code
+- Other Language `analyze-text` kinds, async `analyze-text/jobs`,
+  conversation and document PII
+- Hosted tools (file search, code interpreter, web search, computer use, MCP),
+  multimodal Responses input, background jobs, compaction and reasoning items
+- The Foundry Agent Service: agents, `agent_reference`, hosted agents,
+  workflows and memory stores. The project endpoint serves only the v1 API
+- Files, batches, vector stores, evals, fine-tuning, realtime, and the
+  Anthropic Messages endpoint
 - Embeddings formats beyond `float` and `base64`, token-array input, and
   model-specific embedding task modes
 - Durable Responses state, pagination beyond the in-memory input list, and

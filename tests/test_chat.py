@@ -173,10 +173,13 @@ def test_unsupported_chat_feature_is_explicit(client):
     response = client.post(
         CHAT_PATH,
         headers=API_HEADERS,
-        json=chat_body("hello", tools=[{"type": "function", "function": {"name": "lookup"}}]),
+        json=chat_body("hello", tools=[{"type": "file_search"}]),
     )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "parameter_not_supported"
+    for field, value in {"logprobs": True, "modalities": ["audio"], "functions": []}.items():
+        refused = client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body("hello", **{field: value}))
+        assert refused.json()["error"]["code"] == "parameter_not_supported", field
 
 
 @pytest.mark.contract("AOAI-CHAT-STREAM")
@@ -326,10 +329,16 @@ def test_v1_responses_reject_agent_state_and_unstored_response(client):
     unsupported = client.post(
         "/openai/v1/responses",
         headers=API_HEADERS,
-        json={"model": "gpt-demo", "input": "hello", "tools": []},
+        json={"model": "gpt-demo", "input": "hello", "background": True},
     )
     assert unsupported.status_code == 400
     assert unsupported.json()["error"]["code"] == "parameter_not_supported"
+    hosted = client.post(
+        "/openai/v1/responses",
+        headers=API_HEADERS,
+        json={"model": "gpt-demo", "input": "hello", "tools": [{"type": "code_interpreter"}]},
+    )
+    assert hosted.json()["error"]["code"] == "parameter_not_supported"
     unstored = client.post(
         "/openai/v1/responses",
         headers=API_HEADERS,
@@ -447,3 +456,47 @@ def test_streaming_stays_on_the_event_loop(client, monkeypatch, path, body):
     response = client.post(path, headers=API_HEADERS, json=body)
     assert response.status_code == 200
     assert response.text.count("data: ") >= 4
+
+
+def test_chat_cache_key_covers_every_option_that_shapes_the_answer():
+    """The key is pinned byte for byte: changing it would strand every entry cached before the change."""
+    from dataclasses import fields
+    from typing import Any
+
+    from app.pipeline import _ChatWire
+
+    assert _ChatWire(max_tokens=None, stop=None).cache_options() == '{"max_tokens":null,"stop":null}'
+    assert _ChatWire(max_tokens=5, stop=["a", "b"]).cache_options() == '{"max_tokens":5,"stop":["a","b"]}'
+    full = _ChatWire(max_tokens=5, stop="x", response_format={"type": "json_object"}, service_tier="flex")
+    assert full.cache_options() == (
+        '{"max_tokens":5,"response_format":{"type":"json_object"},"service_tier":"flex","stop":"x"}'
+    )
+    # Every field of the wire format changes the key, except the tool call: a
+    # request that declares tools is never cached at all.
+    base: dict[str, Any] = {
+        "max_tokens": 1,
+        "stop": "a",
+        "response_format": {"type": "text"},
+        "service_tier": "default",
+    }
+    other: dict[str, Any] = {
+        "max_tokens": 2,
+        "stop": "b",
+        "response_format": {"type": "json_object"},
+        "service_tier": "flex",
+    }
+    assert {field.name for field in fields(_ChatWire)} == {*base, "tool_call"}
+    for name in base:
+        assert _ChatWire(**{**base, name: other[name]}).cache_options() != _ChatWire(**base).cache_options(), name
+
+
+def test_a_json_answer_and_a_plain_answer_do_not_share_a_cache_entry(client):
+    body = chat_body("What is the capital of France?")
+    plain = client.post(CHAT_PATH, headers=API_HEADERS, json=body)
+    assert plain.headers["x-semantic-cache"] == "miss"
+    as_json = client.post(CHAT_PATH, headers=API_HEADERS, json={**body, "response_format": {"type": "json_object"}})
+    assert as_json.headers["x-semantic-cache"] == "miss"
+    assert as_json.json()["choices"][0]["message"]["content"].startswith("{")
+    again = client.post(CHAT_PATH, headers=API_HEADERS, json={**body, "response_format": {"type": "json_object"}})
+    assert again.headers["x-semantic-cache"] == "hit"
+    assert again.json()["choices"][0]["message"]["content"] == as_json.json()["choices"][0]["message"]["content"]

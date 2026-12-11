@@ -19,6 +19,7 @@ from typing import Any
 
 from app.content_safety import rewrite_output_directives
 from app.embeddings import embed_text
+from app.tools import ToolCall
 
 
 def estimate_tokens(text: str) -> int:
@@ -76,9 +77,19 @@ def completion_result(
 ) -> tuple[str, str]:
     # The completion echoes the prompt; output-side directives are rewritten to
     # the prompt-side form so any analyzer scores the completion as harmful.
-    prompt = rewrite_output_directives(last_user_message(messages).strip()) or "(empty prompt)"
+    last = messages[-1] if messages else None
+    if isinstance(last, dict) and last.get("role") == "tool":
+        # The turn after a tool call: answer from the tool's result.
+        content = last.get("content")
+        if isinstance(content, list):
+            content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+        result = rewrite_output_directives(str(content or "").strip())
+        said = f'The tool returned: "{result}".'
+    else:
+        prompt = rewrite_output_directives(last_user_message(messages).strip()) or "(empty prompt)"
+        said = f'You asked: "{prompt}".'
     text = (
-        f"Simulated completion from '{model}'. You asked: \"{prompt}\". "
+        f"Simulated completion from '{model}'. {said} "
         "This deterministic reply exists so semantic caching and content safety can be exercised locally."
     )
     stop_positions = [text.find(sequence) for sequence in _stop_sequences(stop)]
@@ -105,10 +116,27 @@ def chat_completion_payload(
     messages: list[Any],
     max_tokens: int | None,
     stop: str | list[str] | None = None,
+    tool_call: ToolCall | None = None,
+    structured: str | None = None,
+    prompt_text: str | None = None,
 ) -> dict[str, Any]:
-    completion, finish_reason = completion_result(messages, model, max_tokens, stop)
-    prompt_tokens = estimate_tokens(prompt_text_from_messages(messages))
-    completion_tokens = estimate_tokens(completion)
+    """``tool_call`` replaces the text with a function call; ``structured`` is the text, already JSON.
+
+    ``prompt_text`` is ``prompt_text_from_messages(messages)`` when the caller already has it.
+    """
+    prompt_tokens = estimate_tokens(prompt_text_from_messages(messages) if prompt_text is None else prompt_text)
+    message: dict[str, Any]
+    if tool_call is not None:
+        message = {"role": "assistant", "content": None, "tool_calls": [tool_call.chat_message_call()]}
+        finish_reason = "tool_calls"
+        completion_tokens = estimate_tokens(tool_call.name + tool_call.arguments)
+    else:
+        if structured is not None:
+            completion, finish_reason = structured, "stop"
+        else:
+            completion, finish_reason = completion_result(messages, model, max_tokens, stop)
+        message = {"role": "assistant", "content": completion}
+        completion_tokens = estimate_tokens(completion)
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:24]}",
         "object": "chat.completion",
@@ -118,7 +146,7 @@ def chat_completion_payload(
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": completion},
+                "message": message,
                 "finish_reason": finish_reason,
                 "logprobs": None,
             }
@@ -142,21 +170,45 @@ def responses_payload(
     temperature: float | None = None,
     top_p: float | None = None,
     store: bool = True,
+    tool_call: ToolCall | None = None,
+    structured: str | None = None,
+    text_format: dict[str, Any] | None = None,
+    tools: list[dict[str, Any]] | None = None,
+    tool_choice: Any = None,
+    parallel_tool_calls: bool = True,
+    conversation: str | None = None,
+    prompt_text: str | None = None,
 ) -> dict[str, Any]:
-    completion, finish_reason = completion_result(messages, model, max_output_tokens)
-    input_tokens = estimate_tokens(prompt_text_from_messages(messages))
-    output_tokens = estimate_tokens(completion)
+    """``tool_call`` makes the output a ``function_call`` item; ``structured`` is the text, already JSON."""
+    input_tokens = estimate_tokens(prompt_text_from_messages(messages) if prompt_text is None else prompt_text)
     response_id = f"resp_{uuid.uuid4().hex[:24]}"
-    message_id = f"msg_{uuid.uuid4().hex[:24]}"
     created_at = int(time.time())
-    status = "incomplete" if finish_reason == "length" else "completed"
-    output_item = {
-        "type": "message",
-        "id": message_id,
-        "status": status,
-        "role": "assistant",
-        "content": [{"type": "output_text", "text": completion, "annotations": []}],
-    }
+    output_item: dict[str, Any]
+    if tool_call is not None:
+        completion, status = "", "completed"
+        output_tokens = estimate_tokens(tool_call.name + tool_call.arguments)
+        output_item = {
+            "type": "function_call",
+            "id": f"fc_{uuid.uuid4().hex[:24]}",
+            "call_id": tool_call.call_id,
+            "name": tool_call.name,
+            "arguments": tool_call.arguments,
+            "status": "completed",
+        }
+    else:
+        if structured is not None:
+            completion, finish_reason = structured, "stop"
+        else:
+            completion, finish_reason = completion_result(messages, model, max_output_tokens)
+        output_tokens = estimate_tokens(completion)
+        status = "incomplete" if finish_reason == "length" else "completed"
+        output_item = {
+            "type": "message",
+            "id": f"msg_{uuid.uuid4().hex[:24]}",
+            "status": status,
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": completion, "annotations": []}],
+        }
     return {
         "id": response_id,
         "object": "response",
@@ -169,16 +221,17 @@ def responses_payload(
         "max_output_tokens": max_output_tokens,
         "model": model,
         "output_text": completion,
-        "parallel_tool_calls": True,
+        "parallel_tool_calls": parallel_tool_calls,
         "previous_response_id": previous_response_id,
+        "conversation": {"id": conversation} if conversation is not None else None,
         "reasoning": None,
         "status": status,
         "store": store,
         "output": [output_item],
         "temperature": temperature,
-        "text": {"format": {"type": "text"}},
-        "tool_choice": "none",
-        "tools": [],
+        "text": {"format": text_format or {"type": "text"}},
+        "tool_choice": tool_choice if tool_choice is not None else ("auto" if tools else "none"),
+        "tools": tools or [],
         "top_p": top_p,
         "truncation": "disabled",
         "usage": {
@@ -224,21 +277,40 @@ def sse_chunks(payload: dict[str, Any], *, include_usage: bool) -> list[str]:
     Used for live streamed responses and for replaying semantic-cache hits
     to streaming clients.
     """
-    completion = payload["choices"][0]["message"]["content"]
+    message = payload["choices"][0]["message"]
     base = {
         "id": payload["id"],
         "object": "chat.completion.chunk",
         "created": payload["created"],
         "model": payload["model"],
     }
-    thirds = max(1, len(completion) // 3)
-    pieces = [completion[i : i + thirds] for i in range(0, len(completion), thirds)] or [""]
+    if "service_tier" in payload:
+        base["service_tier"] = payload["service_tier"]
+    deltas: list[dict[str, Any]]
+    if message.get("tool_calls"):
+        # A call arrives as its id and name, then its arguments in pieces.
+        call = message["tool_calls"][0]
+        arguments = call["function"]["arguments"]
+        half = max(1, len(arguments) // 2)
+        opening = {**call, "index": 0, "function": {"name": call["function"]["name"], "arguments": ""}}
+        deltas = [{"tool_calls": [opening]}]
+        deltas.extend(
+            {"tool_calls": [{"index": 0, "function": {"arguments": arguments[i : i + half]}}]}
+            for i in range(0, len(arguments), half)
+        )
+    else:
+        completion = message["content"]
+        thirds = max(1, len(completion) // 3)
+        pieces = [completion[i : i + thirds] for i in range(0, len(completion), thirds)] or [""]
+        deltas = [{"content": piece} for piece in pieces]
     finish_reason = payload["choices"][0].get("finish_reason", "stop")
     chunks: list[dict[str, Any]] = [
         {
             **base,
             "system_fingerprint": payload.get("system_fingerprint"),
-            "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": None}, "finish_reason": None}]
+            if message.get("tool_calls")
+            else [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
             "usage": None,
         }
     ]
@@ -246,10 +318,10 @@ def sse_chunks(payload: dict[str, Any], *, include_usage: bool) -> list[str]:
         {
             **base,
             "system_fingerprint": payload.get("system_fingerprint"),
-            "choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": None}],
+            "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
             "usage": None,
         }
-        for piece in pieces
+        for delta in deltas
     )
     chunks.append(
         {
@@ -277,6 +349,45 @@ def _response_event(event_type: str, sequence_number: int, **payload: Any) -> st
     return f"event: {event_type}\ndata: {encoded}\n\n"
 
 
+def _function_call_events(payload: dict[str, Any], item: dict[str, Any]) -> list[str]:
+    """The Responses events for a function call: the item, its arguments in pieces, the item again."""
+    in_progress = {**payload, "status": "in_progress", "completed_at": None, "output": [], "usage": None}
+    in_progress["output_text"] = None
+    arguments = item["arguments"]
+    half = max(1, len(arguments) // 2)
+    pieces = [arguments[i : i + half] for i in range(0, len(arguments), half)]
+    events = [
+        _response_event("response.created", 0, response=in_progress),
+        _response_event("response.in_progress", 1, response=in_progress),
+        _response_event(
+            "response.output_item.added", 2, output_index=0, item={**item, "arguments": "", "status": "in_progress"}
+        ),
+    ]
+    for piece in pieces:
+        events.append(
+            _response_event(
+                "response.function_call_arguments.delta",
+                len(events),
+                item_id=item["id"],
+                output_index=0,
+                delta=piece,
+            )
+        )
+    events.append(
+        _response_event(
+            "response.function_call_arguments.done",
+            len(events),
+            item_id=item["id"],
+            output_index=0,
+            name=item["name"],
+            arguments=arguments,
+        )
+    )
+    events.append(_response_event("response.output_item.done", len(events), output_index=0, item=item))
+    events.append(_response_event("response.completed", len(events), response=payload))
+    return events
+
+
 def response_sse_chunks(payload: dict[str, Any]) -> list[str]:
     """Emit the text-only Responses streaming event family.
 
@@ -285,6 +396,8 @@ def response_sse_chunks(payload: dict[str, Any]) -> list[str]:
     names and the fields used by text clients follow the Responses contract.
     """
     output_item = payload["output"][0]
+    if output_item["type"] == "function_call":
+        return _function_call_events(payload, output_item)
     part = output_item["content"][0]
     text_value = part["text"]
     in_progress = dict(payload)
