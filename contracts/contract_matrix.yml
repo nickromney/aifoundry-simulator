@@ -39,6 +39,16 @@ contracts:
     owner_tests: [tests/test_management.py::test_openapi_schema_lists_the_served_routes]
     assertion_kind: http-json
 
+  - id: FDY-CONSOLE
+    status: supported
+    surface: simulator
+    module: app/main.py
+    doc_refs: [docs/SCOPE.md, docs/CONSOLE.md]
+    owner_tests:
+      - tests/test_console.py::test_the_console_is_served_from_three_local_files
+      - tests/test_console.py::test_the_console_loads_nothing_from_elsewhere_and_holds_no_key
+    assertion_kind: http-static
+
   - id: CONFIG-LOAD
     status: supported
     surface: config
@@ -876,6 +886,16 @@ contracts:
       - tests/test_faults_and_reset.py::test_reset_keeps_uptime_and_reads_the_file_again
       - tests/test_faults_and_reset.py::test_reset_refuses_an_invalid_file_and_keeps_the_running_state
       - tests/test_faults_and_reset.py::test_reset_reads_no_body
+    assertion_kind: http-json
+
+  - id: MGMT-REQUEST-LOG
+    status: supported
+    surface: management
+    module: app/request_log.py
+    doc_refs: [docs/SCOPE.md, docs/CONSOLE.md]
+    owner_tests:
+      - tests/test_request_log.py::test_every_inference_request_is_logged_with_its_outcome
+      - tests/test_request_log.py::test_request_log_routes_filter_clear_and_need_the_admin_key
     assertion_kind: http-json
 
   - id: MGMT-FAULT-RULES

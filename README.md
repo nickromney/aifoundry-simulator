@@ -166,6 +166,8 @@ The complete supported/adapted/deferred boundary is kept in
 | Deployment rate limits | `tokens_per_minute`, `requests_per_minute` on a deployment; `GET /foundry/management/rate-limits` | 429 with `Retry-After` and `x-ratelimit-*` headers; off unless set ([docs/RATE-LIMITS.md](docs/RATE-LIMITS.md)) |
 | Fault rules and reset | `GET`, `PUT`, `DELETE /foundry/management/faults`; `POST /foundry/management/reset` | admin-key gated; inject 429/500/503 and latency per deployment, return to the config file's state ([docs/FAULTS-AND-RESET.md](docs/FAULTS-AND-RESET.md)) |
 | Foundry v1 | `POST /openai/v1/chat/completions`, `/embeddings`, `/responses`; `GET /openai/v1/models`; Responses lifecycle routes; `/openai/v1/conversations`. Also under `/api/projects/{project}` | `model` in body routes to a deployment; optional `api-version=v1\|preview` |
+| Console | `GET /foundry/console/` | a web page laid out like the Foundry portal: deployments, playground, guardrails, request charts, quota, cache, faults, reset ([docs/CONSOLE.md](docs/CONSOLE.md)) |
+| Request log | `GET`, `DELETE /foundry/management/requests` | admin-key gated; the newest 1,000 inference requests with outcome, tokens and latency, never prompts or answers |
 | Management | `GET /foundry/health`, `/startup`; `/foundry/management/{status,deployments,semantic-cache,content-safety}` | admin-key gated; cache flush via `DELETE` |
 | Management resources | `PUT`, `GET`, `DELETE /foundry/management/{deployments,content-filters,blocklists}/{name}`, `/blocklists/{name}/items/{item_id}` | admin-key gated; config-file body shape; process-local ([ADR 0002](docs/adr/0002-runtime-writable-management-resources.md)) |
 | Route list | `GET /openapi.json` | generated, unauthenticated; routes and path parameters only, not Azure's specification |
@@ -284,7 +286,7 @@ Docker, [gitleaks](https://github.com/gitleaks/gitleaks) and
 | `make hooks` | Installs the pre-commit and pre-push hooks. Needs [lefthook](https://lefthook.dev/) |
 | `make lint` | Runs [ruff](https://docs.astral.sh/ruff/) (format and lint checks), [ty](https://docs.astral.sh/ty/), shellcheck and yamllint |
 | `make local-ci` | Runs gitleaks, then `lint`, `test`, `compose-config`, `provider-check` and `verify-test` |
-| `make mutation-gate` | Runs [mutmut](https://mutmut.readthedocs.io/) over the tool-calling, rate-limit and response-store modules and fails if a mutant survives. Takes several minutes; not part of `local-ci` |
+| `make mutation-gate` | Runs [mutmut](https://mutmut.readthedocs.io/) over the tool-calling, rate-limit, response-store and request-log modules and fails if a mutant survives. Takes several minutes; not part of `local-ci` |
 | `make test` | Runs [pytest](https://docs.pytest.org/) and fails below 75% branch coverage |
 
 The [Terraform](https://developer.hashicorp.com/terraform) provider in

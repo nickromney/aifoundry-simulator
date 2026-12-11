@@ -379,7 +379,7 @@ async def run_chat_completion(
         cache_options=None if declared else chat.cache_options(),
     )
     if generation.blocked is not None:
-        return wire.prompt_blocked(generation.blocked, headers, model_inference=model_inference)
+        return wire.prompt_blocked(request, generation.blocked, headers, model_inference=model_inference)
     if generation.cache_status is not None:
         headers["x-semantic-cache"] = generation.cache_status
     if generation.cache_hit is not None:

@@ -25,6 +25,9 @@ REGION_HEADER_VALUE = "local-simulator"
 # request.state attribute a runner sets to the tokens its answer reports, for
 # the deployment's rate limit (app/rate_limits.py). Unset means none.
 TOKENS_USED = "foundry_tokens_used"
+# request.state attribute set when the prompt filter refused the request, for
+# the request log: Azure OpenAI's 400 for it carries no header that says so.
+PROMPT_BLOCKED = "foundry_prompt_blocked"
 
 
 def note_tokens(request: Request, payload: dict[str, Any], *, cached: bool = False) -> None:
@@ -200,6 +203,7 @@ async def replay(chunks: list[str]) -> AsyncIterator[str]:
 
 
 def prompt_blocked(
+    request: Request,
     outcome: FilterOutcome,
     headers: dict[str, str],
     *,
@@ -213,6 +217,7 @@ def prompt_blocked(
             outcome.content_filter_result(include_jailbreak=True),
             model_inference=model_inference,
         )
+    setattr(request.state, PROMPT_BLOCKED, True)
     for key, value in headers.items():
         response.headers[key] = value
     return response
