@@ -181,6 +181,27 @@ async def rate_limits(request: Request) -> Response:
     return await _managed(request, lambda state: state.rate_limits.snapshot(state.config.deployments))
 
 
+# The request log (app/request_log.py): what the console's Monitor pages read.
+
+
+@router.get("/management/requests", response_model=None)
+async def requests_read(request: Request) -> Response:
+    def read(state: AppState) -> dict[str, Any]:
+        limit = request.query_params.get("limit", "100")
+        if not limit.isdigit() or not 1 <= int(limit) <= state.requests.capacity:
+            raise ManagementError(
+                422, "InvalidQuery", f"'limit' must be a whole number from 1 to {state.requests.capacity}."
+            )
+        return state.requests.snapshot(int(limit), request.query_params.get("deployment"))
+
+    return await _managed(request, read)
+
+
+@router.delete("/management/requests", response_model=None)
+async def requests_clear(request: Request) -> Response:
+    return await _managed(request, lambda state: {"cleared": True, "cleared_requests": state.requests.clear()})
+
+
 # Fault rules: one runtime resource, replaced whole by PUT (app/faults.py).
 
 

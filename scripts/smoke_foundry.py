@@ -127,6 +127,64 @@ def smoke_management() -> None:
         require(len(deployments) == 3, f"expected 3 deployments, got {len(deployments)}")
 
 
+def smoke_tools_and_conversations() -> None:
+    """The v1 inputs decided without a model: a forced tool call, JSON output, a conversation, the project endpoint."""
+    tool = {"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object"}}}
+    with client() as http:
+        called = http.post(
+            "/api/projects/demo/openai/v1/chat/completions",
+            headers=API_HEADERS,
+            json={
+                "model": "gpt-nofilter",
+                "messages": [{"role": "user", "content": "weather?"}],
+                "tools": [tool],
+                "tool_choice": "required",
+            },
+        )
+        require(called.status_code == 200, f"expected a tool call, got {called.status_code}: {called.text}")
+        choice = called.json()["choices"][0]
+        require(choice["finish_reason"] == "tool_calls", f"expected finish_reason tool_calls, got {choice}")
+        require(choice["message"]["tool_calls"][0]["function"]["name"] == "get_weather", "expected get_weather")
+
+        conversation = http.post("/openai/v1/conversations", headers=API_HEADERS, json={})
+        require(conversation.status_code == 200, f"expected a conversation, got {conversation.status_code}")
+        conversation_id = conversation.json()["id"]
+        for turn in ("first", "second"):
+            answered = http.post(
+                "/openai/v1/responses",
+                headers=API_HEADERS,
+                json={"model": "gpt-nofilter", "conversation": conversation_id, "input": turn},
+            )
+            require(answered.status_code == 200, f"expected a response, got {answered.status_code}: {answered.text}")
+        items = http.get(f"/openai/v1/conversations/{conversation_id}/items", headers=API_HEADERS)
+        require(len(items.json()["data"]) == 4, f"expected 4 conversation items, got {items.text}")
+        structured = http.post(
+            "/openai/v1/responses",
+            headers=API_HEADERS,
+            json={"model": "gpt-nofilter", "input": "json", "text": {"format": {"type": "json_object"}}},
+        )
+        require(structured.json()["output_text"].startswith("{"), f"expected JSON output, got {structured.text}")
+
+
+def smoke_console_and_request_log() -> None:
+    with client() as http:
+        for name in ("", "console.css", "console.js"):
+            served = http.get(f"/foundry/console/{name}")
+            require(
+                served.status_code == 200, f"expected the console's {name or 'index.html'}, got {served.status_code}"
+            )
+        denied = http.get("/foundry/management/requests")
+        require(denied.status_code == 401, f"expected 401 without admin key, got {denied.status_code}")
+        log = http.get("/foundry/management/requests?limit=1000", headers=ADMIN_HEADERS)
+        require(log.status_code == 200, f"expected the request log, got {log.status_code}: {log.text}")
+        operations = {row["operation"] for row in log.json()["requests"]}
+        require(
+            operations >= {"chat.completions", "embeddings", "responses"},
+            f"expected every operation in the request log, got {sorted(operations)}",
+        )
+        require("gpt-demo" in log.json()["summary"], f"expected gpt-demo in the summary, got {log.json()['summary']}")
+
+
 def main() -> int:
     retry_call(check_health)
     smoke_root_hint()
@@ -138,6 +196,8 @@ def main() -> int:
     smoke_model_inference()
     smoke_streaming()
     smoke_management()
+    smoke_tools_and_conversations()
+    smoke_console_and_request_log()
 
     print("foundry core smoke passed")
     print("- root hint, health, startup reachable")
@@ -149,6 +209,8 @@ def main() -> int:
     print("- model-inference chat uses deployment identity")
     print("- SSE streaming with [DONE]")
     print("- management surface admin-gated")
+    print("- tool call, conversation, JSON output and the project endpoint OK")
+    print("- console served; request log lists chat, embeddings and responses")
     return 0
 
 

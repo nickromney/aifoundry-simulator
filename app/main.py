@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app import SERVICE_NAME, SERVICE_VERSION
@@ -19,6 +20,7 @@ from app.config import load_config
 from app.routes import content_safety_api, inference, language_api, management
 from app.state import AppState
 
+CONSOLE_DIR = Path(__file__).resolve().parent / "console"
 _PROJECT_V1 = re.compile(r"^/api/projects/[^/]+(/openai/v1(?:/.*)?)$")
 
 
@@ -68,6 +70,9 @@ def create_app(config_path: str | Path | None = None) -> FastAPI:
     application.include_router(content_safety_api.router)
     application.include_router(language_api.router)
     application.include_router(management.router)
+    # The operator console: static files, no build step, same origin as the
+    # management API it reads. It holds no secret; the page asks for the admin key.
+    application.mount("/foundry/console", StaticFiles(directory=CONSOLE_DIR, html=True), name="console")
 
     @application.get("/")
     async def root_hint() -> dict[str, object]:
@@ -96,7 +101,9 @@ def create_app(config_path: str | Path | None = None) -> FastAPI:
                 "content_safety_blocklists": "/contentsafety/text/blocklists?api-version=2024-09-01",
                 "language_pii": "/language/:analyze-text?api-version=2026-05-01",
                 "health": "/foundry/health",
+                "console": "/foundry/console/",
                 "management_status": "/foundry/management/status",
+                "management_requests": "/foundry/management/requests",
                 "management_faults": "/foundry/management/faults",
                 "management_reset": "/foundry/management/reset",
             },

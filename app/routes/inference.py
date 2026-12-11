@@ -14,6 +14,7 @@ Foundry exposes model deployments:
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
@@ -22,6 +23,7 @@ from fastapi.responses import JSONResponse
 from app import errors, pipeline, responses, wire
 from app.auth import authorize
 from app.config import Deployment
+from app.request_log import outcome_for
 from app.response_store import StoredResponse
 from app.state import AppState
 
@@ -30,6 +32,13 @@ v1_router = APIRouter(prefix="/openai/v1")
 models_router = APIRouter(prefix="/models")
 MODEL_INFERENCE_API_VERSIONS = {"2024-05-01-preview", "2025-04-01"}
 MODEL_ROUTER_AUTO = "auto"
+
+# What the request log calls each runner's work.
+_OPERATIONS = {
+    pipeline.run_chat_completion: "chat.completions",
+    pipeline.run_embeddings: "embeddings",
+    responses.run_responses: "responses",
+}
 
 
 def _state(request: Request) -> AppState:
@@ -122,27 +131,48 @@ async def _run(request: Request, deployment: Deployment, runner: Any, **options:
     """Run ``runner`` for ``deployment`` unless an operator fault rule fires first.
 
     Every inference route reaches its pipeline runner through here, after
-    authentication and deployment resolution, so fault rules and the
-    deployment's rate limits cover all three route families and never mask an
+    authentication and deployment resolution, so fault rules, the
+    deployment's rate limits and the request log cover all three route families and never mask an
     auth or routing error. A fault is decided first: an injected failure is
     not counted against the deployment's limits.
     """
     state = _state(request)
+    started = time.perf_counter()
+    response, injected = await _answer(state, request, deployment, runner, options)
+    state.requests.record(
+        deployment=deployment.name,
+        operation=_OPERATIONS[runner],
+        status=response.status_code,
+        outcome=outcome_for(
+            response.status_code, blocked=getattr(request.state, wire.PROMPT_BLOCKED, False), injected=injected
+        ),
+        duration_ms=(time.perf_counter() - started) * 1000,
+        total_tokens=getattr(request.state, wire.TOKENS_USED, 0),
+        cache=response.headers.get("x-semantic-cache"),
+        stream=response.media_type == "text/event-stream",
+    )
+    return response
+
+
+async def _answer(
+    state: AppState, request: Request, deployment: Deployment, runner: Any, options: dict[str, Any]
+) -> tuple[Response, bool]:
+    """The response for one request, and whether a fault rule produced it."""
     decision = state.faults.decide(deployment.name)
     if decision.latency_ms > 0:
         await asyncio.sleep(decision.latency_ms / 1000)
     if decision.fault is not None:
-        return errors.injected_fault(decision.fault)
+        return errors.injected_fault(decision.fault), True
     admission = state.rate_limits.admit(deployment)
     if admission is None:
-        return await runner(state, deployment, request, **options)
+        return await runner(state, deployment, request, **options), False
     if not admission.allowed:
-        return errors.rate_limit_exceeded(admission)
+        return errors.rate_limit_exceeded(admission), False
     response = await runner(state, deployment, request, **options)
     # The runner notes the tokens its answer reports; an error answer notes none.
     charged = state.rate_limits.charge(deployment, getattr(request.state, wire.TOKENS_USED, 0))
     response.headers.update(charged.headers())
-    return response
+    return response, False
 
 
 def _model_not_found(model: str) -> JSONResponse:

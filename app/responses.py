@@ -349,7 +349,7 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     headers = wire.base_headers()
     generation = await generate(state, deployment, messages, _ResponsesWire(validated, tool_call))
     if generation.blocked is not None:
-        return wire.prompt_blocked(generation.blocked, headers, responses=True)
+        return wire.prompt_blocked(request, generation.blocked, headers, responses=True)
     payload = generation.payload
     assert payload is not None
     wire.note_tokens(request, payload)

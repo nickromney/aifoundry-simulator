@@ -34,6 +34,7 @@ DEFAULT_MODULES = (
     "app.tools",
     "app.rate_limits",
     "app.response_store",
+    "app.request_log",
 )
 
 # Statuses mutmut reports that mean the suite noticed the mutant.

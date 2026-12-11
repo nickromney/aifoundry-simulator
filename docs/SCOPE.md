@@ -140,6 +140,21 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   but not request or response bodies, which the handlers validate
   themselves. The interactive `/docs` and `/redoc` pages are turned off
 
+- `GET` and `DELETE /foundry/management/requests`: a log of the newest 1,000
+  inference requests, each with its deployment, operation, status, outcome
+  (`ok`, `content_filter`, `rate_limited`, `fault`, `error`), reported tokens,
+  time taken and semantic-cache status, plus per-deployment totals. Prompts
+  and answers are never recorded. A request that stops before a deployment
+  is resolved (no key, unknown deployment) is not logged. Content Safety and
+  Language calls are not logged. In memory only; `reset` starts a new log
+- `GET /foundry/console/`: an operator console served by the simulator
+  itself as three static files, laid out like the Foundry portal (Home,
+  Build, Manage) with a separate group for simulator-only controls. It
+  reads and writes through the management API and asks for the admin key in
+  the page; it is not a copy of the Foundry portal and has no agents,
+  evaluations, fine-tuning or model catalogue
+  ([docs/CONSOLE.md](CONSOLE.md))
+
 `foundrysim inspect` composes existing read-only endpoints into a versioned JSON
 evidence envelope; partial failures produce exit 1. It is a non-atomic client
 observation, with no new HTTP surface or hosted-agent capability.

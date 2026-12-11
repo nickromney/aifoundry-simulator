@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Foundry simulator console</title>
+  <link rel="stylesheet" href="console.css">
+  <script src="console.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main" id="skip-link">Skip to content</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <span>Foundry simulator</span>
+      <span class="badge" title="A local simulator, not the Azure service">Simulator</span>
+    </div>
+    <div class="resource">Resource: <strong id="resource-name">…</strong></div>
+    <div class="topbar-actions">
+      <span id="connection" class="conn" data-state="unknown" role="status">Connecting…</span>
+      <label class="check"><input type="checkbox" id="auto-refresh" checked> Auto-refresh (5 s)</label>
+      <button type="button" id="refresh-now">Refresh</button>
+      <button type="button" id="forget-key" hidden>Forget admin key</button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <nav class="sidenav" aria-label="Console">
+      <ul>
+        <li><a href="#/home" data-nav="home">Home</a></li>
+      </ul>
+      <h2 id="nav-build">Build</h2>
+      <ul aria-labelledby="nav-build">
+        <li><a href="#/models" data-nav="models">Models</a></li>
+        <li><a href="#/guardrails" data-nav="guardrails">Guardrails</a></li>
+      </ul>
+      <h2 id="nav-manage">Manage</h2>
+      <ul aria-labelledby="nav-manage">
+        <li><a href="#/operations" data-nav="operations">Operations</a></li>
+        <li><a href="#/quota" data-nav="quota">Quota</a></li>
+      </ul>
+      <div class="sim-group">
+        <h2 id="nav-sim">Simulator <small>not part of Foundry</small></h2>
+        <ul aria-labelledby="nav-sim">
+          <li><a href="#/cache" data-nav="cache">Semantic cache</a></li>
+          <li><a href="#/faults" data-nav="faults">Faults</a></li>
+          <li><a href="#/reset" data-nav="reset">Reset</a></li>
+        </ul>
+      </div>
+    </nav>
+
+    <main id="main" tabindex="-1">
+      <p class="state loading">Loading the console…</p>
+      <noscript><p class="state error">The console needs JavaScript.</p></noscript>
+    </main>
+  </div>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>
