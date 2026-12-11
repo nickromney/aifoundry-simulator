@@ -37,6 +37,7 @@ RESOURCES: dict[str, tuple[str, Any, dict[str, Any], dict[str, Any]]] = {
             "dimensions": 256,
             "tokens_per_minute": 1000,
             "requests_per_minute": 6,
+            "request_window_seconds": 10,
             "sku": "DataZoneStandard",
             "model_version": "2025-04-14",
             "version_upgrade_option": "NoAutoUpgrade",
@@ -56,6 +57,7 @@ RESOURCES: dict[str, tuple[str, Any, dict[str, Any], dict[str, Any]]] = {
             "dimensions": 256,
             "tokens_per_minute": None,
             "requests_per_minute": None,
+            "request_window_seconds": 60,
             "sku": "GlobalStandard",
             "model_version": None,
             "version_upgrade_option": "OnceNewDefaultVersionAvailable",
@@ -70,12 +72,20 @@ RESOURCES: dict[str, tuple[str, Any, dict[str, Any], dict[str, Any]]] = {
             "prompt_shield": False,
             "blocklists": ["demo-blocklist"],
             "output_filter": False,
+            "output_categories": {"hate": "high", "self_harm": "off", "sexual": "low", "violence": "medium"},
+            "prompt_shield_blocking": False,
+            "output_blocklists": ["demo-blocklist"],
+            "annotate_blocklists": ["demo-blocklist"],
         },
         {
             "categories": {"hate": "medium", "self_harm": "medium", "sexual": "medium", "violence": "medium"},
             "prompt_shield": True,
             "blocklists": [],
             "output_filter": True,
+            "output_categories": {},
+            "prompt_shield_blocking": True,
+            "output_blocklists": [],
+            "annotate_blocklists": [],
         },
     ),
     "blocklist": (
@@ -172,6 +182,7 @@ def test_put_deployment_omitted_fields_take_config_defaults(client):
         "dimensions": 256,
         "tokens_per_minute": None,
         "requests_per_minute": None,
+        "request_window_seconds": 60,
         "sku": "GlobalStandard",
         "model_version": None,
         "version_upgrade_option": "OnceNewDefaultVersionAvailable",
@@ -321,6 +332,12 @@ def test_blocklist_item_blocks_prompts_on_a_filter_that_uses_it(client):
 
     assert client.post(path, json=chat_body("tell me about falcon"), headers=API_HEADERS).status_code == 400
     assert client.delete(f"{M}/blocklists/birds", headers=ADMIN_HEADERS).status_code == 409
+    # A list used only to filter completions, or only to annotate, is still in use.
+    for key in ("output_blocklists", "annotate_blocklists"):
+        moved = {**current, "blocklists": [n for n in current["blocklists"] if n != "birds"], key: ["birds"]}
+        assert client.put(f"{M}/content-filters/default", json=moved, headers=ADMIN_HEADERS).status_code == 200
+        refused = client.delete(f"{M}/blocklists/birds", headers=ADMIN_HEADERS)
+        assert refused.status_code == 409 and "default" in refused.json()["error"]["message"]
 
 
 @pytest.mark.contract("MGMT-BLOCKLIST-WRITE")

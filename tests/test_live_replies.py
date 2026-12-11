@@ -1,0 +1,195 @@
+"""The Responses API's shape, held to replies recorded from a live deployment.
+
+tests/fixtures/live_responses.json holds gpt-6.1-terra's replies of 11
+December 2026 (docs/LIVE-CAPTURE.md says how they were made). Each request is
+sent to the simulator and the two answers must have the same status, the same
+events and the same fields, apart from the gaps listed here. Headers are not
+compared, and the recorded refusals of unsupported parameters are kept but not
+replayed: docs/LIVE-COMPARISON-2026-12-11.md lists how those differ. They came through
+a gateway and a Foundry project's endpoint, so some gaps may be the project's.
+"""
+
+from __future__ import annotations
+
+import json
+from itertools import groupby
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.conftest import ADMIN_HEADERS, API_HEADERS, base_config
+
+LIVE: dict[str, Any] = json.loads((Path(__file__).parent / "fixtures" / "live_responses.json").read_text())
+
+# Paths are written as in a response body; an event's ``response``, ``item`` and
+# ``part`` are read as the response, an output item and a content part. A path
+# covers the fields under it.
+NOT_SIMULATED = {
+    # Live only, or sent back only when the request names it (service_tier).
+    *(
+        f".{name}"
+        for name in (
+            "access_programs agent_reference background frequency_penalty max_tool_calls moderation"
+            " presence_penalty prompt_cache_key prompt_cache_retention safety_identifier service_tier"
+            " tool_usage top_logprobs user"
+        ).split()
+    ),
+    ".output.response_id",
+    ".output.encrypted_content",
+    ".output.phase",
+    ".output.content.logprobs",
+    ".obfuscation",
+    ".usage.input_tokens_details.cache_write_tokens",
+    ".text.verbosity",
+    ".content_filters.content_filter_raw",
+    ".content_filters.content_filter_offsets",
+    ".error.content_filters.content_filter_offsets",
+    # A blocked prompt is never answered, so only a served response has these.
+    ".content_filters.content_filter_results.protected_material_text",
+    ".content_filters.content_filter_results.protected_material_code",
+    ".error.request_id",
+    ".error.additionalInfo.request_id",
+}
+# A project's JSON reply leaves these out; its stream and the account endpoint's reply send them, as the simulator does.
+STREAM_ONLY = {".store", ".previous_response_id", ".completed_at"}
+# Only the simulator sends these.
+SIMULATOR_ONLY = {
+    *STREAM_ONLY,
+    ".output_text",
+    ".conversation",
+    ".name",  # on function_call_arguments.done, where the OpenAI client declares it
+    *(
+        f"{where}.content_filters.content_filter_results.{name}"
+        for where in ("", ".error")
+        for name in ("indirect_attack",)
+    ),
+}
+# The caller's own JSON, sent back with defaults filled in, and reasoning, compared on its own.
+NOT_COMPARED = {".tools", ".text.format.schema", ".text.format.strict", ".reasoning"}
+EVENT_PARTS = {".response": "", ".item": ".output", ".part": ".output.content"}
+
+
+COMPARED = ["default", "low", "incomplete", "partial", "schema", "tool", "unstored", "jailbreak"]
+STREAMED = ["stream", "stream-incomplete", "tool-stream", "jailbreak-stream"]
+
+
+def fields(value: Any, path: str = "") -> set[str]:
+    """Every field path in a JSON value, as a response body would spell it."""
+    if isinstance(value, list):
+        return set().union(*(fields(item, path) for item in value))
+    if not isinstance(value, dict):
+        return set()
+    found: set[str] = set()
+    for key, item in value.items():
+        child = EVENT_PARTS.get(f".{key}", f".{key}") if not path else f"{path}.{key}"
+        found |= {child} | fields(item, child)
+    return found
+
+
+def without(paths: set[str], dropped: set[str]) -> set[str]:
+    """``paths`` less those at or under one in ``dropped``."""
+    return {path for path in paths if not any(path == d or path.startswith(f"{d}.") for d in dropped)}
+
+
+def same_shape(live: Any, ours: Any) -> None:
+    live_fields, our_fields = without(fields(live), NOT_COMPARED), without(fields(ours), NOT_COMPARED)
+    assert without(live_fields, NOT_SIMULATED) - our_fields == set(), "live fields the simulator lacks"
+    assert without(our_fields, SIMULATOR_ONLY) - live_fields == set(), "simulator fields the live reply lacks"
+
+
+def ask(client, name: str):
+    """Send a recorded request to the simulator, naming the effort the live model used by default."""
+    request = {**LIVE[name]["request"], "model": "gpt-demo"}
+    final = LIVE[name]["events"][-1]["response"] if "events" in LIVE[name] else LIVE[name]["body"]
+    if "reasoning" not in request and any(item["type"] == "reasoning" for item in final.get("output", [])):
+        request["reasoning"] = {"effort": final["reasoning"]["effort"]}
+    response = client.post("/openai/v1/responses", headers=API_HEADERS, json=request)
+    assert response.status_code == LIVE[name]["status"], response.text
+    return response
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+@pytest.mark.parametrize("name", COMPARED[:-1])
+def test_answers_have_the_live_shape(client, name):
+    live, ours = LIVE[name]["body"], ask(client, name).json()
+    assert ours["status"] == live["status"] and ours["incomplete_details"] == live["incomplete_details"]
+    assert [item["type"] for item in ours["output"]] == [item["type"] for item in live["output"]]
+    if "reasoning" in LIVE[name]["request"]:
+        assert ours["reasoning"] == live["reasoning"]
+    same_shape(live, ours)
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+@pytest.mark.parametrize("name", STREAMED)
+def test_streams_have_the_live_events(client, name):
+    live = LIVE[name]["events"]
+    ours = [json.loads(line[6:]) for line in ask(client, name).text.splitlines() if line.startswith("data: {")]
+    # The number of text pieces differs; everything else is event for event.
+    ours, live = ([next(same) for _, same in groupby(events, key=lambda e: e["type"])] for events in (ours, live))
+    assert [event["type"] for event in ours] == [event["type"] for event in live]
+    for mine, theirs in zip(ours, live, strict=True):
+        assert mine.get("output_index") == theirs.get("output_index")
+        same_shape(theirs, mine)
+
+
+def test_the_listed_gaps_are_real(client):
+    """Every listed path is in a recorded reply and not in the simulator's, or the other way round."""
+    # The two 429s need a limited deployment, so they are compared in their own test.
+    replayed = COMPARED + STREAMED + ["burst", "tokens"]
+    recorded = set().union(*(fields(LIVE[name].get("body", LIVE[name].get("events"))) for name in replayed))
+    ours: set[str] = set()
+    for name in COMPARED + STREAMED:
+        answer = ask(client, name)
+        if name in STREAMED:
+            ours |= fields([json.loads(line[6:]) for line in answer.text.splitlines() if line.startswith("data: {")])
+        else:
+            ours |= fields(answer.json())
+    assert {gap for gap in NOT_SIMULATED if not without(recorded, {gap}) < recorded} == set(), "never recorded"
+    assert {gap for gap in NOT_SIMULATED if not without(ours, {gap}) == ours} == set(), "now simulated"
+    assert {extra for extra in SIMULATOR_ONLY if not without(ours, {extra}) < ours} == set(), "never sent"
+    for extra in SIMULATOR_ONLY - STREAM_ONLY:
+        assert without(recorded, {extra}) == recorded, extra
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+def test_a_blocked_prompt_is_an_error_but_streams_a_refusal(client):
+    live, ours = LIVE["jailbreak"]["body"], ask(client, "jailbreak")
+    same_shape(live, ours.json())
+    assert "x-ms-error-code" not in ours.headers and "x-ms-error-code" not in LIVE["jailbreak"]["headers"]
+    for field in ("message", "type", "param", "code", "innererror"):
+        assert ours.json()["error"][field] == live["error"][field]
+
+    streamed = ask(client, "jailbreak-stream")
+    final, recorded = json.loads(streamed.text.split("data: ")[-1])["response"], LIVE["jailbreak-stream"]["events"][-1]
+    for field in ("status", "incomplete_details"):
+        assert final[field] == recorded["response"][field]
+    assert final["output_text"] == recorded["response"]["output"][0]["content"][0]["text"]
+    assert final["usage"]["total_tokens"] == recorded["response"]["usage"]["total_tokens"] == 0
+    assert final["content_filters"][0]["blocked"] is True
+    assert final["store"] is False
+    # It is logged as a block, not a success, and cannot be continued from.
+    log = client.get("/foundry/management/requests", headers=ADMIN_HEADERS).json()
+    assert "content_filter" in json.dumps(log)
+    chained = {"model": "gpt-demo", "input": "And?", "previous_response_id": final["id"]}
+    assert client.post("/openai/v1/responses", headers=API_HEADERS, json=chained).status_code == 400
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+@pytest.mark.parametrize(("name", "limit"), [("burst", "requests_per_minute"), ("tokens", "tokens_per_minute")])
+def test_a_spent_limit_is_refused_in_the_live_shape(make_client, name, limit):
+    config = base_config()
+    config["deployments"][0][limit] = 1
+    client = make_client(config)
+    body = {"model": "gpt-demo", "input": "Return pong."}
+    assert client.post("/openai/v1/responses", headers=API_HEADERS, json=body).status_code == 200
+    refused = client.post("/openai/v1/responses", headers=API_HEADERS, json=body)
+    live = LIVE[name]
+    assert refused.status_code == live["status"] == 429
+    same_shape(live["body"], refused.json())
+    for field in ("code", "type"):
+        assert refused.json()["error"][field] == live["body"]["error"][field]
+    kind = "request" if name == "burst" else "token"
+    for message in (refused.json()["error"]["message"], live["body"]["error"]["message"]):
+        assert f"exceeded {kind} rate limit" in message
+    assert int(refused.headers["retry-after"]) >= 1 and int(live["headers"]["retry-after"]) >= 1

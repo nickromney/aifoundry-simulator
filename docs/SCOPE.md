@@ -33,7 +33,9 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   sends callers to `/openai/v1`. The REST routes are kept here for gateways
   and clients that still call them
 - Auth via `api-key` header or `Authorization: Bearer`, Azure-shaped 401/404
-  error envelopes, `DeploymentNotFound`, `model_not_found`,
+  error envelopes, `DeploymentNotFound` (on deployment paths and, in the live
+  v1 body, for an unknown `model`), `model_not_found` (Model Inference and
+  `/openai/v1/models/{id}`),
   `MissingApiVersionParameter`
 - Content Safety service surface (2024-09-01 shapes): `text:analyze`,
   `text:shieldPrompt`, text blocklist CRUD and matching; keys in
@@ -53,8 +55,9 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   output-side filtering with `finish_reason: "content_filter"`. The
   `innererror` follows the dated `2024-10-21` reference; Azure's v1 reference
   no longer documents it, and what the live service sends is not verified
-- The Responses form of the same filtering: a blocked prompt is a 400 with
-  `code` and `message` only, and a served response carries Azure's
+- The Responses form of the same filtering: a blocked prompt is a 400
+  whose error carries the verdict in `content_filters`, or, when streaming, a 200
+  that streams a refusal and ends `incomplete`. A served response carries Azure's
   `content_filters` array (`source_type`, `blocked`,
   `content_filter_results`) for the prompt and the completion. The
   `content_filter_offsets` and `task_adherence` fields in Azure's schema are
@@ -86,12 +89,12 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   its retry loop against injected faults (`tests/test_openai_sdk.py`). Other
   SDKs (`azure-ai-inference`, `azure-ai-projects`, Semantic Kernel,
   LangChain) are not tested
-- Per-deployment rate limits (`tokens_per_minute`, `requests_per_minute`):
-  429 with `Retry-After` and `x-ratelimit-*` headers (limit, remaining and
-  reset) once a deployment's
-  60-second window is spent. The status, headers and `Retry-After` are the
+- Per-deployment rate limits (`tokens_per_minute`, `requests_per_minute`,
+  `request_window_seconds`): 429 with `Retry-After` and `x-ratelimit-*` headers
+  (limit, remaining, reset and renewal period) once a deployment's token or
+  request window is spent. The status, headers and `Retry-After` are the
   contract; admission is adapted (tokens are charged from reported usage
-  after the answer, one fixed window)
+  after the answer, fixed windows)
   ([RATE-LIMITS.md](RATE-LIMITS.md), [ADR 0004](adr/0004-deployment-rate-limits.md))
 - Operator fault rules on the inference routes (`/foundry/management/faults`):
   injected 429 with `Retry-After`, 500, 503 and added latency, selected by
@@ -128,8 +131,9 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   not when config or management resources are written: `blocklistNames` in a
   `text:analyze` body (404 `NotFound` for an unknown list), the deployment name
   in an `/openai/deployments/{name}/...` path (404 `DeploymentNotFound`, 400
-  for a deployment of the wrong kind), and `model` in `/openai/v1` and
-  `/models` bodies (404 `model_not_found`, 400 for the wrong kind). A
+  for a deployment of the wrong kind), `model` in `/openai/v1` bodies (404
+  `DeploymentNotFound`, as live), and `model` in `/models` bodies (404
+  `model_not_found`, 400 for the wrong kind). A
   deployment deleted at runtime therefore stops serving at once, with no
   other resource noticing
 - A Terraform/OpenTofu provider over those resources, built from this
@@ -179,6 +183,12 @@ observation, with no new HTTP surface or hosted-agent capability.
   list, add, read, delete) holds items that a request with `conversation`
   reads and appends to. The earlier turns are in the prompt, so `input_tokens`
   grows, but the echo still answers only the last message. In memory only
+- Reasoning effort (`reasoning.effort` on Responses, `reasoning_effort` on
+  chat). No model thinks: each effort spends a fixed number of reasoning
+  tokens before the answer, counted in usage and towards the output limit, and
+  a limit that reasoning uses up leaves no answer. Any deployment accepts it,
+  and none reasons unless asked, where a real reasoning model has its own
+  default ([MODEL-SERVING.md](MODEL-SERVING.md#reasoning))
 - `service_tier` (`auto`, `default`, `flex`, `priority`) is checked and
   reported back, with `auto` reported as `default`. Nothing is faster or slower
 - `model: "auto"` (Azure's model router) on the v1 chat and Responses routes
@@ -236,7 +246,8 @@ observation, with no new HTTP surface or hosted-agent capability.
 - Other Language `analyze-text` kinds, async `analyze-text/jobs`,
   conversation and document PII
 - Hosted tools (file search, code interpreter, web search, computer use, MCP),
-  multimodal Responses input, background jobs, compaction and reasoning items
+  multimodal Responses input, background jobs, compaction, reasoning
+  summaries and encrypted reasoning content
 - The Foundry Agent Service: agents, `agent_reference`, hosted agents,
   workflows and memory stores. The project endpoint serves only the v1 API
 - Files, batches, vector stores, evals, fine-tuning, realtime, and the

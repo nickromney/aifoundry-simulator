@@ -254,7 +254,11 @@ def test_v1_client_parses_tool_calls_structured_output_and_conversations(sdk):
     call = chat.choices[0].message.tool_calls[0]
     assert chat.choices[0].finish_reason == "tool_calls"
     assert (call.function.name, json.loads(call.function.arguments)) == ("get_weather", {"city": ""})
-    pieces = [c.choices[0].delta.tool_calls[0].function.arguments for c in chunks if c.choices[0].delta.tool_calls]
+    pieces = [
+        c.choices[0].delta.tool_calls[0].function.arguments
+        for c in chunks
+        if c.choices and c.choices[0].delta.tool_calls
+    ]
     assert json.loads("".join(pieces)) == {"city": ""}
     assert called.output[0].type == "function_call" and called.output[0].name == "get_weather"
     assert 'The tool returned: "sunny"' in answered.output_text

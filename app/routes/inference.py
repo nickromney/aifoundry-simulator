@@ -167,7 +167,10 @@ async def _answer(
     if admission is None:
         return await runner(state, deployment, request, **options), False
     if not admission.allowed:
-        return errors.rate_limit_exceeded(admission), False
+        surface = "responses" if runner is responses.run_responses else None
+        if surface is None and runner is pipeline.run_chat_completion and request.url.path.startswith("/openai/v1/"):
+            surface = "v1_chat"
+        return errors.rate_limit_exceeded(admission, surface=surface, model=deployment.name), False
     response = await runner(state, deployment, request, **options)
     # The runner notes the tokens its answer reports; an error answer notes none.
     charged = state.rate_limits.charge(deployment, getattr(request.state, wire.TOKENS_USED, 0))
@@ -248,7 +251,9 @@ async def _v1_dispatch(
         deployment = next((d for d in _state(request).config.deployments.values() if d.kind == "chat"), None)
         model = deployment.name if deployment is not None else model
     if deployment is None:
-        return _model_not_found(model)
+        if model_inference:
+            return _model_not_found(model)
+        return errors.v1_deployment_not_found(embeddings=kind == "embeddings")
     wrong_kind = _wrong_kind(deployment, kind)
     if wrong_kind is not None:
         return wrong_kind

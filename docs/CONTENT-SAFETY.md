@@ -183,10 +183,43 @@ none. Output-side trips keep HTTP 200 but empty the
 content and set `finish_reason: "content_filter"`; output-filtered
 responses are never stored in the semantic cache.
 
+A live guardrail sets each control for the prompt and the completion apart, and
+can annotate without blocking. Four optional fields do the same here; left out,
+a filter behaves as above:
+
+| Field | Default | Effect |
+| --- | --- | --- |
+| `output_categories` | `{}` | Level a category blocks completions at, where it differs from `categories` |
+| `prompt_shield_blocking` | `true` | `false` reports a jailbreak as `{"detected": true, "filtered": false}` and lets the prompt through |
+| `output_blocklists` | `[]` | Lists checked against the completion; a match filters it, as an output-side category trip does |
+| `annotate_blocklists` | `[]` | Lists checked against both; a match appears in `custom_blocklists` with `filtered: false` and blocks nothing |
+
+A category set to `off` still reports its severity, so it is the guardrail's
+annotate setting for that category. The live guardrail recorded on 11 December
+2026 annotated violence on prompts and blocked it at high on completions:
+
+```json
+{
+  "name": "recorded",
+  "categories": {"hate": "medium", "self_harm": "medium", "sexual": "high", "violence": "off"},
+  "output_categories": {"violence": "high"},
+  "blocklists": ["tmpcapture"],
+  "annotate_blocklists": ["tmpcapture"]
+}
+```
+
+Indirect attacks and protected material are never detected, so a guardrail's
+settings for them have nothing to act on. [LIVE-COMPARISON-2026-12-11.md](LIVE-COMPARISON-2026-12-11.md#third-recording-a-guardrail-and-a-blocklist)
+compares the two shapes.
+
 The Responses API reports the same verdicts in Azure's Responses shape. A
-blocked prompt is a 400 whose body is only
-`{"error": {"code": "content_filter", "message": ...}}`, with no `innererror`.
-A served response has a `content_filters` array with one entry for the prompt
+blocked prompt is a 400 with `code: "content_filter"`, `param: "prompt"`,
+`innererror.code: "ContentFiltered"` and the verdict in `error.content_filters`.
+With `"stream": true` it is a **200**: the stream carries one message, "I'm sorry,
+but I cannot assist with that request.", and ends with `response.incomplete` and
+`incomplete_details.reason: "content_filter"`, so a client that checks only the
+status misses the block. Both follow replies recorded from a live deployment
+([LIVE-CAPTURE.md](LIVE-CAPTURE.md)). A served response has a `content_filters` array with one entry for the prompt
 and, when the policy filters output, one for the completion:
 
 ```json

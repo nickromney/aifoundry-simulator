@@ -51,30 +51,63 @@ def deployment_not_found(deployment: str) -> JSONResponse:
     )
 
 
+V1_DEPLOYMENT_NOT_FOUND = (
+    "The API deployment for this resource does not exist. If you created the deployment within the last "
+    "5 minutes, please wait a moment and try again."
+)
+
+
+def v1_deployment_not_found(*, embeddings: bool = False) -> JSONResponse:
+    """The 404 a v1 route answered on 11 December 2026 for a ``model`` that names no deployment.
+
+    Chat and Responses add ``type``; embeddings did not. Neither sent x-ms-error-code.
+    """
+    error = {"code": "DeploymentNotFound", "message": V1_DEPLOYMENT_NOT_FOUND}
+    if not embeddings:
+        error = {"type": "invalid_request_error", **error}
+    return JSONResponse(status_code=404, content={"error": error})
+
+
 def unauthorized() -> JSONResponse:
+    # The wording a live /openai/v1 route returned on 11 December 2026 for a request with no credential.
     return azure_resource_error(
         401,
         "401",
         "Access denied due to invalid subscription key or wrong API endpoint. Make sure to provide a "
-        "valid key in the 'api-key' header (or 'Authorization: Bearer') for an active deployment.",
+        "valid key for an active subscription and use a correct regional API endpoint for your resource.",
     )
 
 
-def responses_content_filter_error() -> JSONResponse:
-    """The 400 the Responses API documents for a blocked prompt: code and message only.
+def responses_content_filter_error(content_filter_result: dict[str, Any]) -> JSONResponse:
+    """The 400 a live Responses API returned for a blocked prompt on 11 December 2026.
 
-    The verdict is not in the body; Azure's v1 error has no ``innererror``
+    Microsoft's docs show only ``code`` and ``message``
     (https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses).
+    The live body also had offsets and a request id, which are left out.
     """
     return JSONResponse(
         status_code=400,
         content={
             "error": {
+                "message": (
+                    "The response was filtered due to the prompt triggering Azure OpenAI’s content management "
+                    "policy. Please modify your prompt and retry. To learn more about our content filtering "
+                    "policies please read our documentation: https://go.microsoft.com/fwlink/?linkid=2198766"
+                ),
+                "type": "invalid_request_error",
+                "param": "prompt",
                 "code": "content_filter",
-                "message": "The response was filtered due to the prompt triggering content management policy.",
+                "content_filters": [
+                    {
+                        "blocked": True,
+                        "source_type": "prompt",
+                        "content_filter_raw": [],
+                        "content_filter_results": content_filter_result,
+                    }
+                ],
+                "innererror": {"code": "ContentFiltered"},
             }
         },
-        headers={"x-ms-error-code": "content_filter"},
     )
 
 
@@ -106,7 +139,8 @@ def content_filter_error(content_filter_result: dict[str, Any], *, model_inferen
                 "message": (
                     "The response was filtered due to the prompt triggering Azure OpenAI's content "
                     "management policy. Please modify your prompt and retry. To learn more about our "
-                    "content filtering policies please read our documentation."
+                    "content filtering policies please read our documentation: "
+                    "https://go.microsoft.com/fwlink/?linkid=2198766"
                 ),
                 "type": None,
                 "param": "prompt",
@@ -201,10 +235,52 @@ def injected_fault(fault: Any) -> JSONResponse:
     )
 
 
-def rate_limit_exceeded(admission: Any) -> JSONResponse:
-    """The 429 a deployment answers once its tokens-per-minute or requests-per-minute limit is spent."""
+def rate_limit_exceeded(admission: Any, *, surface: str | None = None, model: str = "") -> JSONResponse:
+    """The 429 a deployment answers once its tokens-per-minute or requests-per-minute limit is spent.
+
+    ``surface`` "responses" and "v1_chat" give the bodies a live Responses and
+    v1 chat completions route returned on 11 December 2026; neither sent
+    x-ms-error-code. Live embeddings and deployment-route refusals are not recorded.
+    """
     kind = "token" if admission.exceeded == "tokens" else "request"
     retry_after = admission.retry_after_seconds
+    if surface == "v1_chat":
+        return JSONResponse(
+            status_code=429,
+            content={
+                "error": {
+                    "message": f"Your requests to {model} for {model} have exceeded {kind} rate limit.",
+                    "type": "too_many_requests",
+                    "param": None,
+                    "code": "rate_limit_exceeded",
+                }
+            },
+            headers={
+                "Retry-After": str(retry_after),
+                "retry-after-ms": str(retry_after * 1000),
+                **admission.headers(),
+            },
+        )
+    if surface == "responses":
+        return JSONResponse(
+            status_code=429,
+            content={
+                "error": {
+                    "code": "rate_limit_exceeded",
+                    "message": (
+                        f"Model deployment rate limit exceeded. Your requests have exceeded {kind} rate limit. "
+                        f"Please retry after {retry_after} seconds."
+                    ),
+                    "type": "error",
+                    "additionalInfo": {"rate_limit_source": "rapi"},
+                }
+            },
+            headers={
+                "Retry-After": str(retry_after),
+                "retry-after-ms": str(retry_after * 1000),
+                **admission.headers(),
+            },
+        )
     return JSONResponse(
         status_code=429,
         content={

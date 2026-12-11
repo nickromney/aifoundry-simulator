@@ -168,6 +168,7 @@ def _validate_chat_body(
             "parallel_tool_calls",
             "presence_penalty",
             "frequency_penalty",
+            "reasoning_effort",
             "response_format",
             "seed",
             "service_tier",
@@ -280,6 +281,7 @@ class _ChatWire:
     tool_call: ToolCall | None = None
     response_format: dict[str, Any] | None = None
     service_tier: str | None = None
+    reasoning_effort: str | None = None
 
     def build(self, deployment: Deployment, messages: list[Any], prompt_text: str) -> dict[str, Any]:
         payload = engine.chat_completion_payload(
@@ -292,6 +294,7 @@ class _ChatWire:
             structured=tools.structured_text(
                 self.response_format, model=deployment.name, prompt=engine.last_user_message(messages)
             ),
+            reasoning_effort=self.reasoning_effort,
         )
         if self.service_tier is not None:
             payload["service_tier"] = tools.served_tier(self.service_tier)
@@ -301,7 +304,7 @@ class _ChatWire:
         """The semantic-cache key part for the request options that change the answer.
 
         Built from the fields ``build`` reads, so an option cannot shape the
-        answer without also separating its cache entries. The two newer
+        answer without also separating its cache entries. The newer
         options appear only when set, which keeps older keys as they were.
         """
         options: dict[str, Any] = {"max_tokens": self.max_tokens, "stop": self.stop}
@@ -309,10 +312,17 @@ class _ChatWire:
             options["response_format"] = self.response_format
         if self.service_tier:
             options["service_tier"] = self.service_tier
+        if self.reasoning_effort:
+            options["reasoning_effort"] = self.reasoning_effort
         return json.dumps(options, sort_keys=True, separators=(",", ":"))
 
     def completion(self, payload: dict[str, Any]) -> str:
         return payload["choices"][0]["message"]["content"] or ""
+
+    def refuse(
+        self, deployment: Deployment, messages: list[Any], prompt_text: str, prompt: FilterOutcome
+    ) -> dict[str, Any] | None:
+        return None
 
     def apply_filters(self, payload: dict[str, Any], prompt: FilterOutcome, output: FilterOutcome | None) -> None:
         choice = payload["choices"][0]
@@ -320,7 +330,11 @@ class _ChatWire:
             if output.blocked:
                 choice["message"]["content"] = ""
                 choice["finish_reason"] = "content_filter"
-            choice["content_filter_results"] = output.content_filter_result(include_jailbreak=False)
+            # A live reply with no text and no call, cut short by reasoning, had nothing checked: {}.
+            empty = not choice["message"].get("content") and not choice["message"].get("tool_calls")
+            choice["content_filter_results"] = (
+                {} if empty and not output.blocked else output.content_filter_result(include_jailbreak=False)
+            )
         payload["prompt_filter_results"] = [
             {"prompt_index": 0, "content_filter_results": prompt.content_filter_result(include_jailbreak=True)}
         ]
@@ -360,6 +374,9 @@ async def run_chat_completion(
     service_tier = wire.parse_service_tier(body)
     if isinstance(service_tier, JSONResponse):
         return service_tier
+    reasoning_effort = wire.parse_reasoning_effort(body.get("reasoning_effort"), "reasoning_effort", chat=True)
+    if isinstance(reasoning_effort, JSONResponse):
+        return reasoning_effort
     tool_call = tools.decide_tool_call(declared, mode, forced, messages, triggers=state.config.simulation_triggers)
 
     chat = _ChatWire(
@@ -368,6 +385,7 @@ async def run_chat_completion(
         tool_call=tool_call,
         response_format=response_format,
         service_tier=service_tier,
+        reasoning_effort=reasoning_effort,
     )
     headers = wire.base_headers()
     generation = await generate(

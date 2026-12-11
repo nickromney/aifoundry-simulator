@@ -79,6 +79,7 @@ func TestAccCatalogue(t *testing.T) {
   latency_ms     = 5
   tokens_per_minute   = 1000
   requests_per_minute = 6
+  request_window_seconds = 10
   sku                    = "DataZoneStandard"
   model_version          = "2025-04-14"
   version_upgrade_option = "NoAutoUpgrade"
@@ -90,6 +91,10 @@ func TestAccCatalogue(t *testing.T) {
 `), `
   categories    = { violence = "low", sexual = "high" }
   prompt_shield = false
+  output_categories      = { violence = "high" }
+  prompt_shield_blocking = false
+  output_blocklists      = [foundrysim_blocklist.codenames.name]
+  annotate_blocklists    = [foundrysim_blocklist.codenames.name]
 `, `description = "Internal codenames"`)
 	cleared := catalogueConfig(suffix, "", "", "")
 
@@ -105,6 +110,7 @@ func TestAccCatalogue(t *testing.T) {
 					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "semantic_cache.score_threshold", "0.25"),
 					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "tokens_per_minute", "1000"),
 					checkServer(t, "deployments/chat-"+suffix, "requests_per_minute", json.Number("6")),
+					checkServer(t, "deployments/chat-"+suffix, "request_window_seconds", json.Number("10")),
 					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "sku", "DataZoneStandard"),
 					checkServer(t, "deployments/chat-"+suffix, "model_version", "2025-04-14"),
 					checkServer(t, "deployments/chat-"+suffix, "version_upgrade_option", "NoAutoUpgrade"),
@@ -115,6 +121,11 @@ func TestAccCatalogue(t *testing.T) {
 					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "categories.violence", "low"),
 					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "categories.hate", "medium"),
 					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "prompt_shield", "false"),
+					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "output_categories.violence", "high"),
+					resource.TestCheckNoResourceAttr("foundrysim_content_filter.strict", "output_categories.hate"),
+					checkServer(t, "content-filters/strict-"+suffix, "prompt_shield_blocking", false),
+					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "output_blocklists.0", "codenames-"+suffix),
+					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "annotate_blocklists.#", "1"),
 					resource.TestCheckResourceAttr("foundrysim_blocklist_item.falcon", "id", "codenames-"+suffix+"/falcon"),
 					resource.TestCheckResourceAttr("foundrysim_blocklist_item.pattern", "is_regex", "true"),
 				),
@@ -129,11 +140,16 @@ func TestAccCatalogue(t *testing.T) {
 					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "latency_ms", "0"),
 					resource.TestCheckNoResourceAttr("foundrysim_deployment.chat", "tokens_per_minute"),
 					checkServer(t, "deployments/chat-"+suffix, "requests_per_minute", nil),
+					checkServer(t, "deployments/chat-"+suffix, "request_window_seconds", json.Number("60")),
 					resource.TestCheckResourceAttr("foundrysim_deployment.chat", "sku", "GlobalStandard"),
 					resource.TestCheckNoResourceAttr("foundrysim_deployment.chat", "model_version"),
 					checkServer(t, "deployments/chat-"+suffix, "version_upgrade_option", "OnceNewDefaultVersionAvailable"),
 					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "categories.violence", "medium"),
 					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "prompt_shield", "true"),
+					resource.TestCheckNoResourceAttr("foundrysim_content_filter.strict", "output_categories.violence"),
+					checkServer(t, "content-filters/strict-"+suffix, "prompt_shield_blocking", true),
+					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "output_blocklists.#", "0"),
+					resource.TestCheckResourceAttr("foundrysim_content_filter.strict", "annotate_blocklists.#", "0"),
 					resource.TestCheckResourceAttr("foundrysim_blocklist.codenames", "description", ""),
 					checkServer(t, "deployments/chat-"+suffix, "content_filter", nil),
 				),

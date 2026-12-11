@@ -92,9 +92,11 @@ def test_chat_answers_from_a_tool_result_and_streams_a_call(client):
 
     stream = chat(client, tools=CHAT_TOOLS, tool_choice="required", stream=True)
     deltas = [chunk["choices"][0] for chunk in events(stream) if chunk["choices"]]
-    opening = deltas[1]["delta"]["tool_calls"][0]
+    # As live: the role, the call's id and its name arrive together.
+    assert deltas[0]["delta"]["role"] == "assistant" and deltas[0]["delta"]["content"] is None
+    opening = deltas[0]["delta"]["tool_calls"][0]
     assert opening["index"] == 0 and opening["function"] == {"name": "get_weather", "arguments": ""}
-    pieces = [d["delta"]["tool_calls"][0]["function"]["arguments"] for d in deltas[2:-1]]
+    pieces = [d["delta"]["tool_calls"][0]["function"]["arguments"] for d in deltas[1:-1]]
     assert json.loads("".join(pieces)) == {"city": "", "unit": "celsius", "days": 1}
     assert deltas[-1]["finish_reason"] == "tool_calls"
 
@@ -315,7 +317,8 @@ def test_service_tier_is_validated_and_reported(client):
     assert chat(client, service_tier="priority").json()["service_tier"] == "priority"
     assert respond(client, input="x", service_tier="flex").json()["service_tier"] == "flex"
     streamed = events(chat(client, "tiered stream", service_tier="priority", stream=True))
-    assert {chunk["service_tier"] for chunk in streamed} == {"priority"}
+    # The prompt's verdict comes first, in a chunk with no id or tier, as live.
+    assert {chunk.get("service_tier") for chunk in streamed if chunk["id"]} == {"priority"}
     assert chat(client, service_tier="turbo").status_code == 400
     assert respond(client, input="x", service_tier=1).status_code == 400
 
@@ -334,7 +337,7 @@ def test_model_auto_is_answered_by_the_first_chat_deployment(client, make_client
     document["semantic_cache"]["enabled"] = False
     empty = make_client(document)
     none = empty.post(f"{V1}/chat/completions", headers=API_HEADERS, json={"model": "auto", **chat_body("hi")})
-    assert none.status_code == 404 and none.json()["error"]["code"] == "model_not_found"
+    assert none.status_code == 404 and none.json()["error"]["code"] == "DeploymentNotFound"
 
 
 @pytest.mark.contract("V1-PROJECT-ENDPOINT")

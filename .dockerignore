@@ -16,3 +16,4 @@ docs
 tests
 scripts
 terraform-provider-foundrysim
+.run

@@ -10,7 +10,7 @@ read items.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from fastapi import Request, Response
@@ -49,7 +49,8 @@ def _text_of(content: Any, field: str, part_types: tuple[str, ...]) -> str | JSO
     return "".join(parts)
 
 
-Entry = tuple[dict[str, Any], dict[str, Any]]
+# An item and the chat message it stands for; None for a reasoning item, which stands for nothing.
+Entry = tuple[dict[str, Any], dict[str, Any] | None]
 
 
 def _input_entry(raw_item: Any, field: str) -> Entry | JSONResponse:  # noqa: C901 - one branch per item type
@@ -84,10 +85,16 @@ def _input_entry(raw_item: Any, field: str) -> Entry | JSONResponse:  # noqa: C9
             "status": "completed",
         }
         return item, {"role": "tool", "tool_call_id": call_id, "content": output}
+    if kind == "reasoning":
+        # A client that keeps its own history sends each answer's reasoning item back.
+        item_id = raw_item.get("id")
+        if not isinstance(item_id, str) or not item_id:
+            return errors.openai_error(400, f"'{field}' needs a string 'id'.", param=field)
+        return dict(raw_item), None
     if kind != "message":
         return errors.openai_error(
             400,
-            "Only message, function_call and function_call_output input items are supported by the simulator.",
+            "Only message, function_call, function_call_output and reasoning input items are supported by the simulator.",
             param=f"{field}.type",
             code="parameter_not_supported",
         )
@@ -123,9 +130,10 @@ def response_input_entries(raw_input: Any, field: str = "input") -> list[Entry] 
     return entries
 
 
-def _output_entry(payload: dict[str, Any]) -> Entry:
-    """A response's output as an entry, for the response it is chained to or the conversation it joins."""
-    item = payload["output"][0]
+def _output_entry(item: dict[str, Any]) -> Entry:
+    """An output item as an entry, for the response it is chained to or the conversation it joins."""
+    if item["type"] == "reasoning":
+        return item, None
     if item["type"] == "function_call":
         call = {
             "id": item["call_id"],
@@ -144,6 +152,7 @@ class _ResponsesRequest:
     tool_choice: wire.ToolChoice
     text_format: dict[str, Any] | None
     service_tier: str | None
+    reasoning_effort: str | None
     previous_response_id: str | None
     conversation: str | None
 
@@ -158,6 +167,7 @@ def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONRe
         "model",
         "parallel_tool_calls",
         "previous_response_id",
+        "reasoning",
         "service_tier",
         "stream",
         "store",
@@ -169,7 +179,7 @@ def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONRe
         "truncation",
     }
     for field in body:
-        # Everything not listed is refused by name: background, include, prompt and reasoning among them.
+        # Everything not listed is refused by name: background, include and prompt among them.
         if field not in supported:
             return wire.unsupported_parameter(field, body[field], model_inference=False)
     if "instructions" in body and not isinstance(body["instructions"], str):
@@ -207,6 +217,19 @@ def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONRe
     service_tier = wire.parse_service_tier(body)
     if isinstance(service_tier, JSONResponse):
         return service_tier
+    reasoning = body.get("reasoning")
+    if reasoning is None:
+        reasoning = {}
+    if not isinstance(reasoning, dict):
+        return wire.validation_error("'reasoning' must be an object.", "reasoning", model_inference=False)
+    for field, value in reasoning.items():
+        # summary, context and mode change what a real model returns; nothing here could honour
+        # them. The values every reply reports are taken, so a client can send them back.
+        if field != "effort" and value is not None and value != engine.REASONING_DEFAULTS.get(field):
+            return wire.unsupported_parameter(f"reasoning.{field}", value, model_inference=False)
+    reasoning_effort = wire.parse_reasoning_effort(reasoning.get("effort"), "reasoning.effort", chat=False)
+    if isinstance(reasoning_effort, JSONResponse):
+        return reasoning_effort
     previous = body.get("previous_response_id")
     if previous is not None and (not isinstance(previous, str) or not previous):
         return wire.validation_error(
@@ -230,6 +253,8 @@ def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONRe
     entries = response_input_entries(body.get("input"))
     if isinstance(entries, JSONResponse):
         return entries
+    if all(message is None for _, message in entries):
+        return errors.openai_error(400, "'input' needs an item other than reasoning.", param="input")
     return _ResponsesRequest(
         body=body,
         entries=entries,
@@ -237,6 +262,7 @@ def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONRe
         tool_choice=parsed_tools[1],
         text_format=text_format,
         service_tier=service_tier,
+        reasoning_effort=reasoning_effort,
         previous_response_id=previous,
         conversation=conversation,
     )
@@ -272,14 +298,33 @@ class _ResponsesWire:
             parallel_tool_calls=body.get("parallel_tool_calls", True),
             previous_response_id=request.previous_response_id,
             conversation=request.conversation,
+            reasoning_effort=request.reasoning_effort,
         )
         if request.service_tier is not None:
             payload["service_tier"] = tools.served_tier(request.service_tier)
         return payload
 
     def completion(self, payload: dict[str, Any]) -> str:
-        item = payload["output"][0]
-        return item["content"][0]["text"] if item["type"] == "message" else ""
+        return str(payload["output_text"])
+
+    def refuse(
+        self, deployment: Deployment, messages: list[Any], prompt_text: str, prompt: FilterOutcome
+    ) -> dict[str, Any] | None:
+        # Azure has already answered 200 and opened the stream when it checks the
+        # prompt, so a blocked one streams a refusal. Without streaming it is a 400.
+        if not self.request.body.get("stream", False):
+            return None
+        payload = replace(self, tool_call=None).build(deployment, messages, prompt_text)
+        engine.refuse_response(payload)
+        payload["store"] = False  # nothing about a blocked turn is kept
+        payload["content_filters"] = [
+            {
+                "source_type": "prompt",
+                "blocked": True,
+                "content_filter_results": prompt.content_filter_result(include_jailbreak=True),
+            }
+        ]
+        return payload
 
     def apply_filters(self, payload: dict[str, Any], prompt: FilterOutcome, output: FilterOutcome | None) -> None:
         # Azure's extension to the Responses object: one entry per checked text.
@@ -302,12 +347,19 @@ class _ResponsesWire:
             )
         # A filtered answer is an incomplete response.
         if output is not None and output.blocked:
-            payload["output"][0]["content"][0]["text"] = ""
+            # Only a message has text to block, and it is always the last item.
+            payload["output"][-1]["content"][0]["text"] = ""
             payload["output_text"] = ""
             payload["status"] = "incomplete"
             payload["completed_at"] = None
-            payload["output"][0]["status"] = "incomplete"
+            payload["output"][-1]["status"] = "incomplete"
             payload["incomplete_details"] = {"reason": "content_filter"}
+
+
+def _stream(payload: dict[str, Any], headers: dict[str, str]) -> StreamingResponse:
+    return StreamingResponse(
+        wire.replay(engine.response_sse_chunks(payload)), media_type="text/event-stream", headers=headers
+    )
 
 
 async def run_responses(state: AppState, deployment: Deployment, request: Request) -> Response:
@@ -337,7 +389,7 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
             return errors.conversation_not_found(validated.conversation)
         history = found
     input_items = [item for item, _ in validated.entries]
-    context = history + [message for _, message in validated.entries]
+    context = history + [message for _, message in validated.entries if message is not None]
     messages = list(context)
     if isinstance(body.get("instructions"), str):
         messages.insert(0, {"role": "system", "content": body["instructions"]})
@@ -349,19 +401,21 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     headers = wire.base_headers()
     generation = await generate(state, deployment, messages, _ResponsesWire(validated, tool_call))
     if generation.blocked is not None:
-        return wire.prompt_blocked(request, generation.blocked, headers, responses=True)
+        refusal = generation.payload
+        if refusal is None:
+            return wire.prompt_blocked(request, generation.blocked, headers, responses=True)
+        # Nothing is stored: the simulator keeps no record of a blocked turn.
+        setattr(request.state, wire.PROMPT_BLOCKED, True)
+        return _stream(refusal, headers)
     payload = generation.payload
     assert payload is not None
     wire.note_tokens(request, payload)
-    output_entry = _output_entry(payload)
+    output_entries = [_output_entry(item) for item in payload["output"]]
     if payload.get("store", True):
-        state.responses.put(payload, input_items, [*context, output_entry[1]])
+        said = [message for _, message in output_entries if message is not None]
+        state.responses.put(payload, input_items, [*context, *said])
     if validated.conversation is not None:
-        state.conversations.append(validated.conversation, [*validated.entries, output_entry])
+        state.conversations.append(validated.conversation, [*validated.entries, *output_entries])
     if stream:
-        return StreamingResponse(
-            wire.replay(engine.response_sse_chunks(payload)),
-            media_type="text/event-stream",
-            headers=headers,
-        )
+        return _stream(payload, headers)
     return JSONResponse(content=payload, headers=headers)

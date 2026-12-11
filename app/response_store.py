@@ -72,14 +72,15 @@ class ResponseStore:
             return len(self._responses)
 
 
+# The message is None for an item that says nothing to the model: reasoning.
+Entries = list[tuple[dict[str, Any], dict[str, Any] | None]]
+
+
 @dataclass
 class _Conversation:
     resource: dict[str, Any]
     # (item as listed, the chat message it stands for), oldest first.
-    entries: list[tuple[dict[str, Any], dict[str, Any]]] = field(default_factory=list)
-
-
-Entries = list[tuple[dict[str, Any], dict[str, Any]]]
+    entries: Entries = field(default_factory=list)
 
 
 def _copy(resource: dict[str, Any]) -> dict[str, Any]:
@@ -132,7 +133,7 @@ class ConversationStore:
         """The chat messages the items stand for, oldest first. The list is new; the messages are the stored ones."""
         with self._lock:
             found = self._conversations.get(conversation_id)
-            return None if found is None else [message for _, message in found.entries]
+            return None if found is None else [message for _, message in found.entries if message is not None]
 
     def append(self, conversation_id: str, entries: Entries) -> bool:
         with self._lock:

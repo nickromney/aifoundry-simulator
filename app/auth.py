@@ -256,9 +256,9 @@ def _authorize_principal(
     # Microsoft Learn's managed identity troubleshooting table lists a missing
     # role as "403 Forbidden or PermissionDenied" and documents no body:
     # https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/managed-identity
-    # Azure OpenAI is observed to answer 401 with code PermissionDenied and a
-    # message naming the missing data action; the simulator follows that wire
-    # behaviour. The status is a judgement call, not a documented contract.
+    # A live /openai/v1 route answered 401 with code PermissionDenied and this
+    # message on 11 December 2026, for chat completions and embeddings
+    # (tests/fixtures/live_v1.json); the simulator follows that wire behaviour.
     return AuthFailure(
         kind="role",
         code="PermissionDenied",

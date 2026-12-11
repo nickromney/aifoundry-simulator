@@ -131,6 +131,7 @@ def deployment_payload(deployment: Deployment) -> dict[str, Any]:
         "dimensions": deployment.dimensions,
         "tokens_per_minute": deployment.tokens_per_minute,
         "requests_per_minute": deployment.requests_per_minute,
+        "request_window_seconds": deployment.request_window_seconds,
         "sku": deployment.sku,
         "model_version": deployment.model_version,
         "version_upgrade_option": deployment.version_upgrade_option,
@@ -145,6 +146,10 @@ def content_filter_payload(policy: ContentFilterPolicy) -> dict[str, Any]:
         "prompt_shield": policy.prompt_shield,
         "blocklists": list(policy.blocklists),
         "output_filter": policy.output_filter,
+        "output_categories": dict(policy.output_categories),
+        "prompt_shield_blocking": policy.prompt_shield_blocking,
+        "output_blocklists": list(policy.output_blocklists),
+        "annotate_blocklists": list(policy.annotate_blocklists),
     }
 
 
@@ -322,6 +327,7 @@ KINDS: tuple[Kind, ...] = (
                 "dimensions",
                 "tokens_per_minute",
                 "requests_per_minute",
+                "request_window_seconds",
                 "sku",
                 "model_version",
                 "version_upgrade_option",
@@ -336,7 +342,18 @@ KINDS: tuple[Kind, ...] = (
     Kind(
         name="content_filter",
         path="content-filters/{name}",
-        fields=frozenset({"categories", "prompt_shield", "blocklists", "output_filter"}),
+        fields=frozenset(
+            {
+                "categories",
+                "prompt_shield",
+                "blocklists",
+                "output_filter",
+                "output_categories",
+                "prompt_shield_blocking",
+                "output_blocklists",
+                "annotate_blocklists",
+            }
+        ),
         load=_load_content_filter,
         store=_store_content_filter,
         remove=_remove_content_filter,

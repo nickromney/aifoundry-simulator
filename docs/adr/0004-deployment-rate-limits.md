@@ -29,7 +29,9 @@ testers rely on most.
 1. A deployment may declare `tokens_per_minute` and `requests_per_minute`.
    Both are optional, and a deployment with neither behaves as before.
 2. Limits are enforced on the inference routes after authentication and
-   deployment resolution, over one fixed 60-second window per deployment.
+   deployment resolution, over fixed windows per deployment: 60 seconds for
+   tokens, and 60 seconds or a shorter `request_window_seconds` for requests
+   (added 2026-12-11, after Azure listed a live deployment as renewing every 10).
 3. Requests are counted at admission. Tokens are charged from the answer's
    reported usage, after it is generated.
 4. A refused request gets 429 with `Retry-After`, `retry-after-ms` and the

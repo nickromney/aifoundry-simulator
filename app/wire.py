@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
-from app import errors, tools
+from app import engine, errors, tools
 from app.content_safety import FilterOutcome
 from app.tools import FunctionTool
 
@@ -191,6 +191,16 @@ def parse_service_tier(body: dict[str, Any]) -> str | None | JSONResponse:
     return tier
 
 
+def parse_reasoning_effort(value: Any, field: str, *, chat: bool) -> str | None | JSONResponse:
+    """Check a reasoning effort. Azure accepts ``max`` on the Responses API only."""
+    if value is None:
+        return None
+    allowed = [effort for effort in engine.REASONING_TOKENS if not (chat and effort == "max")]
+    if not isinstance(value, str) or value not in allowed:
+        return validation_error(f"'{field}' must be one of {', '.join(allowed)}.", field, model_inference=False)
+    return value
+
+
 async def replay(chunks: list[str]) -> AsyncIterator[str]:
     """Send already-rendered SSE events, one write per event.
 
@@ -211,7 +221,7 @@ def prompt_blocked(
     responses: bool = False,
 ) -> Response:
     if responses:
-        response = errors.responses_content_filter_error()
+        response = errors.responses_content_filter_error(outcome.content_filter_result(include_jailbreak=True))
     else:
         response = errors.content_filter_error(
             outcome.content_filter_result(include_jailbreak=True),

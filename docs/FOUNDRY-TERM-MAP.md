@@ -22,11 +22,11 @@ same service here.
 | Foundry v1 API (`/openai/v1/...`) | v1_router | model in body routes to a deployment; no api-version required |
 | Azure AI Model Inference (`/models/...`) | models_router | the route non-OpenAI models use in Foundry |
 | Responses API | `POST /openai/v1/responses` plus retrieve/input-items/delete/cancel routes | text-only sync and SSE streaming, function tools, `previous_response_id`; stored state is process-local and hosted tools and agents are rejected |
-| Responsible AI (RAI) policy / content filter | `content_filters[]` entry | severity thresholds low/medium/high/off per category |
+| Responsible AI (RAI) policy / content filter (guardrail) | `content_filters[]` entry | severity thresholds low/medium/high/off per category, `output_categories` where the completion differs; `off` reports and never blocks, as annotate does |
 | Content filter categories | `hate`, `self_harm`, `sexual`, `violence` | annotation keys lowercase, Content Safety API names TitleCase, as in Azure |
-| Prompt Shields (jailbreak / indirect attack) | `prompt_shield` toggle + `text:shieldPrompt` | pattern heuristics + `[simulate:jailbreak]` |
+| Prompt Shields (jailbreak / indirect attack) | `prompt_shield` toggle, `prompt_shield_blocking: false` to annotate, + `text:shieldPrompt` | pattern heuristics + `[simulate:jailbreak]`; indirect attacks are never detected |
 | Azure AI Content Safety service | `/contentsafety/*` routes | text surfaces only |
-| Content Safety blocklists | `blocklists[]` config + runtime CRUD | exact and regex items |
+| Content Safety blocklists | `blocklists[]` config + runtime CRUD; a filter's `blocklists` (prompt), `output_blocklists` (completion) and `annotate_blocklists` (both, never blocking) | exact and regex items |
 | Severity levels (0-7 / FourSeverityLevels) | same numbers | lexicon verdicts emit 2/4/6; triggers can emit any |
 | Annotations (`prompt_filter_results`, `content_filter_results`) | attached by the wire formats in `app/pipeline.py` and `app/responses.py` when a filter policy applies | absent when `content_filter: null`, like a policy-removed deployment |
 | Embeddings deployment | `kind: "embeddings"` deployment | feature-hash vectors, `dimensions` + `encoding_format: base64` supported |

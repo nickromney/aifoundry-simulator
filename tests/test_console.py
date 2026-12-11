@@ -22,6 +22,8 @@ def test_the_console_is_served_from_three_local_files(client):
         assert served.status_code == 200, name
         assert served.headers["content-type"].startswith(media_type), name
         assert served.text == (CONSOLE / name).read_text()
+        # Rechecked on every load, so a restarted simulator never shows an old page.
+        assert served.headers["cache-control"] == "no-cache", name
     # Anonymous, like the health probe: the page holds nothing until a key is typed into it.
     assert client.get("/foundry/console/missing.js").status_code == 404
     assert client.get("/").json()["entrypoints"]["console"] == "/foundry/console/"
