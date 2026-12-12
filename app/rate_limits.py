@@ -14,15 +14,15 @@ The model is deliberately simple (docs/RATE-LIMITS.md, ADR 0004):
   than a window's worth (``requests_per_minute``, or its share of
   ``request_window_seconds``) are owed;
 - tokens have a fixed 60-second window per deployment, opened by the first
-  request after the previous one ended, and a request is admitted while it
-  has at least one token left;
-- the tokens the answer reports in ``usage`` are charged after it is
-  generated, so the request that crosses the token limit succeeds and the next
-  one is refused. A semantic-cache hit is charged no tokens.
+  request after the previous one ended;
+- a request is charged when it arrives, for the caller's estimate of its
+  prompt (``app.wire.arrival_tokens``), as a live deployment charged it. One
+  whose estimate is more than the window has left is refused before it runs,
+  and so is any request once nothing is left. What the answer then reports in
+  ``usage`` is not charged. A semantic-cache hit is given its estimate back.
 
-Azure instead estimates a request's tokens when it arrives, so exact admission
-differs. What a client or a gateway
-keys on is the same: 429, ``Retry-After``, and the ``x-ratelimit-*`` headers.
+What a client or a gateway keys on is 429, ``Retry-After``, and the
+``x-ratelimit-*`` headers.
 """
 
 from __future__ import annotations
@@ -161,38 +161,45 @@ class RateLimiter:
             retry_requests_seconds=max(1, _whole((owed + 1) * interval - deployment.request_window_seconds)),
         )
 
-    def admit(self, deployment: Deployment) -> Admission | None:
-        """Count one request against ``deployment``, or refuse it. None when it has no limits."""
+    def admit(self, deployment: Deployment, tokens: int = 0) -> Admission | None:
+        """Count one request and its ``tokens`` against ``deployment``, or refuse it. None when it has no limits."""
         if deployment.tokens_per_minute is None and deployment.requests_per_minute is None:
             return None
         now = self.clock()
         with self._lock:
             owed = self._owed(deployment, now)
-            tokens = _open(self._tokens, deployment.name, WINDOW_SECONDS, now)
-            found = self._admission(deployment, owed, tokens, now)
-            no_requests, no_tokens = found.remaining_requests == 0, found.remaining_tokens == 0
+            window = _open(self._tokens, deployment.name, WINDOW_SECONDS, now)
+            found = self._admission(deployment, owed, window, now)
+            no_requests = found.remaining_requests == 0
+            # Nothing left, or less than this request is estimated to need.
+            no_tokens = found.remaining_tokens is not None and found.remaining_tokens < max(1, tokens)
+            # A refusal by the token limit reports nothing left, as live did.
+            by_tokens = replace(found, exceeded="tokens", remaining_tokens=0)
             # Refused by the request limit, live counted the refused request in what it reported.
-            by_requests = replace(self._admission(deployment, owed + 1, tokens, now), exceeded="requests")
+            by_requests = replace(self._admission(deployment, owed + 1, window, now), exceeded="requests")
             by_requests = replace(by_requests, retry_requests_seconds=found.retry_requests_seconds)
             if no_requests and no_tokens:
                 # Both are spent: name the one that keeps the caller waiting longer.
                 later = found.reset_tokens_seconds > found.retry_requests_seconds
-                return replace(found, exceeded="tokens") if later else by_requests
+                return by_tokens if later else by_requests
             if no_requests:
                 return by_requests
             if no_tokens:
-                return replace(found, exceeded="tokens")
+                return by_tokens
             if found.limit_requests is not None:
                 self._requests[deployment.name] = _Owed(owed + 1, now)
-            return self._admission(deployment, owed + 1, tokens, now)
+            window.used += max(0, tokens)
+            return self._admission(deployment, owed + 1, window, now)
 
-    def charge(self, deployment: Deployment, tokens: int) -> Admission:
-        """Add an admitted request's tokens to its window and report what is left."""
+    def settle(self, deployment: Deployment, refund: int = 0) -> Admission:
+        """What is left once an admitted request is answered, after giving ``refund`` tokens back."""
         now = self.clock()
         with self._lock:
-            # A window dropped while the request ran is not brought back: charge nothing.
-            spent = self._tokens.get(deployment.name) or _Window(started=now)
-            spent.used += max(0, tokens)
+            # A window dropped or ended while the request ran is not brought back: nothing is refunded to it.
+            spent = self._tokens.get(deployment.name)
+            if spent is None or now - spent.started >= WINDOW_SECONDS:
+                spent = _Window(started=now)
+            spent.used = max(0, spent.used - refund)
             return self._admission(deployment, self._owed(deployment, now), spent, now)
 
     def snapshot(self, deployments: dict[str, Deployment]) -> dict[str, Any]:

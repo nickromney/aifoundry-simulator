@@ -249,11 +249,27 @@ def test_no_refusal_names_a_served_model(client, name):
 
 
 @pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
-def test_an_embeddings_answer_carries_only_the_live_rate_headers(make_client):
+def test_embeddings_answers_carry_only_the_live_rate_headers_with_the_live_charge(make_client):
     client = limited(make_client)
-    answered, live = ask(client, "embeddings"), LIVE["embeddings"]["headers"]
-    ours = {name: value for name, value in answered.headers.items() if name.startswith("x-ratelimit")}
-    assert ours == {name: value for name, value in live.items() if name.startswith("x-ratelimit")}
+    client.app.state.foundry.rate_limits.clock = lambda: 1000.0 + 10 * requests_sent[0]
+    requests_sent = [0]
+    # Three requests in one minute, ten seconds apart: one token, then two and two.
+    for name in EMBEDDINGS:
+        answered, live = ask(client, name), LIVE[name]["headers"]
+        requests_sent[0] += 1
+        ours = {header: value for header, value in answered.headers.items() if header.startswith("x-ratelimit")}
+        assert ours == {header: value for header, value in live.items() if header.startswith("x-ratelimit")}, name
+
+
+@pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
+@pytest.mark.parametrize("name", [*CHATS[:-1], *CHAT_STREAMS[:-1]])
+def test_a_chat_request_is_charged_what_live_charged_it(make_client, name):
+    """Each was the first of its minute: a quarter of the prompt's characters and 8 more, whatever the answer was."""
+    live = LIVE[name]["headers"]
+    assert live["x-ratelimit-remaining-requests"] == "9"
+    assert (
+        ask(limited(make_client), name).headers["x-ratelimit-remaining-tokens"] == live["x-ratelimit-remaining-tokens"]
+    )
 
 
 def test_the_listed_gaps_are_real(client):

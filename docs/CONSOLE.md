@@ -68,8 +68,8 @@ route's runner leaves one record:
 
 - `outcome` is `ok`, `content_filter` (the prompt filter refused it),
   `rate_limited`, `fault` (a fault rule answered) or `error`.
-- `total_tokens` is what the answer was charged: 0 for a semantic-cache hit
-  and for anything refused.
+- `total_tokens` is what the answer's `usage` reports: 0 for a semantic-cache
+  hit and for anything refused. It is not what the rate limit was charged.
 - `duration_ms` is the time to build the response, including simulated
   latency. A streamed answer is already rendered when it starts, so this
   does not include the time a client takes to read it.

@@ -146,8 +146,9 @@ rules. The Model Inference route (`/models/chat/completions`) has none either.
   empty), so the message is `output[1]`, not `output[0]`. Streaming opens and
   closes that item before the message's events, as a live stream does.
 - The tokens are in `output_tokens` and `output_tokens_details.reasoning_tokens`
-  (chat: `completion_tokens` and `completion_tokens_details`), and a deployment's
-  rate limit is charged for them.
+  (chat: `completion_tokens` and `completion_tokens_details`). A deployment's
+  rate limit is not charged for them: like Azure's, it charges an estimate of the
+  prompt when the request arrives ([RATE-LIMITS.md](RATE-LIMITS.md)).
 - They count towards `max_output_tokens` or `max_completion_tokens`. If they use
   all of it there is no answer: Responses returns 200 `incomplete` with only the
   reasoning item, and chat returns empty content with `finish_reason: "length"`.

@@ -115,6 +115,8 @@ Changed to match:
 | `reasoning.summary: "auto"` | Accepted and reported as `detailed`; the summary was empty for a short prompt | Refused by name |
 | Reasoning when no effort is sent | Default `medium`; easy prompts spent nothing | None |
 | `Retry-After` for the request limit | Seconds until one request is given back (6, at 10 a minute) | Seconds until the window ends |
+| Request that would exceed the token limit | Refused before it runs, on the estimate, with `x-ratelimit-remaining-tokens: 0` | Answered; the next one is refused |
+| What a request costs its token limit | A quarter of the prompt's characters, on arrival; nothing for tools, a schema or the answer | The `usage` total, after the answer |
 
 | `x-ms-served-model` | On every 200, never on a refusal: the model and its version | Not sent |
 | Fields the request left out | `temperature: 1`, `top_p: 0.98`, `service_tier: "default"`, `text.verbosity: "medium"`, `background: false`, `top_logprobs: 0`, `tool_choice: "auto"` with or without tools | `null` for the first two, `tool_choice: "none"` without tools, the rest left out |
@@ -150,7 +152,6 @@ Still different:
 
 | Case | Live | Simulator |
 | --- | --- | --- |
-| Request that would exceed the token limit | Refused before it runs, on the estimate | Answered; the next one is refused |
 | `Retry-After` and `x-ratelimit-reset-tokens` for the token limit | 30 and 0 | Both the seconds until the token window ends |
 | Effort `max` | 400 `invalid_payload`, though the same endpoint lists `max` as supported | Accepted (see below) |
 | An effort nobody knows (`huge`) | 400 `invalid_payload`, from the project endpoint's own check | 400 with the same `type` and `param`, no code, the simulator's wording |
@@ -191,6 +192,8 @@ Changed to match:
 | `max_tokens` on chat | 400 `unsupported_parameter`, pointing at `max_completion_tokens` | Accepted |
 | `temperature` other than 1 on chat | 400 `unsupported_value` | Accepted |
 | Effort `minimal` on chat | 400 `unsupported_value`, listing `none` to `xhigh` | Accepted |
+| What a chat request costs its token limit | A quarter of the prompt's characters and 8 more, on arrival | The `usage` total, after the answer |
+| What an embeddings request costs | A quarter of its input's characters: 1, then 2 and 2 | The `usage` total |
 | Function tools with a reasoning effort on chat | 400, `param: reasoning_effort`: use Responses or effort `none` | Answered |
 | 429 headers on chat | `x-ratelimit-remaining-requests: -1`, `reset-requests` 65, `Retry-After` 6 | Remaining 0, reset and `Retry-After` the window's end |
 | Embeddings rate headers | Token limit and remaining only | All the request and token headers, when limited |
@@ -283,8 +286,8 @@ temporary change to the resource or the gateway.
    60 seconds.
 3. Done: record live replies and hold the simulator to them in tests, for
    Responses, chat completions, embeddings and the v1 errors.
-4. Decide whether token limits should refuse on an estimate, as Azure does. That
-   reverses a choice in [ADR 0004](adr/0004-deployment-rate-limits.md).
+4. Done: token limits charge and refuse on an estimate, as Azure does.
+   [ADR 0004](adr/0004-deployment-rate-limits.md) is amended.
 5. Console: show the Responses endpoint and use it in the playground with
    instructions and reasoning effort; split input and output tokens; list
    guardrail controls by risk, intervention point and action; rename Quota or add

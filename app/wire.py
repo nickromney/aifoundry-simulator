@@ -35,6 +35,39 @@ def note_tokens(request: Request, payload: dict[str, Any], *, cached: bool = Fal
     setattr(request.state, TOKENS_USED, 0 if cached else int(payload["usage"]["total_tokens"]))
 
 
+# What a live chat request was charged on top of its text; Responses and embeddings were charged none.
+CHAT_ARRIVAL_TOKENS = 8
+
+
+def _characters(value: Any) -> int:
+    """The characters of prompt text in a request field: strings, lists of them, and messages' or parts' text."""
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, list):
+        return sum(_characters(item) for item in value)
+    if isinstance(value, dict):
+        return sum(_characters(value.get(field)) for field in ("content", "text", "output"))
+    return 0
+
+
+async def arrival_tokens(request: Request) -> int:
+    """Azure's estimate of a request's tokens when it arrives, which is what its rate limit is charged.
+
+    A live deployment charged a quarter of the prompt's characters, rounded
+    down, whatever the model later counted: nothing for tools, a schema, the
+    output limit or the answer. Chat was charged 8 more. A body that cannot
+    be read is charged nothing; its runner refuses it.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return 0
+    if not isinstance(body, dict):
+        return 0
+    characters = sum(_characters(body.get(field)) for field in ("input", "messages", "instructions"))
+    return characters // 4 + (CHAT_ARRIVAL_TOKENS if "messages" in body else 0)
+
+
 def base_headers() -> dict[str, str]:
     return {"x-request-id": uuid.uuid4().hex, "x-ms-region": REGION_HEADER_VALUE}
 

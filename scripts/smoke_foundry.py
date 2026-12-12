@@ -256,6 +256,33 @@ def smoke_request_limit() -> None:
             http.delete(path, headers=ADMIN_HEADERS)
 
 
+def smoke_token_limit() -> None:
+    """A request is charged an estimate of its prompt when it arrives, and one that does not fit is refused unrun."""
+    path = "/foundry/management/deployments/smoke-tokens"
+    limited = {"model": "gpt-4o-mini", "content_filter": None, "tokens_per_minute": 100}
+    with client() as http:
+        created = http.put(path, headers=ADMIN_HEADERS, json=limited)
+        require(created.status_code in (200, 201), f"expected a deployment, got {created.status_code}: {created.text}")
+        try:
+
+            def ask(text):
+                body = {"model": "smoke-tokens", "messages": [{"role": "user", "content": text}]}
+                return http.post("/openai/v1/chat/completions", headers=API_HEADERS, json=body)
+
+            # Twelve characters are three tokens, and chat is charged eight more.
+            first = ask("twelve chars")
+            found = (first.status_code, first.headers["x-ratelimit-remaining-tokens"])
+            require(found == (200, "89"), f"expected an answer with 89 tokens left, got {found}")
+            too_big = ask("x" * 400)
+            found = (too_big.status_code, too_big.headers["x-ratelimit-remaining-tokens"])
+            require(found == (429, "0"), f"expected a 429 reporting 0 tokens left, got {found}")
+            after = ask("twelve chars")
+            found = (after.status_code, after.headers["x-ratelimit-remaining-tokens"])
+            require(found == (200, "78"), f"expected the refusal to cost nothing, got {found}")
+        finally:
+            http.delete(path, headers=ADMIN_HEADERS)
+
+
 def main() -> int:
     retry_call(check_health)
     smoke_root_hint()
@@ -271,6 +298,7 @@ def main() -> int:
     smoke_console_and_request_log()
     smoke_reasoning_model()
     smoke_request_limit()
+    smoke_token_limit()
 
     print("foundry core smoke passed")
     print("- root hint, health, startup reachable")

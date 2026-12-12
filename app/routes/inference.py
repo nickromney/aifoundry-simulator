@@ -167,7 +167,9 @@ async def _answer(
         await asyncio.sleep(decision.latency_ms / 1000)
     if decision.fault is not None:
         return errors.injected_fault(decision.fault), True
-    admission = state.rate_limits.admit(deployment)
+    # Only a token limit needs the estimate, so only then is the body read here as well.
+    estimate = await wire.arrival_tokens(request) if deployment.tokens_per_minute is not None else 0
+    admission = state.rate_limits.admit(deployment, estimate)
     if admission is None:
         return await runner(state, deployment, request, **options), False
     if not admission.allowed:
@@ -176,8 +178,9 @@ async def _answer(
             surface = "v1_chat"
         return errors.rate_limit_exceeded(admission, surface=surface, model=deployment.name), False
     response = await runner(state, deployment, request, **options)
-    # The runner notes the tokens its answer reports; an error answer notes none.
-    charged = state.rate_limits.charge(deployment, getattr(request.state, wire.TOKENS_USED, 0))
+    # The request was charged its estimate when it arrived. A semantic-cache hit used no model, so it gets that back.
+    cached = response.headers.get("x-semantic-cache") == "hit"
+    charged = state.rate_limits.settle(deployment, estimate if cached else 0)
     # A live embeddings answer carried the token limit and what was left of it, and nothing else.
     response.headers.update(charged.headers(totals_only=deployment.kind == "embeddings"))
     return response, False

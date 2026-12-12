@@ -204,15 +204,23 @@ def test_a_blocked_prompt_is_an_error_but_streams_a_refusal(client):
 
 
 @pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
-@pytest.mark.parametrize(("name", "limit"), [("burst", "requests_per_minute"), ("tokens", "tokens_per_minute")])
-def test_a_spent_limit_is_refused_in_the_live_shape(make_client, name, limit):
+@pytest.mark.parametrize("name", ["burst", "tokens"])
+def test_a_spent_limit_is_refused_in_the_live_shape(make_client, name):
     config = base_config()
-    config["deployments"][0][limit] = 1
+    config["deployments"][0] |= {"requests_per_minute": 1, "tokens_per_minute": 10_000}
     client = make_client(config)
     body = {"model": "gpt-demo", "input": "Return pong."}
-    assert client.post("/openai/v1/responses", headers=API_HEADERS, json=body).status_code == 200
+    if name == "tokens":
+        # The recorded prompt, which the fixture holds only by its length: more than the limit, refused unrun.
+        assert LIVE[name]["request"]["input"] == "<74400 characters>"
+        body["input"] = "x" * 74_400
+    else:
+        assert client.post("/openai/v1/responses", headers=API_HEADERS, json=body).status_code == 200
     refused = client.post("/openai/v1/responses", headers=API_HEADERS, json=body)
     live = LIVE[name]
+    if name == "tokens":
+        assert refused.headers["x-ratelimit-remaining-tokens"] == live["headers"]["x-ratelimit-remaining-tokens"] == "0"
+        assert client.get("/foundry/management/requests", headers=ADMIN_HEADERS).json()["summary"] != {}
     assert refused.status_code == live["status"] == 429
     same_shape(live["body"], refused.json())
     for field in ("code", "type"):
@@ -221,6 +229,17 @@ def test_a_spent_limit_is_refused_in_the_live_shape(make_client, name, limit):
     for message in (refused.json()["error"]["message"], live["body"]["error"]["message"]):
         assert f"exceeded {kind} rate limit" in message
     assert int(refused.headers["retry-after"]) >= 1 and int(live["headers"]["retry-after"]) >= 1
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+@pytest.mark.parametrize("name", COMPARED + STREAMED)
+def test_a_request_is_charged_what_live_charged_it(make_client, name):
+    """Each was the first of its minute, so what is left says what it cost: tools, schema and answer cost nothing."""
+    live = LIVE[name]["headers"]
+    assert live["x-ratelimit-remaining-requests"] == "9"
+    assert (
+        ask(limited(make_client), name).headers["x-ratelimit-remaining-tokens"] == live["x-ratelimit-remaining-tokens"]
+    )
 
 
 REQUEST_HEADERS = [f"x-ratelimit-{name}-requests" for name in ("limit", "remaining", "reset", "renewalperiod")]
@@ -246,6 +265,9 @@ def test_the_request_limit_headers_are_the_live_ones(make_client):
     for _ in range(9):
         assert ask(client, "default").status_code == 200
     refused = client.post("/openai/v1/responses", headers=API_HEADERS, json={"model": "gpt-demo", "input": "pong"})
+    # The first request was charged a quarter of its prompt's characters, as live charged it.
+    for header in ("x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens"):
+        assert answered.headers[header] == LIVE["default"]["headers"][header], header
     # Every answer names the model it served; no refusal does.
     assert answered.headers["x-ms-served-model"] == LIVE["default"]["headers"]["x-ms-served-model"]
     assert "x-ms-served-model" not in refused.headers and "x-ms-served-model" not in LIVE["burst"]["headers"]
