@@ -4,9 +4,10 @@ tests/fixtures/live_responses.json holds gpt-6.1-terra's replies of 11
 December 2026 (docs/LIVE-CAPTURE.md says how they were made). Each request is
 sent to the simulator and the two answers must have the same status, the same
 events and the same fields, apart from the gaps listed here. Headers are not
-compared, and the recorded refusals of unsupported parameters are kept but not
-replayed: docs/LIVE-COMPARISON-2026-12-11.md lists how those differ. They came through
-a gateway and a Foundry project's endpoint, so some gaps may be the project's.
+compared. The simulator's deployment serves the recorded model, so the model's
+own parameter rules apply (app/model_rules.py). The replies came through a
+gateway and a Foundry project's endpoint, so some gaps may be the project's:
+docs/LIVE-COMPARISON-2026-12-11.md lists what still differs.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from tests.conftest import ADMIN_HEADERS, API_HEADERS, base_config
+from tests.conftest import ADMIN_HEADERS, API_HEADERS, base_config, reasoning_config
 
 LIVE: dict[str, Any] = json.loads((Path(__file__).parent / "fixtures" / "live_responses.json").read_text())
 
@@ -26,22 +27,14 @@ LIVE: dict[str, Any] = json.loads((Path(__file__).parent / "fixtures" / "live_re
 # ``part`` are read as the response, an output item and a content part. A path
 # covers the fields under it.
 NOT_SIMULATED = {
-    # Live only, or sent back only when the request names it (service_tier).
-    *(
-        f".{name}"
-        for name in (
-            "access_programs agent_reference background frequency_penalty max_tool_calls moderation"
-            " presence_penalty prompt_cache_key prompt_cache_retention safety_identifier service_tier"
-            " tool_usage top_logprobs user"
-        ).split()
-    ),
+    # Live only: the account's programmes, the project's agent, a cache setting and hosted tools' usage.
+    *(f".{name}" for name in "access_programs agent_reference prompt_cache_retention tool_usage".split()),
     ".output.response_id",
     ".output.encrypted_content",
     ".output.phase",
     ".output.content.logprobs",
     ".obfuscation",
     ".usage.input_tokens_details.cache_write_tokens",
-    ".text.verbosity",
     ".content_filters.content_filter_raw",
     ".content_filters.content_filter_offsets",
     ".error.content_filters.content_filter_offsets",
@@ -51,8 +44,15 @@ NOT_SIMULATED = {
     ".error.request_id",
     ".error.additionalInfo.request_id",
 }
-# A project's JSON reply leaves these out; its stream and the account endpoint's reply send them, as the simulator does.
-STREAM_ONLY = {".store", ".previous_response_id", ".completed_at"}
+# A project's JSON reply leaves these out; its stream and the account endpoint's reply send them, as the simulator
+# does (tests/test_live_v1_replies.py holds their values).
+STREAM_ONLY = {
+    f".{name}"
+    for name in (
+        "store previous_response_id completed_at frequency_penalty max_tool_calls moderation presence_penalty"
+        " prompt_cache_key safety_identifier user"
+    ).split()
+}
 # Only the simulator sends these.
 SIMULATOR_ONLY = {
     *STREAM_ONLY,
@@ -70,8 +70,16 @@ NOT_COMPARED = {".tools", ".text.format.schema", ".text.format.strict", ".reason
 EVENT_PARTS = {".response": "", ".item": ".output", ".part": ".output.content"}
 
 
-COMPARED = ["default", "low", "incomplete", "partial", "schema", "tool", "unstored", "jailbreak"]
+COMPARED = ["default", "low", "incomplete", "partial", "schema", "tool", "unstored", "summary", "jailbreak"]
 STREAMED = ["stream", "stream-incomplete", "tool-stream", "jailbreak-stream"]
+# Parameters the model refuses, matched field for field.
+REFUSED = ["temperature", "max-tokens", "effort-minimal"]
+
+
+@pytest.fixture
+def client(make_client):
+    """A deployment of the model the replies were recorded from."""
+    return make_client(reasoning_config())
 
 
 def fields(value: Any, path: str = "") -> set[str]:
@@ -99,11 +107,8 @@ def same_shape(live: Any, ours: Any) -> None:
 
 
 def ask(client, name: str):
-    """Send a recorded request to the simulator, naming the effort the live model used by default."""
+    """Send a recorded request to the simulator as it was sent, but for the deployment's name."""
     request = {**LIVE[name]["request"], "model": "gpt-demo"}
-    final = LIVE[name]["events"][-1]["response"] if "events" in LIVE[name] else LIVE[name]["body"]
-    if "reasoning" not in request and any(item["type"] == "reasoning" for item in final.get("output", [])):
-        request["reasoning"] = {"effort": final["reasoning"]["effort"]}
     response = client.post("/openai/v1/responses", headers=API_HEADERS, json=request)
     assert response.status_code == LIVE[name]["status"], response.text
     return response
@@ -114,9 +119,16 @@ def ask(client, name: str):
 def test_answers_have_the_live_shape(client, name):
     live, ours = LIVE[name]["body"], ask(client, name).json()
     assert ours["status"] == live["status"] and ours["incomplete_details"] == live["incomplete_details"]
+    # With no effort named the model's default is reported, and spent on the prompts the live model spent it on.
     assert [item["type"] for item in ours["output"]] == [item["type"] for item in live["output"]]
-    if "reasoning" in LIVE[name]["request"]:
-        assert ours["reasoning"] == live["reasoning"]
+    assert ours["reasoning"] == live["reasoning"]
+    assert bool(ours["usage"]["output_tokens_details"]["reasoning_tokens"]) == bool(
+        live["usage"]["output_tokens_details"]["reasoning_tokens"]
+    )
+    # What the model reports for settings the request left out.
+    for field in ("temperature", "top_p", "service_tier", "background", "top_logprobs", "truncation", "tool_choice"):
+        assert ours[field] == live[field], field
+    assert ours["text"]["verbosity"] == live["text"]["verbosity"]
     same_shape(live, ours)
 
 
@@ -131,6 +143,22 @@ def test_streams_have_the_live_events(client, name):
     for mine, theirs in zip(ours, live, strict=True):
         assert mine.get("output_index") == theirs.get("output_index")
         same_shape(theirs, mine)
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+@pytest.mark.parametrize("name", REFUSED)
+def test_parameters_the_model_refuses_are_refused_as_live(client, name):
+    live = {field: value for field, value in LIVE[name]["body"]["error"].items() if field != "request_id"}
+    assert ask(client, name).json() == {"error": live}
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+def test_an_effort_nobody_knows_is_refused_for_the_same_field(client):
+    # The project endpoint's own check answered this one (invalid_payload), so only what an account shares is held.
+    live, ours = LIVE["bad-effort"]["body"]["error"], ask(client, "bad-effort").json()["error"]
+    assert (
+        (ours["type"], ours["param"]) == (live["type"], live["param"]) == ("invalid_request_error", "reasoning.effort")
+    )
 
 
 def test_the_listed_gaps_are_real(client):
@@ -193,3 +221,37 @@ def test_a_spent_limit_is_refused_in_the_live_shape(make_client, name, limit):
     for message in (refused.json()["error"]["message"], live["body"]["error"]["message"]):
         assert f"exceeded {kind} rate limit" in message
     assert int(refused.headers["retry-after"]) >= 1 and int(live["headers"]["retry-after"]) >= 1
+
+
+REQUEST_HEADERS = [f"x-ratelimit-{name}-requests" for name in ("limit", "remaining", "reset", "renewalperiod")]
+
+
+def limited(make_client):
+    """A client with the live deployments' limits, on a clock that stands still."""
+    config = reasoning_config()
+    config["deployments"][0] |= {"requests_per_minute": 10, "tokens_per_minute": 10_000}
+    config["deployments"][2] |= {"requests_per_minute": 6, "request_window_seconds": 10, "tokens_per_minute": 1000}
+    client = make_client(config)
+    client.app.state.foundry.rate_limits.clock = lambda: 1000.0
+    return client
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+def test_the_request_limit_headers_are_the_live_ones(make_client):
+    client = limited(make_client)
+    answered = ask(client, "default")
+    for header in REQUEST_HEADERS:
+        assert answered.headers[header] == LIVE["default"]["headers"][header], header
+    # Live gives one request back every six seconds: the eleventh at once is refused for six.
+    for _ in range(9):
+        assert ask(client, "default").status_code == 200
+    refused = client.post("/openai/v1/responses", headers=API_HEADERS, json={"model": "gpt-demo", "input": "pong"})
+    # Every answer names the model it served; no refusal does.
+    assert answered.headers["x-ms-served-model"] == LIVE["default"]["headers"]["x-ms-served-model"]
+    assert "x-ms-served-model" not in refused.headers and "x-ms-served-model" not in LIVE["burst"]["headers"]
+    live = LIVE["burst"]["headers"]
+    for header in ("retry-after", *REQUEST_HEADERS):
+        if header != "x-ratelimit-reset-requests":
+            assert refused.headers[header] == live[header], header
+    # Eleven requests' worth of six seconds; the live ten took a second to send.
+    assert (refused.headers["x-ratelimit-reset-requests"], live["x-ratelimit-reset-requests"]) == ("66", "65")

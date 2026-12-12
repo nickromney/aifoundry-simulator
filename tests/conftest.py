@@ -102,6 +102,13 @@ def base_config() -> dict[str, Any]:
     }
 
 
+def reasoning_config() -> dict[str, Any]:
+    """``base_config`` with gpt-demo serving the reasoning model the live replies were recorded from."""
+    config = base_config()
+    config["deployments"][0]["model"] = "gpt-6.1-terra"
+    return config
+
+
 @pytest.fixture
 def make_client(tmp_path):
     def _make(config: dict[str, Any] | None = None) -> TestClient:

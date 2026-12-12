@@ -27,6 +27,22 @@ REFUSAL = "I'm sorry, but I cannot assist with that request."
 # What a live reply reports beside the effort when the request names neither.
 REASONING_DEFAULTS = {"context": "all_turns", "mode": "standard", "summary": None}
 
+# What the account endpoint's Responses reply reports for request fields the
+# simulator does not take, and for a service tier or verbosity the request left out.
+RESPONSE_DEFAULTS: dict[str, Any] = {
+    "background": False,
+    "frequency_penalty": 0.0,
+    "presence_penalty": 0.0,
+    "max_tool_calls": None,
+    "moderation": None,
+    "prompt_cache_key": None,
+    "safety_identifier": None,
+    "user": None,
+    "top_logprobs": 0,
+    "service_tier": "default",
+}
+TEXT_VERBOSITY = "medium"
+
 # Reasoning tokens spent before the answer, by effort. A real model decides how
 # long to think; fixed numbers keep usage and truncation predictable. "low" is
 # in the range a live gpt-6.1-terra spent on one-line prompts (10 to 49 tokens).
@@ -216,16 +232,21 @@ def responses_payload(
     conversation: str | None = None,
     prompt_text: str | None = None,
     reasoning_effort: str | None = None,
+    reasoning_summary: str | None = None,
+    reasoning_spent: bool = True,
 ) -> dict[str, Any]:
     """``tool_call`` makes the output a ``function_call`` item; ``structured`` is the text, already JSON.
 
     With a ``reasoning_effort`` the output starts with a ``reasoning`` item,
     and holds nothing else when reasoning used all of ``max_output_tokens``.
+    ``reasoning_summary`` is only reported: the item's summary stays empty.
+    ``reasoning_spent`` false reports the effort and spends none of it, as a
+    model does when it applies its default effort to a prompt that needs no thought.
     """
     input_tokens = estimate_tokens(prompt_text_from_messages(messages) if prompt_text is None else prompt_text)
     response_id = f"resp_{uuid.uuid4().hex[:24]}"
     created_at = int(time.time())
-    reasoning_tokens, answer_tokens = _spend_reasoning(reasoning_effort, max_output_tokens)
+    reasoning_tokens, answer_tokens = _spend_reasoning(reasoning_effort if reasoning_spent else None, max_output_tokens)
     output: list[dict[str, Any]] = []
     if reasoning_tokens:
         output.append({"id": f"rs_{uuid.uuid4().hex[:24]}", "type": "reasoning", "summary": [], "content": []})
@@ -262,6 +283,7 @@ def responses_payload(
         )
     output_tokens += reasoning_tokens
     return {
+        **RESPONSE_DEFAULTS,
         "id": response_id,
         "object": "response",
         "created_at": created_at,
@@ -276,13 +298,16 @@ def responses_payload(
         "parallel_tool_calls": parallel_tool_calls,
         "previous_response_id": previous_response_id,
         "conversation": {"id": conversation} if conversation is not None else None,
-        "reasoning": None if reasoning_effort is None else {"effort": reasoning_effort, **REASONING_DEFAULTS},
+        "reasoning": None
+        if reasoning_effort is None
+        else {"effort": reasoning_effort, **REASONING_DEFAULTS, "summary": reasoning_summary},
         "status": status,
         "store": store,
         "output": output,
         "temperature": temperature,
-        "text": {"format": text_format or {"type": "text"}},
-        "tool_choice": tool_choice if tool_choice is not None else ("auto" if tools else "none"),
+        "text": {"format": text_format or {"type": "text"}, "verbosity": TEXT_VERBOSITY},
+        # Live reports "auto" when the request names no choice, with tools or without.
+        "tool_choice": tool_choice if tool_choice is not None else "auto",
         "tools": tools or [],
         "top_p": top_p,
         "truncation": "disabled",

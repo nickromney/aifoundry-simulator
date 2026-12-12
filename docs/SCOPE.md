@@ -91,10 +91,11 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   LangChain) are not tested
 - Per-deployment rate limits (`tokens_per_minute`, `requests_per_minute`,
   `request_window_seconds`): 429 with `Retry-After` and `x-ratelimit-*` headers
-  (limit, remaining, reset and renewal period) once a deployment's token or
-  request window is spent. The status, headers and `Retry-After` are the
-  contract; admission is adapted (tokens are charged from reported usage
-  after the answer, fixed windows)
+  (limit, remaining, reset and renewal period) once a deployment's token
+  window or request limit is spent. The status, headers and `Retry-After` are
+  the contract; admission is adapted (tokens are charged from reported usage
+  after the answer, over a fixed window; requests are given back one at a time,
+  as live gave them back)
   ([RATE-LIMITS.md](RATE-LIMITS.md), [ADR 0004](adr/0004-deployment-rate-limits.md))
 - Operator fault rules on the inference routes (`/foundry/management/faults`):
   injected 429 with `Retry-After`, 500, 503 and added latency, selected by
@@ -186,11 +187,18 @@ observation, with no new HTTP surface or hosted-agent capability.
 - Reasoning effort (`reasoning.effort` on Responses, `reasoning_effort` on
   chat). No model thinks: each effort spends a fixed number of reasoning
   tokens before the answer, counted in usage and towards the output limit, and
-  a limit that reasoning uses up leaves no answer. Any deployment accepts it,
-  and none reasons unless asked, where a real reasoning model has its own
-  default ([MODEL-SERVING.md](MODEL-SERVING.md#reasoning))
+  a limit that reasoning uses up leaves no answer. Any deployment accepts it.
+  A deployment whose `model` is listed in `app/model_rules.py`
+  (`gpt-6.1-terra`) also refuses what that model refused live (`temperature`,
+  `max_tokens`, effort `minimal`, and function tools with an effort on chat)
+  and has its default effort, spent when the last user message asks a
+  question and no tool is called. No other deployment reasons unless asked
+  ([MODEL-SERVING.md](MODEL-SERVING.md#reasoning))
 - `service_tier` (`auto`, `default`, `flex`, `priority`) is checked and
   reported back, with `auto` reported as `default`. Nothing is faster or slower
+- `x-ms-served-model` on a 200 when the deployment's model version is known,
+  and the defaults the account endpoint's Responses reply reports for fields
+  the request left out ([MODEL-SERVING.md](MODEL-SERVING.md#smaller-v1-inputs))
 - `model: "auto"` (Azure's model router) on the v1 chat and Responses routes
   is answered by the first chat deployment, whose name is the response's
   `model`, unless a deployment is itself named `auto`

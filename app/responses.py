@@ -16,10 +16,11 @@ from typing import Any
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app import engine, errors, tools, wire
+from app import engine, errors, model_rules, tools, wire
 from app.config import Deployment
 from app.content_safety import FilterOutcome
 from app.generation import generate
+from app.model_rules import ReasoningModel
 from app.state import AppState
 from app.tools import FunctionTool, ToolCall
 
@@ -153,11 +154,15 @@ class _ResponsesRequest:
     text_format: dict[str, Any] | None
     service_tier: str | None
     reasoning_effort: str | None
+    reasoning_summary: str | None
     previous_response_id: str | None
     conversation: str | None
 
 
-def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONResponse:  # noqa: C901 - one check per field
+def _validate_responses_body(  # noqa: C901 - one check per field
+    body: dict[str, Any], rules: ReasoningModel | None = None
+) -> _ResponsesRequest | JSONResponse:
+    """Check a Responses body. ``rules`` are the deployment's, when it is a reasoning model."""
     supported = {
         "conversation",
         "input",
@@ -203,8 +208,15 @@ def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONRe
     text_format: dict[str, Any] | None | JSONResponse = None
     if "text" in body:
         text = body["text"]
-        if not isinstance(text, dict) or set(text) - {"format"} or not isinstance(text.get("format"), dict):
+        if (
+            not isinstance(text, dict)
+            or set(text) - {"format", "verbosity"}
+            or not isinstance(text.get("format"), dict)
+        ):
             return wire.unsupported_parameter("text", text, model_inference=False)
+        # The verbosity every reply reports is taken, so a client can send it back.
+        if text.get("verbosity", engine.TEXT_VERBOSITY) != engine.TEXT_VERBOSITY:
+            return wire.unsupported_parameter("text.verbosity", text["verbosity"], model_inference=False)
         text_format = wire.parse_format(text["format"], "text.format", nested=False)
         if isinstance(text_format, JSONResponse):
             return text_format
@@ -222,7 +234,12 @@ def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONRe
         reasoning = {}
     if not isinstance(reasoning, dict):
         return wire.validation_error("'reasoning' must be an object.", "reasoning", model_inference=False)
+    reasoning_summary = None
     for field, value in reasoning.items():
+        if rules is not None and (field, value) == ("summary", "auto"):
+            # A live reasoning model took it, reported its own choice and, for a short prompt, summarised nothing.
+            reasoning_summary = rules.auto_summary
+            continue
         # summary, context and mode change what a real model returns; nothing here could honour
         # them. The values every reply reports are taken, so a client can send them back.
         if field != "effort" and value is not None and value != engine.REASONING_DEFAULTS.get(field):
@@ -263,6 +280,7 @@ def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONRe
         text_format=text_format,
         service_tier=service_tier,
         reasoning_effort=reasoning_effort,
+        reasoning_summary=reasoning_summary,
         previous_response_id=previous,
         conversation=conversation,
     )
@@ -278,6 +296,13 @@ class _ResponsesWire:
     def build(self, deployment: Deployment, messages: list[Any], prompt_text: str) -> dict[str, Any]:
         request, body = self.request, self.request.body
         text_format = body["text"]["format"] if "text" in body else None
+        effort, spent = model_rules.effort_for(deployment, request.reasoning_effort, messages, self.tool_call)
+        rules = model_rules.reasoning_model(deployment)
+        # A reasoning model reports its own sampling defaults; any other reports what was sent.
+        temperature, top_p = body.get("temperature"), body.get("top_p")
+        if rules is not None:
+            temperature = rules.temperature if temperature is None else temperature
+            top_p = rules.top_p if top_p is None else top_p
         payload = engine.responses_payload(
             model=deployment.name,
             messages=messages,
@@ -285,8 +310,8 @@ class _ResponsesWire:
             max_output_tokens=body.get("max_output_tokens"),
             instructions=body.get("instructions"),
             metadata=body.get("metadata", {}),
-            temperature=body.get("temperature"),
-            top_p=body.get("top_p"),
+            temperature=temperature,
+            top_p=top_p,
             store=body.get("store", True),
             tool_call=self.tool_call,
             structured=tools.structured_text(
@@ -298,7 +323,9 @@ class _ResponsesWire:
             parallel_tool_calls=body.get("parallel_tool_calls", True),
             previous_response_id=request.previous_response_id,
             conversation=request.conversation,
-            reasoning_effort=request.reasoning_effort,
+            reasoning_effort=effort,
+            reasoning_summary=request.reasoning_summary,
+            reasoning_spent=spent,
         )
         if request.service_tier is not None:
             payload["service_tier"] = tools.served_tier(request.service_tier)
@@ -366,7 +393,10 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     body = await wire.read_json_body(request)
     if isinstance(body, JSONResponse):
         return body
-    validated = _validate_responses_body(body)
+    refused = model_rules.refuse_responses(deployment, body)
+    if refused is not None:
+        return refused
+    validated = _validate_responses_body(body, model_rules.reasoning_model(deployment))
     if isinstance(validated, JSONResponse):
         return validated
     stream = body.get("stream", False)

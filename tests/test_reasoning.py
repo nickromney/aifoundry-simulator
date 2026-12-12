@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from tests.conftest import API_HEADERS, CHAT_PATH, chat_body
+from tests.conftest import API_HEADERS, CHAT_PATH, chat_body, reasoning_config
 
 V1 = "/openai/v1"
 WEATHER = {"type": "function", "name": "get_weather", "parameters": {"type": "object"}}
@@ -188,3 +188,135 @@ def test_chat_refuses_efforts_azure_does_not_take(client):
     for bad in ("max", "huge", 1, {"effort": "low"}):
         refused = chat(client, reasoning_effort=bad)
         assert refused.status_code == 400 and refused.json()["error"]["param"] == "reasoning_effort", bad
+
+
+@pytest.fixture
+def reasoner(make_client):
+    """gpt-demo serves a reasoning model (app/model_rules.py); gpt-nofilter still serves gpt-4o-mini."""
+    return make_client(reasoning_config())
+
+
+def error(response) -> dict:
+    assert response.status_code == 400, response.text
+    return response.json()["error"]
+
+
+@pytest.mark.contract("V1-RESPONSES-REASONING")
+def test_a_reasoning_model_has_its_own_responses_parameters(reasoner, make_client):
+    # Any temperature is refused, the default included; nothing was recorded for top_p, which is still taken.
+    assert error(respond(reasoner, temperature=1))["param"] == "temperature"
+    assert respond(reasoner, top_p=0.5).status_code == 200
+    assert error(respond(reasoner, max_tokens=None))["code"] == "unknown_parameter"
+    # Only "auto" is taken for a summary; it is reported as the model's choice and summarises nothing.
+    summarised = respond(reasoner, reasoning={"effort": "low", "summary": "auto"}).json()
+    assert summarised["reasoning"]["summary"] == "detailed" and summarised["output"][0]["summary"] == []
+    assert respond(reasoner, reasoning={"summary": "auto"}).json()["reasoning"]["effort"] == "medium"
+    assert error(respond(reasoner, reasoning={"effort": "low", "summary": "concise"}))["param"] == "reasoning.summary"
+    for effort in ("none", "low", "medium", "high", "xhigh", "max"):
+        assert respond(reasoner, reasoning={"effort": effort}).status_code == 200, effort
+    for bad in ({"effort": "huge"}, {"effort": ["minimal"]}, "minimal"):
+        assert error(respond(reasoner, reasoning=bad))["code"] is None, bad
+
+    # The message names the deployment's own model version when it has one.
+    config = reasoning_config()
+    config["deployments"][0]["model_version"] = "2027-01-01"
+    refused = error(respond(make_client(config), reasoning={"effort": "minimal"}))
+    assert "'gpt-6.1-terra-2027-01-01' model" in refused["message"]
+
+
+@pytest.mark.contract("AOAI-CHAT-REASONING")
+def test_a_reasoning_model_has_its_own_chat_parameters(reasoner):
+    assert chat(reasoner, temperature=1, max_completion_tokens=400, max_tokens=None).status_code == 200
+    assert "does not support 0 with" in error(chat(reasoner, temperature=0))["message"]
+    assert error(chat(reasoner, temperature="warm"))["code"] is None
+    # "max" is refused like "minimal": the recorded list of what chat takes ends at xhigh.
+    refused = error(chat(reasoner, reasoning_effort="max"))
+    assert refused["code"] == "unsupported_value" and refused["message"].endswith("'high', and 'xhigh'.")
+    assert error(chat(reasoner, reasoning_effort="huge"))["code"] is None
+
+    weather = {"type": "function", "function": {"name": "get_weather"}}
+    for effort in ("low", "xhigh"):
+        refused = error(chat(reasoner, tools=[weather], reasoning_effort=effort))
+        assert (refused["param"], refused["code"]) == ("reasoning_effort", None)
+    assert chat(reasoner, tools=[], reasoning_effort="low").status_code == 200
+    assert chat(reasoner, tools=[weather], reasoning_effort="none").status_code == 200
+    # The default effort is not none, so tools need none named.
+    for unnamed in ({}, {"reasoning_effort": None}):
+        assert error(chat(reasoner, tools=[weather], **unnamed))["param"] == "reasoning_effort"
+    assert error(chat(reasoner, tools=[weather], reasoning_effort=0))["message"].startswith("'reasoning_effort' must")
+    # The v1 route has the same rules; the Model Inference route was not recorded and has none.
+    v1 = {"model": "gpt-demo", **chat_body("hello", max_tokens=8)}
+    assert error(reasoner.post(f"{V1}/chat/completions", headers=API_HEADERS, json=v1))["param"] == "max_tokens"
+    inference = reasoner.post("/models/chat/completions?api-version=2025-04-01", headers=API_HEADERS, json=v1)
+    assert inference.status_code == 200
+
+
+@pytest.mark.contract("V1-RESPONSES-REASONING")
+def test_a_reasoning_model_reasons_by_default_when_asked_a_question(reasoner):
+    """The default effort is always reported; its tokens are spent on a question that calls no tool."""
+    default = {"effort": "medium", "context": "all_turns", "mode": "standard", "summary": None}
+    told = respond(reasoner, input="Return pong.").json()
+    assert told["reasoning"] == default and types(told) == ["message"]
+    assert told["usage"]["output_tokens_details"] == {"reasoning_tokens": 0}
+
+    asked = respond(reasoner, input="Is 221 prime?").json()
+    assert asked["reasoning"] == default and types(asked) == ["reasoning", "message"]
+    assert asked["usage"]["output_tokens_details"] == {"reasoning_tokens": 128}
+    # Only the last user message counts, and an instruction is not one.
+    turns = [{"role": "user", "content": "Is 221 prime?"}, {"role": "user", "content": "Return pong."}]
+    assert types(respond(reasoner, input=turns, instructions="Why?").json()) == ["message"]
+    cut = respond(reasoner, input="Is 221 prime?", max_output_tokens=16).json()
+    assert types(cut) == ["reasoning"] and cut["status"] == "incomplete"
+
+    called = respond(reasoner, input="Weather in Leeds?", **CALL_WEATHER).json()
+    assert called["reasoning"] == default and types(called) == ["function_call"]
+    # A named effort is spent whatever the prompt, and none means none.
+    assert types(respond(reasoner, input="Return pong.", reasoning={"effort": "low"}).json()) == [
+        "reasoning",
+        "message",
+    ]
+    off = respond(reasoner, input="Is 221 prime?", reasoning={"effort": "none"}).json()
+    assert types(off) == ["message"] and off["reasoning"]["effort"] == "none"
+    streamed = events(respond(reasoner, input="Return pong.", stream=True))
+    assert streamed[-1]["response"]["reasoning"] == default
+    assert "reasoning" not in {event.get("item", {}).get("type") for event in streamed}
+
+
+@pytest.mark.contract("AOAI-CHAT-REASONING")
+def test_a_reasoning_model_reasons_by_default_on_chat(reasoner):
+    def reasoning_tokens(prompt, **extra):
+        return chat(reasoner, prompt, **extra).json()["usage"]["completion_tokens_details"]["reasoning_tokens"]
+
+    assert reasoning_tokens("Return pong.") == 0
+    assert reasoning_tokens("Is 221 prime?") == 128
+    assert reasoning_tokens("Is 221 prime?", reasoning_effort="none") == 0
+    assert reasoning_tokens("Is 221 prime?", reasoning_effort="low") == 48
+    cut = chat(reasoner, "Is 221 prime?", max_completion_tokens=16).json()["choices"][0]
+    assert (cut["finish_reason"], cut["message"]["content"]) == ("length", "")
+    # The Model Inference route has no model rules, so no default either.
+    inference = {"model": "gpt-demo", **chat_body("Is 221 prime?")}
+    answer = reasoner.post("/models/chat/completions?api-version=2025-04-01", headers=API_HEADERS, json=inference)
+    assert answer.json()["usage"]["completion_tokens_details"]["reasoning_tokens"] == 0
+
+
+@pytest.mark.contract("AOAI-CHAT-REASONING")
+def test_another_model_keeps_every_parameter(reasoner):
+    """The rules belong to the model: a gpt-4o-mini deployment beside the reasoning one is as it was."""
+    plain = {"model": "gpt-nofilter", "input": "hello"}
+    for extra in ({"temperature": 0.2}, {"reasoning": {"effort": "minimal"}}):
+        assert reasoner.post(f"{V1}/responses", headers=API_HEADERS, json={**plain, **extra}).status_code == 200
+    for extra in ({"max_tokens": 8}, {"reasoning": {"effort": "low", "summary": "auto"}}):
+        refused = error(reasoner.post(f"{V1}/responses", headers=API_HEADERS, json={**plain, **extra}))
+        assert refused["code"] == "parameter_not_supported"
+    weather = {"type": "function", "function": {"name": "get_weather"}}
+    for extra in (
+        {"max_tokens": 8},
+        {"temperature": 0.2},
+        {"reasoning_effort": "minimal"},
+        {"tools": [weather], "reasoning_effort": "low"},
+    ):
+        body = {"model": "gpt-nofilter", **chat_body("hello", **extra)}
+        assert reasoner.post(f"{V1}/chat/completions", headers=API_HEADERS, json=body).status_code == 200, extra
+    # And it has no default effort: a question is answered without reasoning.
+    asked = reasoner.post(f"{V1}/responses", headers=API_HEADERS, json={**plain, "input": "Is 221 prime?"}).json()
+    assert asked["reasoning"] is None and types(asked) == ["message"]

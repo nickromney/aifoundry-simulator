@@ -32,7 +32,7 @@ fault rules, are in a group of their own named **Simulator**.
 | Build › Models | Deployments; for each one its details, an edit form, a chat playground and its recent requests | `/foundry/management/deployments`, `/deployments/{name}`, `/openai/v1/chat/completions` |
 | Build › Guardrails | Content filters and blocklists with their items | `/foundry/management/content-filters/{name}`, `/blocklists/{name}`, `/blocklists/{name}/items/{id}` |
 | Manage › Operations | Requests, tokens, outcomes and latency over the request log | `/foundry/management/requests` |
-| Manage › Quota | Each limited deployment's tokens and requests used in the current minute | `/foundry/management/rate-limits` |
+| Manage › Quota | Each limited deployment's tokens used in the current minute and requests not yet given back | `/foundry/management/rate-limits` |
 | Simulator › Semantic cache | Entries, hits and misses per deployment, recent events, flush | `/foundry/management/semantic-cache`, `/semantic-cache/events` |
 | Simulator › Faults | The fault rule set, edited as JSON | `/foundry/management/faults` |
 | Simulator › Reset | Return to the config file's starting state | `/foundry/management/reset` |

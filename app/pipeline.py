@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app import engine, tools, wire
+from app import engine, model_rules, tools, wire
 from app.config import Deployment
 from app.content_safety import FilterOutcome
 from app.generation import generate, latency_ms
@@ -368,6 +368,10 @@ async def run_chat_completion(
     if isinstance(parsed_tools, JSONResponse):
         return parsed_tools
     declared, (mode, forced) = parsed_tools
+    if not model_inference:
+        refused = model_rules.refuse_chat(deployment, body, tools=bool(declared))
+        if refused is not None:
+            return refused
     response_format = wire.parse_format(body.get("response_format"), "response_format", nested=True)
     if isinstance(response_format, JSONResponse):
         return response_format
@@ -378,6 +382,10 @@ async def run_chat_completion(
     if isinstance(reasoning_effort, JSONResponse):
         return reasoning_effort
     tool_call = tools.decide_tool_call(declared, mode, forced, messages, triggers=state.config.simulation_triggers)
+    if not model_inference:
+        # Chat reports no effort, so one that spends nothing is the same as none.
+        effort, spent = model_rules.effort_for(deployment, reasoning_effort, messages, tool_call)
+        reasoning_effort = effort if spent else None
 
     chat = _ChatWire(
         max_tokens=max_tokens,

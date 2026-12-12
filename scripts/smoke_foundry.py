@@ -198,6 +198,64 @@ def smoke_console_and_request_log() -> None:
         require("gpt-demo" in log.json()["summary"], f"expected gpt-demo in the summary, got {log.json()['summary']}")
 
 
+def smoke_reasoning_model() -> None:
+    """A deployment of a listed reasoning model refuses what that model refuses; one of another model does not."""
+    path = "/foundry/management/deployments/smoke-reasoning"
+    with client() as http:
+        created = http.put(path, headers=ADMIN_HEADERS, json={"model": "gpt-6.1-terra", "content_filter": None})
+        require(created.status_code in (200, 201), f"expected a deployment, got {created.status_code}: {created.text}")
+        try:
+            for model, expected in (("smoke-reasoning", 400), ("gpt-demo", 200)):
+                answer = http.post(
+                    "/openai/v1/responses",
+                    headers=API_HEADERS,
+                    json={"model": model, "input": "Return pong.", "temperature": 0.2},
+                )
+                require(answer.status_code == expected, f"{model}: expected {expected}, got {answer.status_code}")
+                require("x-ms-served-model" not in answer.headers, f"{model}: no served model expected here")
+            asked = http.post(
+                "/openai/v1/responses",
+                headers=API_HEADERS,
+                json={"model": "smoke-reasoning", "input": "Is 221 prime?"},
+            )
+            served = asked.headers.get("x-ms-served-model")
+            require(served == "gpt-6.1-terra-2026-10-26", f"expected the served model's header, got {served}")
+            asked = asked.json()
+            kinds = [item["type"] for item in asked["output"]]
+            require(
+                (asked["reasoning"]["effort"], kinds) == ("medium", ["reasoning", "message"]),
+                f"expected the default effort to be spent on a question, got {asked['reasoning']} and {kinds}",
+            )
+            refused = http.post(
+                "/openai/v1/chat/completions",
+                headers=API_HEADERS,
+                json={"model": "smoke-reasoning", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 8},
+            )
+            code = refused.json()["error"]["code"]
+            require((refused.status_code, code) == (400, "unsupported_parameter"), f"unexpected reply: {refused.text}")
+        finally:
+            http.delete(path, headers=ADMIN_HEADERS)
+
+
+def smoke_request_limit() -> None:
+    """Ten requests a minute: ten at once are answered and the eleventh waits for one to be given back."""
+    path = "/foundry/management/deployments/smoke-limited"
+    limited = {"model": "gpt-4o-mini", "content_filter": None, "requests_per_minute": 10}
+    with client() as http:
+        created = http.put(path, headers=ADMIN_HEADERS, json=limited)
+        require(created.status_code in (200, 201), f"expected a deployment, got {created.status_code}: {created.text}")
+        try:
+            body = {"model": "smoke-limited", "messages": [{"role": "user", "content": "hi"}]}
+            answers = [http.post("/openai/v1/chat/completions", headers=API_HEADERS, json=body) for _ in range(11)]
+            statuses = [answer.status_code for answer in answers]
+            require(statuses == [200] * 10 + [429], f"expected ten answers and a 429, got {statuses}")
+            refused = answers[-1].headers
+            found = (refused["retry-after"], refused["x-ratelimit-remaining-requests"])
+            require(found == ("6", "-1"), f"expected Retry-After 6 and -1 remaining, got {found}")
+        finally:
+            http.delete(path, headers=ADMIN_HEADERS)
+
+
 def main() -> int:
     retry_call(check_health)
     smoke_root_hint()
@@ -211,6 +269,8 @@ def main() -> int:
     smoke_management()
     smoke_tools_and_conversations()
     smoke_console_and_request_log()
+    smoke_reasoning_model()
+    smoke_request_limit()
 
     print("foundry core smoke passed")
     print("- root hint, health, startup reachable")
@@ -224,6 +284,8 @@ def main() -> int:
     print("- management surface admin-gated")
     print("- tool call, conversation, JSON output and the project endpoint OK")
     print("- console served; request log lists chat, embeddings and responses")
+    print("- a reasoning model's deployment refuses temperature and chat max_tokens, and reasons by default")
+    print("- a spent request limit answers 429 with Retry-After for one request")
     return 0
 
 
