@@ -20,7 +20,7 @@ from typing import Any
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
-from app import errors, pipeline, responses, wire
+from app import errors, model_rules, pipeline, responses, wire
 from app.auth import authorize
 from app.config import Deployment
 from app.request_log import outcome_for
@@ -139,6 +139,10 @@ async def _run(request: Request, deployment: Deployment, runner: Any, **options:
     state = _state(request)
     started = time.perf_counter()
     response, injected = await _answer(state, request, deployment, runner, options)
+    served = model_rules.served_model(deployment)
+    # Azure OpenAI's routes name the model and version on every answer, and on no refusal; Model Inference was not recorded.
+    if served and response.status_code == 200 and not injected and not options.get("model_inference"):
+        response.headers["x-ms-served-model"] = served
     state.requests.record(
         deployment=deployment.name,
         operation=_OPERATIONS[runner],

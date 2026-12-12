@@ -208,8 +208,15 @@ def _validate_responses_body(  # noqa: C901 - one check per field
     text_format: dict[str, Any] | None | JSONResponse = None
     if "text" in body:
         text = body["text"]
-        if not isinstance(text, dict) or set(text) - {"format"} or not isinstance(text.get("format"), dict):
+        if (
+            not isinstance(text, dict)
+            or set(text) - {"format", "verbosity"}
+            or not isinstance(text.get("format"), dict)
+        ):
             return wire.unsupported_parameter("text", text, model_inference=False)
+        # The verbosity every reply reports is taken, so a client can send it back.
+        if text.get("verbosity", engine.TEXT_VERBOSITY) != engine.TEXT_VERBOSITY:
+            return wire.unsupported_parameter("text.verbosity", text["verbosity"], model_inference=False)
         text_format = wire.parse_format(text["format"], "text.format", nested=False)
         if isinstance(text_format, JSONResponse):
             return text_format
@@ -290,6 +297,12 @@ class _ResponsesWire:
         request, body = self.request, self.request.body
         text_format = body["text"]["format"] if "text" in body else None
         effort, spent = model_rules.effort_for(deployment, request.reasoning_effort, messages, self.tool_call)
+        rules = model_rules.reasoning_model(deployment)
+        # A reasoning model reports its own sampling defaults; any other reports what was sent.
+        temperature, top_p = body.get("temperature"), body.get("top_p")
+        if rules is not None:
+            temperature = rules.temperature if temperature is None else temperature
+            top_p = rules.top_p if top_p is None else top_p
         payload = engine.responses_payload(
             model=deployment.name,
             messages=messages,
@@ -297,8 +310,8 @@ class _ResponsesWire:
             max_output_tokens=body.get("max_output_tokens"),
             instructions=body.get("instructions"),
             metadata=body.get("metadata", {}),
-            temperature=body.get("temperature"),
-            top_p=body.get("top_p"),
+            temperature=temperature,
+            top_p=top_p,
             store=body.get("store", True),
             tool_call=self.tool_call,
             structured=tools.structured_text(

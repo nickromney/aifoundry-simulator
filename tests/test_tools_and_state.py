@@ -316,6 +316,8 @@ def test_service_tier_is_validated_and_reported(client):
     assert chat(client, service_tier="auto").json()["service_tier"] == "default"
     assert chat(client, service_tier="priority").json()["service_tier"] == "priority"
     assert respond(client, input="x", service_tier="flex").json()["service_tier"] == "flex"
+    # Responses reports a tier whether or not one is named, as live does; chat only a named one.
+    assert respond(client, input="x").json()["service_tier"] == "default"
     streamed = events(chat(client, "tiered stream", service_tier="priority", stream=True))
     # The prompt's verdict comes first, in a chunk with no id or tier, as live.
     assert {chunk.get("service_tier") for chunk in streamed if chunk["id"]} == {"priority"}

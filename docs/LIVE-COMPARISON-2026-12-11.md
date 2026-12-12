@@ -116,6 +116,14 @@ Changed to match:
 | Reasoning when no effort is sent | Default `medium`; easy prompts spent nothing | None |
 | `Retry-After` for the request limit | Seconds until one request is given back (6, at 10 a minute) | Seconds until the window ends |
 
+| `x-ms-served-model` | On every 200, never on a refusal: the model and its version | Not sent |
+| Fields the request left out | `temperature: 1`, `top_p: 0.98`, `service_tier: "default"`, `text.verbosity: "medium"`, `background: false`, `top_logprobs: 0`, `tool_choice: "auto"` with or without tools | `null` for the first two, `tool_choice: "none"` without tools, the rest left out |
+
+`x-ms-served-model` is sent when the model's version is known: the deployment
+sets `model_version`, or its model is listed in `app/model_rules.py`. The
+sampling defaults are that model's and are reported for a listed model only; the
+other fields are the API's and every deployment's reply has them.
+
 The limiter now gives requests back one at a time instead of reopening a fixed
 window, so that `Retry-After` is true of it
 ([RATE-LIMITS.md](RATE-LIMITS.md), [ADR 0004](adr/0004-deployment-rate-limits.md)).
@@ -146,7 +154,9 @@ Still different:
 | `Retry-After` and `x-ratelimit-reset-tokens` for the token limit | 30 and 0 | Both the seconds until the token window ends |
 | Effort `max` | 400 `invalid_payload`, though the same endpoint lists `max` as supported | Accepted (see below) |
 | An effort nobody knows (`huge`) | 400 `invalid_payload`, from the project endpoint's own check | 400 with the same `type` and `param`, no code, the simulator's wording |
-| Service headers | `x-ms-served-model` on answers only, `openai-processing-ms`, `apim-request-id` and others; no `x-ms-error-code` | `x-request-id` and `x-ms-region` |
+| Service headers | `openai-processing-ms` (on the project endpoint), `apim-request-id` and others; no `x-ms-error-code` | `x-request-id` and `x-ms-region`, and `x-ms-served-model` as below |
+| Fields only live reports | `access_programs`, `prompt_cache_retention`, `tool_usage`, and `agent_reference` through a project | Left out |
+| `service_tier` while streaming | `auto` until the last event, then `default` | The served tier throughout |
 
 ## Second recording: chat completions, embeddings and auth
 
@@ -210,7 +220,15 @@ The account endpoint's Responses reply adds `frequency_penalty`,
 `presence_penalty`, `max_tool_calls`, `moderation`, `prompt_cache_key`,
 `safety_identifier`, `user`, `store` and `previous_response_id`, and leaves out
 `agent_reference` and each item's `response_id`. So the simulator, which copies
-the account endpoint, is right to send `store` and `previous_response_id`.
+the account endpoint, is right to send `store` and `previous_response_id`. It
+now sends the other seven too, with the values recorded: `0.0` for the two
+penalties and `null` for the rest. The project's streams have them as well.
+
+Chat still differs in three body fields that were left alone: live always
+reports `service_tier: "default"` (the simulator only a tier the request names,
+because a default would have to enter the pinned semantic-cache key),
+`system_fingerprint: null`, and a `model` that is the model's name with its
+version where the simulator sends the deployment's name.
 
 ## Third recording: a guardrail and a blocklist
 

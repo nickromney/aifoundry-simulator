@@ -212,11 +212,15 @@ def smoke_reasoning_model() -> None:
                     json={"model": model, "input": "Return pong.", "temperature": 0.2},
                 )
                 require(answer.status_code == expected, f"{model}: expected {expected}, got {answer.status_code}")
+                require("x-ms-served-model" not in answer.headers, f"{model}: no served model expected here")
             asked = http.post(
                 "/openai/v1/responses",
                 headers=API_HEADERS,
                 json={"model": "smoke-reasoning", "input": "Is 221 prime?"},
-            ).json()
+            )
+            served = asked.headers.get("x-ms-served-model")
+            require(served == "gpt-6.1-terra-2026-10-26", f"expected the served model's header, got {served}")
+            asked = asked.json()
             kinds = [item["type"] for item in asked["output"]]
             require(
                 (asked["reasoning"]["effort"], kinds) == ("medium", ["reasoning", "message"]),

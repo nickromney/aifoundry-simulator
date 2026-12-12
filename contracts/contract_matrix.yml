@@ -357,6 +357,7 @@ contracts:
       - tests/test_live_replies.py::test_the_request_limit_headers_are_the_live_ones
       - tests/test_live_replies.py::test_an_effort_nobody_knows_is_refused_for_the_same_field
       - tests/test_live_v1_replies.py::test_effort_max_is_taken_on_responses_as_the_account_endpoint_takes_it
+      - tests/test_live_v1_replies.py::test_a_responses_answer_reports_what_the_account_endpoint_reports
     assertion_kind: http-json
 
   - id: V1-CHAT-LIVE-SHAPE
@@ -375,6 +376,8 @@ contracts:
       - tests/test_live_v1_replies.py::test_chat_parameters_the_model_refuses_are_refused_as_live
       - tests/test_live_v1_replies.py::test_the_chat_request_limit_headers_are_the_live_ones
       - tests/test_live_v1_replies.py::test_an_embeddings_answer_carries_only_the_live_rate_headers
+      - tests/test_live_v1_replies.py::test_every_answer_names_the_model_it_served
+      - tests/test_live_v1_replies.py::test_no_refusal_names_a_served_model
       - tests/test_live_v1_replies.py::test_function_tools_with_an_effort_are_refused_as_live
     assertion_kind: http-json
 

@@ -27,6 +27,22 @@ REFUSAL = "I'm sorry, but I cannot assist with that request."
 # What a live reply reports beside the effort when the request names neither.
 REASONING_DEFAULTS = {"context": "all_turns", "mode": "standard", "summary": None}
 
+# What the account endpoint's Responses reply reports for request fields the
+# simulator does not take, and for a service tier or verbosity the request left out.
+RESPONSE_DEFAULTS: dict[str, Any] = {
+    "background": False,
+    "frequency_penalty": 0.0,
+    "presence_penalty": 0.0,
+    "max_tool_calls": None,
+    "moderation": None,
+    "prompt_cache_key": None,
+    "safety_identifier": None,
+    "user": None,
+    "top_logprobs": 0,
+    "service_tier": "default",
+}
+TEXT_VERBOSITY = "medium"
+
 # Reasoning tokens spent before the answer, by effort. A real model decides how
 # long to think; fixed numbers keep usage and truncation predictable. "low" is
 # in the range a live gpt-6.1-terra spent on one-line prompts (10 to 49 tokens).
@@ -267,6 +283,7 @@ def responses_payload(
         )
     output_tokens += reasoning_tokens
     return {
+        **RESPONSE_DEFAULTS,
         "id": response_id,
         "object": "response",
         "created_at": created_at,
@@ -288,8 +305,9 @@ def responses_payload(
         "store": store,
         "output": output,
         "temperature": temperature,
-        "text": {"format": text_format or {"type": "text"}},
-        "tool_choice": tool_choice if tool_choice is not None else ("auto" if tools else "none"),
+        "text": {"format": text_format or {"type": "text"}, "verbosity": TEXT_VERBOSITY},
+        # Live reports "auto" when the request names no choice, with tools or without.
+        "tool_choice": tool_choice if tool_choice is not None else "auto",
         "tools": tools or [],
         "top_p": top_p,
         "truncation": "disabled",

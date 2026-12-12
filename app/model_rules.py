@@ -38,6 +38,9 @@ class ReasoningModel:
     auto_summary: str
     # The effort of a request that names none.
     default_effort: str
+    # What a Responses reply reports for a sampling setting the request left out.
+    temperature: float
+    top_p: float
 
 
 REASONING_MODELS: dict[str, ReasoningModel] = {
@@ -47,12 +50,21 @@ REASONING_MODELS: dict[str, ReasoningModel] = {
         chat_efforts=("none", "low", "medium", "high", "xhigh"),
         auto_summary="detailed",
         default_effort="medium",
+        temperature=1.0,
+        top_p=0.98,
     ),
 }
 
 
 def reasoning_model(deployment: Deployment) -> ReasoningModel | None:
     return REASONING_MODELS.get(deployment.model)
+
+
+def served_model(deployment: Deployment) -> str | None:
+    """The model and version Azure names in ``x-ms-served-model``; None when the version is not known."""
+    rules = reasoning_model(deployment)
+    version = deployment.model_version or (rules.version if rules else None)
+    return f"{deployment.model}-{version}" if version else None
 
 
 def thinks_unasked(messages: list[Any], tool_call: ToolCall | None) -> bool:
@@ -106,10 +118,9 @@ def refuse_responses(deployment: Deployment, body: dict[str, Any]) -> JSONRespon
     reasoning = body.get("reasoning")
     effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
     if _refused_effort(effort, rules.responses_efforts):
-        model = f"{deployment.model}-{deployment.model_version or rules.version}"
         return errors.openai_error(
             400,
-            f"Unsupported value: '{effort}' is not supported with the '{model}' model. "
+            f"Unsupported value: '{effort}' is not supported with the '{served_model(deployment)}' model. "
             f"Supported values are: {_listed(rules.responses_efforts)}.",
             param="reasoning.effort",
             code="unsupported_value",

@@ -27,22 +27,14 @@ LIVE: dict[str, Any] = json.loads((Path(__file__).parent / "fixtures" / "live_re
 # ``part`` are read as the response, an output item and a content part. A path
 # covers the fields under it.
 NOT_SIMULATED = {
-    # Live only, or sent back only when the request names it (service_tier).
-    *(
-        f".{name}"
-        for name in (
-            "access_programs agent_reference background frequency_penalty max_tool_calls moderation"
-            " presence_penalty prompt_cache_key prompt_cache_retention safety_identifier service_tier"
-            " tool_usage top_logprobs user"
-        ).split()
-    ),
+    # Live only: the account's programmes, the project's agent, a cache setting and hosted tools' usage.
+    *(f".{name}" for name in "access_programs agent_reference prompt_cache_retention tool_usage".split()),
     ".output.response_id",
     ".output.encrypted_content",
     ".output.phase",
     ".output.content.logprobs",
     ".obfuscation",
     ".usage.input_tokens_details.cache_write_tokens",
-    ".text.verbosity",
     ".content_filters.content_filter_raw",
     ".content_filters.content_filter_offsets",
     ".error.content_filters.content_filter_offsets",
@@ -52,8 +44,15 @@ NOT_SIMULATED = {
     ".error.request_id",
     ".error.additionalInfo.request_id",
 }
-# A project's JSON reply leaves these out; its stream and the account endpoint's reply send them, as the simulator does.
-STREAM_ONLY = {".store", ".previous_response_id", ".completed_at"}
+# A project's JSON reply leaves these out; its stream and the account endpoint's reply send them, as the simulator
+# does (tests/test_live_v1_replies.py holds their values).
+STREAM_ONLY = {
+    f".{name}"
+    for name in (
+        "store previous_response_id completed_at frequency_penalty max_tool_calls moderation presence_penalty"
+        " prompt_cache_key safety_identifier user"
+    ).split()
+}
 # Only the simulator sends these.
 SIMULATOR_ONLY = {
     *STREAM_ONLY,
@@ -126,6 +125,10 @@ def test_answers_have_the_live_shape(client, name):
     assert bool(ours["usage"]["output_tokens_details"]["reasoning_tokens"]) == bool(
         live["usage"]["output_tokens_details"]["reasoning_tokens"]
     )
+    # What the model reports for settings the request left out.
+    for field in ("temperature", "top_p", "service_tier", "background", "top_logprobs", "truncation", "tool_choice"):
+        assert ours[field] == live[field], field
+    assert ours["text"]["verbosity"] == live["text"]["verbosity"]
     same_shape(live, ours)
 
 
@@ -243,6 +246,9 @@ def test_the_request_limit_headers_are_the_live_ones(make_client):
     for _ in range(9):
         assert ask(client, "default").status_code == 200
     refused = client.post("/openai/v1/responses", headers=API_HEADERS, json={"model": "gpt-demo", "input": "pong"})
+    # Every answer names the model it served; no refusal does.
+    assert answered.headers["x-ms-served-model"] == LIVE["default"]["headers"]["x-ms-served-model"]
+    assert "x-ms-served-model" not in refused.headers and "x-ms-served-model" not in LIVE["burst"]["headers"]
     live = LIVE["burst"]["headers"]
     for header in ("retry-after", *REQUEST_HEADERS):
         if header != "x-ratelimit-reset-requests":

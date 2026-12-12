@@ -217,6 +217,37 @@ def test_the_chat_request_limit_headers_are_the_live_ones(make_client):
     assert (refused.headers["x-ratelimit-reset-requests"], live["x-ratelimit-reset-requests"]) == ("66", "65")
 
 
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+def test_a_responses_answer_reports_what_the_account_endpoint_reports(client):
+    """The fields a request did not set: the same names and the same values as the account endpoint's reply."""
+    live, ours = LIVE["responses"]["body"], ask(client, "responses").json()
+    live_only = {"access_programs", "prompt_cache_retention", "tool_usage"}
+    assert live.keys() - ours.keys() == live_only
+    assert ours.keys() - live.keys() == {"output_text", "conversation"}
+    varying = {"id", "created_at", "completed_at", "output", "usage", "content_filters", "model"}
+    for field in live.keys() - live_only - varying:
+        assert ours[field] == live[field], field
+    # A stream opens with tier "auto" live; the simulator reports the served tier throughout.
+    opened = LIVE["responses-stream"]["events"][0]["response"]
+    assert (opened["service_tier"], live["service_tier"]) == ("auto", "default")
+
+
+@pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
+@pytest.mark.parametrize("name", ["chat", "chat-stream", "embeddings", "responses", "responses-stream"])
+def test_every_answer_names_the_model_it_served(make_client, name):
+    config = reasoning_config()
+    config["deployments"][2]["model_version"] = "1"  # the embeddings model is not a listed one, so it names its version
+    answered = ask(make_client(config), name)
+    assert answered.headers["x-ms-served-model"] == LIVE[name]["headers"]["x-ms-served-model"]
+
+
+@pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
+@pytest.mark.parametrize("name", ["chat-jailbreak", "chat-minimal", "chat-unknown-model", "responses-jailbreak"])
+def test_no_refusal_names_a_served_model(client, name):
+    assert "x-ms-served-model" not in ask(client, name).headers
+    assert "x-ms-served-model" not in LIVE[name]["headers"]
+
+
 @pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
 def test_an_embeddings_answer_carries_only_the_live_rate_headers(make_client):
     client = limited(make_client)

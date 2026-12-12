@@ -196,6 +196,9 @@ observation, with no new HTTP surface or hosted-agent capability.
   ([MODEL-SERVING.md](MODEL-SERVING.md#reasoning))
 - `service_tier` (`auto`, `default`, `flex`, `priority`) is checked and
   reported back, with `auto` reported as `default`. Nothing is faster or slower
+- `x-ms-served-model` on a 200 when the deployment's model version is known,
+  and the defaults the account endpoint's Responses reply reports for fields
+  the request left out ([MODEL-SERVING.md](MODEL-SERVING.md#smaller-v1-inputs))
 - `model: "auto"` (Azure's model router) on the v1 chat and Responses routes
   is answered by the first chat deployment, whose name is the response's
   `model`, unless a deployment is itself named `auto`

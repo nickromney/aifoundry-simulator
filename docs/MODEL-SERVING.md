@@ -175,6 +175,20 @@ curl -s "http://localhost:8020/openai/v1/responses" \
 ## Smaller v1 inputs
 
 - `service_tier` is checked and reported back; `auto` is reported as `default`.
+  Responses reports `default` when the request names none, as live does; chat
+  reports only a tier the request names.
+- A Responses reply also has what the account endpoint reports for fields the
+  simulator does not take: `background: false`, `top_logprobs: 0`, the two
+  penalties at `0.0`, and `max_tool_calls`, `moderation`, `prompt_cache_key`,
+  `safety_identifier` and `user` as `null`. `text.verbosity` is `medium`, the only
+  value taken, and `tool_choice` is `auto` unless the request names one. A
+  reasoning model's deployment reports `temperature: 1` and `top_p: 0.98` when
+  they are not sent; any other reports `null`.
+- Every 200 from an Azure OpenAI or v1 route carries `x-ms-served-model`, the
+  model and its version (`gpt-6.1-terra-2026-10-26`), when the version is known:
+  the deployment sets `model_version`, or its model is listed in
+  `app/model_rules.py`. No refusal carries it, and the Model Inference routes
+  were not recorded and do not send it.
 - `model: "auto"` is Azure's model router. Here the first chat deployment
   answers and its name is the response's `model`.
 - `/api/projects/{project}/openai/v1/...` is the Foundry project endpoint. It
