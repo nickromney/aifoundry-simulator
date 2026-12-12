@@ -339,6 +339,7 @@ contracts:
       - tests/test_reasoning.py::test_reasoning_items_survive_every_way_of_continuing
       - tests/test_reasoning.py::test_output_filter_blocks_the_message_after_the_reasoning
       - tests/test_reasoning.py::test_reasoning_options_the_simulator_cannot_honour_are_refused
+      - tests/test_reasoning.py::test_a_reasoning_model_has_its_own_responses_parameters
     assertion_kind: http-json
 
   - id: V1-RESPONSES-LIVE-SHAPE
@@ -351,6 +352,9 @@ contracts:
       - tests/test_live_replies.py::test_streams_have_the_live_events
       - tests/test_live_replies.py::test_a_blocked_prompt_is_an_error_but_streams_a_refusal
       - tests/test_live_replies.py::test_a_spent_limit_is_refused_in_the_live_shape
+      - tests/test_live_replies.py::test_parameters_the_model_refuses_are_refused_as_live
+      - tests/test_live_replies.py::test_an_effort_nobody_knows_is_refused_for_the_same_field
+      - tests/test_live_v1_replies.py::test_effort_max_is_taken_on_responses_as_the_account_endpoint_takes_it
     assertion_kind: http-json
 
   - id: V1-CHAT-LIVE-SHAPE
@@ -366,6 +370,8 @@ contracts:
       - tests/test_live_v1_replies.py::test_a_blocked_chat_prompt_is_refused_as_live
       - tests/test_live_v1_replies.py::test_a_request_with_no_credential_is_refused_as_live
       - tests/test_live_v1_replies.py::test_a_spent_chat_limit_is_refused_as_live
+      - tests/test_live_v1_replies.py::test_chat_parameters_the_model_refuses_are_refused_as_live
+      - tests/test_live_v1_replies.py::test_function_tools_with_an_effort_are_refused_as_live
     assertion_kind: http-json
 
   - id: RAI-GUARDRAIL-SOURCES
@@ -399,6 +405,8 @@ contracts:
     owner_tests:
       - tests/test_reasoning.py::test_chat_reasoning_counts_towards_the_completion
       - tests/test_reasoning.py::test_chat_refuses_efforts_azure_does_not_take
+      - tests/test_reasoning.py::test_a_reasoning_model_has_its_own_chat_parameters
+      - tests/test_reasoning.py::test_another_model_keeps_every_parameter
     assertion_kind: http-json
 
   - id: V1-MODEL-ROUTER

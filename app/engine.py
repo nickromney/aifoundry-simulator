@@ -216,11 +216,13 @@ def responses_payload(
     conversation: str | None = None,
     prompt_text: str | None = None,
     reasoning_effort: str | None = None,
+    reasoning_summary: str | None = None,
 ) -> dict[str, Any]:
     """``tool_call`` makes the output a ``function_call`` item; ``structured`` is the text, already JSON.
 
     With a ``reasoning_effort`` the output starts with a ``reasoning`` item,
     and holds nothing else when reasoning used all of ``max_output_tokens``.
+    ``reasoning_summary`` is only reported: the item's summary stays empty.
     """
     input_tokens = estimate_tokens(prompt_text_from_messages(messages) if prompt_text is None else prompt_text)
     response_id = f"resp_{uuid.uuid4().hex[:24]}"
@@ -276,7 +278,9 @@ def responses_payload(
         "parallel_tool_calls": parallel_tool_calls,
         "previous_response_id": previous_response_id,
         "conversation": {"id": conversation} if conversation is not None else None,
-        "reasoning": None if reasoning_effort is None else {"effort": reasoning_effort, **REASONING_DEFAULTS},
+        "reasoning": None
+        if reasoning_effort is None
+        else {"effort": reasoning_effort, **REASONING_DEFAULTS, "summary": reasoning_summary},
         "status": status,
         "store": store,
         "output": output,

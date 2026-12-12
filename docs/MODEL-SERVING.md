@@ -113,9 +113,27 @@ Send `"reasoning": {"effort": "low"}` on Responses or `"reasoning_effort":
 | 0 | 16 | 48 | 128 | 256 | 512 | 1,024 |
 
 The numbers are the simulator's own; a real model decides for itself. A live
-`gpt-6.1-terra` spent 10 to 49 tokens on one-line prompts at `low`. Azure also
-limits efforts by model: that one refused `minimal`. Here every effort is taken. `max` is
+`gpt-6.1-terra` spent 10 to 49 tokens on one-line prompts at `low`. `max` is
 for Responses only, as on Azure.
+
+Any deployment takes an effort. A deployment is a reasoning model, with that
+model's own parameter rules, when its `model` is listed in
+`app/model_rules.py`. The one entry, `gpt-6.1-terra`, has the rules a live
+deployment showed on 11 December 2026, in the same error shapes:
+
+| Request | Reply |
+| --- | --- |
+| Responses with `temperature` | 400 `Unsupported parameter`, code `null` |
+| Responses with `max_tokens` | 400 `unknown_parameter` |
+| Responses with effort `minimal` | 400 `unsupported_value`, listing `none` to `max` |
+| Responses with `reasoning.summary: "auto"` | Answered; `reasoning.summary` is reported as `detailed` and the item's summary is empty |
+| Chat with `max_tokens` | 400 `unsupported_parameter`: use `max_completion_tokens` |
+| Chat with a `temperature` other than 1 | 400 `unsupported_value` |
+| Chat with effort `minimal` or `max` | 400 `unsupported_value`, listing `none` to `xhigh` |
+| Chat with function tools and an effort other than `none` | 400, `param: reasoning_effort` |
+
+Deployments of any other model, the example config's included, have no such
+rules. The Model Inference route (`/models/chat/completions`) has none either.
 
 - A Responses answer starts with a `reasoning` item (`summary` and `content`
   empty), so the message is `output[1]`, not `output[0]`. Streaming opens and
@@ -132,10 +150,13 @@ for Responses only, as on Azure.
 Some things a real reasoning model does are not simulated. It applies its own
 default effort when the request names none, though it may still spend nothing on
 an easy prompt; here nothing reasons unless asked. Live reasoning items also
-carry `encrypted_content` and a `response_id`, which are left out. And Azure documents that most reasoning models refuse `temperature`, `top_p` and
-chat's `max_tokens`; here they are still accepted. `reasoning.summary`
-is refused, and so are `reasoning.context` and `reasoning.mode` unless they have
-the values every reply reports, `all_turns` and `standard`.
+carry `encrypted_content` and a `response_id`, which are left out. Because
+there is no default effort, chat tools sent with no effort are answered, where
+the live model's default refuses them. Azure documents that most reasoning
+models refuse `top_p`; it was not recorded and is still accepted. A
+`reasoning.summary` other than `"auto"` on a listed model is refused, and so are
+`reasoning.context` and `reasoning.mode` unless they have the values every reply
+reports, `all_turns` and `standard`.
 
 ```bash
 curl -s "http://localhost:8020/openai/v1/responses" \

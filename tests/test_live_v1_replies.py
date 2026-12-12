@@ -4,9 +4,8 @@ tests/fixtures/live_v1.json holds gpt-6.1-terra's and text-embedding-3-small's
 replies of 11 December 2026, recorded through a temporary gateway API that sent
 them to the resource's /openai/v1 routes (docs/LIVE-CAPTURE.md, Part B). Each
 request is sent to the simulator and the answers must have the same status and
-fields, apart from the gaps listed here. The recorded refusals of parameters
-this model does not take are kept but not replayed: the simulator has no
-per-model parameter rules (docs/LIVE-COMPARISON-2026-12-11.md).
+fields, apart from the gaps listed here. The simulator's deployment serves the
+recorded model, so the model's own parameter rules apply (app/model_rules.py).
 """
 
 from __future__ import annotations
@@ -19,7 +18,8 @@ from typing import Any
 
 import pytest
 
-from tests.conftest import API_HEADERS, base_config
+from tests.conftest import API_HEADERS, base_config, reasoning_config
+from tests.test_live_replies import LIVE as PROJECT_LIVE
 from tests.test_live_replies import fields, without
 
 LIVE: dict[str, Any] = json.loads((Path(__file__).parent / "fixtures" / "live_v1.json").read_text())
@@ -46,6 +46,14 @@ CHATS = ["chat", "chat-low", "chat-cut", "chat-json", "chat-tool"]
 CHAT_STREAMS = ["chat-stream", "chat-cut-stream", "chat-tool-stream"]
 EMBEDDINGS = ["embeddings", "embeddings-again", "embeddings-later"]
 NOT_FOUND = ["chat-unknown-model", "responses-unknown-model", "embeddings-unknown"]
+# Parameters the model refuses on chat, matched field for field.
+REFUSED = ["chat-max-tokens", "chat-temperature", "chat-minimal"]
+
+
+@pytest.fixture
+def client(make_client):
+    """A deployment of the model the replies were recorded from."""
+    return make_client(reasoning_config())
 
 
 def same_shape(live: Any, ours: Any) -> None:
@@ -53,10 +61,13 @@ def same_shape(live: Any, ours: Any) -> None:
     assert without(fields(ours), SIMULATOR_ONLY) - fields(live) == set(), "simulator fields the live reply lacks"
 
 
-def ask(client, name: str):
-    """Send a recorded request to the simulator; a chat the live model reasoned on by default asks for medium."""
+def ask(client, name: str, **named: Any):
+    """Send a recorded request to the simulator; a chat the live model reasoned on by default asks for medium.
+
+    ``named`` adds fields the live model filled in for itself.
+    """
     recorded = LIVE[name]
-    request = {**recorded["request"], "model": MODELS.get(recorded["request"]["model"], "no-such-deployment")}
+    request = {**recorded["request"], "model": MODELS.get(recorded["request"]["model"], "no-such-deployment"), **named}
     reasoned = "body" in recorded and recorded["body"].get("usage", {}).get("completion_tokens_details", {})
     if reasoned and reasoned["reasoning_tokens"] and "reasoning_effort" not in request:
         request["reasoning_effort"] = "medium"
@@ -128,6 +139,37 @@ def test_an_unknown_deployment_is_refused_as_live(client, name):
     refused = ask(client, name)
     assert refused.json() == LIVE[name]["body"]
     assert "x-ms-error-code" not in refused.headers
+
+
+@pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
+@pytest.mark.parametrize("name", REFUSED)
+def test_chat_parameters_the_model_refuses_are_refused_as_live(client, name):
+    assert ask(client, name).json() == LIVE[name]["body"]
+
+
+@pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
+def test_function_tools_with_an_effort_are_refused_as_live(client):
+    # The recorded request names no effort and the live model used its default. The
+    # simulator has no default, so the request names the one the live model used.
+    assert "reasoning_effort" not in LIVE["chat-tool-reasoning"]["request"]
+    refused = ask(client, "chat-tool-reasoning", reasoning_effort="medium")
+    assert refused.json() == LIVE["chat-tool-reasoning"]["body"]
+    # With effort none the same tools are called, as recorded.
+    assert LIVE["chat-tool"]["request"]["reasoning_effort"] == "none"
+    assert ask(client, "chat-tool").json()["choices"][0]["finish_reason"] == "tool_calls"
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+def test_effort_max_is_taken_on_responses_as_the_account_endpoint_takes_it(client):
+    # The same request was refused through the project endpoint (invalid_payload). The simulator
+    # serves both paths with the account endpoint's code, so it answers on both.
+    assert PROJECT_LIVE["effort-max"]["request"] == LIVE["responses-max"]["request"]
+    assert (PROJECT_LIVE["effort-max"]["status"], LIVE["responses-max"]["status"]) == (400, 200)
+    for prefix in ("", "/api/projects/demo"):
+        request = {**LIVE["responses-max"]["request"], "model": "gpt-demo"}
+        answer = client.post(f"{prefix}/openai/v1/responses", headers=API_HEADERS, json=request)
+        assert answer.status_code == 200, prefix
+        assert answer.json()["reasoning"]["effort"] == LIVE["responses-max"]["body"]["reasoning"]["effort"] == "max"
 
 
 @pytest.mark.contract("V1-CHAT-LIVE-SHAPE")

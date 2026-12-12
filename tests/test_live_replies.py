@@ -4,9 +4,10 @@ tests/fixtures/live_responses.json holds gpt-6.1-terra's replies of 11
 December 2026 (docs/LIVE-CAPTURE.md says how they were made). Each request is
 sent to the simulator and the two answers must have the same status, the same
 events and the same fields, apart from the gaps listed here. Headers are not
-compared, and the recorded refusals of unsupported parameters are kept but not
-replayed: docs/LIVE-COMPARISON-2026-12-11.md lists how those differ. They came through
-a gateway and a Foundry project's endpoint, so some gaps may be the project's.
+compared. The simulator's deployment serves the recorded model, so the model's
+own parameter rules apply (app/model_rules.py). The replies came through a
+gateway and a Foundry project's endpoint, so some gaps may be the project's:
+docs/LIVE-COMPARISON-2026-12-11.md lists what still differs.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from tests.conftest import ADMIN_HEADERS, API_HEADERS, base_config
+from tests.conftest import ADMIN_HEADERS, API_HEADERS, base_config, reasoning_config
 
 LIVE: dict[str, Any] = json.loads((Path(__file__).parent / "fixtures" / "live_responses.json").read_text())
 
@@ -70,8 +71,16 @@ NOT_COMPARED = {".tools", ".text.format.schema", ".text.format.strict", ".reason
 EVENT_PARTS = {".response": "", ".item": ".output", ".part": ".output.content"}
 
 
-COMPARED = ["default", "low", "incomplete", "partial", "schema", "tool", "unstored", "jailbreak"]
+COMPARED = ["default", "low", "incomplete", "partial", "schema", "tool", "unstored", "summary", "jailbreak"]
 STREAMED = ["stream", "stream-incomplete", "tool-stream", "jailbreak-stream"]
+# Parameters the model refuses, matched field for field.
+REFUSED = ["temperature", "max-tokens", "effort-minimal"]
+
+
+@pytest.fixture
+def client(make_client):
+    """A deployment of the model the replies were recorded from."""
+    return make_client(reasoning_config())
 
 
 def fields(value: Any, path: str = "") -> set[str]:
@@ -131,6 +140,22 @@ def test_streams_have_the_live_events(client, name):
     for mine, theirs in zip(ours, live, strict=True):
         assert mine.get("output_index") == theirs.get("output_index")
         same_shape(theirs, mine)
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+@pytest.mark.parametrize("name", REFUSED)
+def test_parameters_the_model_refuses_are_refused_as_live(client, name):
+    live = {field: value for field, value in LIVE[name]["body"]["error"].items() if field != "request_id"}
+    assert ask(client, name).json() == {"error": live}
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+def test_an_effort_nobody_knows_is_refused_for_the_same_field(client):
+    # The project endpoint's own check answered this one (invalid_payload), so only what an account shares is held.
+    live, ours = LIVE["bad-effort"]["body"]["error"], ask(client, "bad-effort").json()["error"]
+    assert (
+        (ours["type"], ours["param"]) == (live["type"], live["param"]) == ("invalid_request_error", "reasoning.effort")
+    )
 
 
 def test_the_listed_gaps_are_real(client):

@@ -16,10 +16,11 @@ from typing import Any
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app import engine, errors, tools, wire
+from app import engine, errors, model_rules, tools, wire
 from app.config import Deployment
 from app.content_safety import FilterOutcome
 from app.generation import generate
+from app.model_rules import ReasoningModel
 from app.state import AppState
 from app.tools import FunctionTool, ToolCall
 
@@ -153,11 +154,15 @@ class _ResponsesRequest:
     text_format: dict[str, Any] | None
     service_tier: str | None
     reasoning_effort: str | None
+    reasoning_summary: str | None
     previous_response_id: str | None
     conversation: str | None
 
 
-def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONResponse:  # noqa: C901 - one check per field
+def _validate_responses_body(  # noqa: C901 - one check per field
+    body: dict[str, Any], rules: ReasoningModel | None = None
+) -> _ResponsesRequest | JSONResponse:
+    """Check a Responses body. ``rules`` are the deployment's, when it is a reasoning model."""
     supported = {
         "conversation",
         "input",
@@ -222,7 +227,12 @@ def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONRe
         reasoning = {}
     if not isinstance(reasoning, dict):
         return wire.validation_error("'reasoning' must be an object.", "reasoning", model_inference=False)
+    reasoning_summary = None
     for field, value in reasoning.items():
+        if rules is not None and (field, value) == ("summary", "auto"):
+            # A live reasoning model took it, reported its own choice and, for a short prompt, summarised nothing.
+            reasoning_summary = rules.auto_summary
+            continue
         # summary, context and mode change what a real model returns; nothing here could honour
         # them. The values every reply reports are taken, so a client can send them back.
         if field != "effort" and value is not None and value != engine.REASONING_DEFAULTS.get(field):
@@ -263,6 +273,7 @@ def _validate_responses_body(body: dict[str, Any]) -> _ResponsesRequest | JSONRe
         text_format=text_format,
         service_tier=service_tier,
         reasoning_effort=reasoning_effort,
+        reasoning_summary=reasoning_summary,
         previous_response_id=previous,
         conversation=conversation,
     )
@@ -299,6 +310,7 @@ class _ResponsesWire:
             previous_response_id=request.previous_response_id,
             conversation=request.conversation,
             reasoning_effort=request.reasoning_effort,
+            reasoning_summary=request.reasoning_summary,
         )
         if request.service_tier is not None:
             payload["service_tier"] = tools.served_tier(request.service_tier)
@@ -366,7 +378,10 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     body = await wire.read_json_body(request)
     if isinstance(body, JSONResponse):
         return body
-    validated = _validate_responses_body(body)
+    refused = model_rules.refuse_responses(deployment, body)
+    if refused is not None:
+        return refused
+    validated = _validate_responses_body(body, model_rules.reasoning_model(deployment))
     if isinstance(validated, JSONResponse):
         return validated
     stream = body.get("stream", False)

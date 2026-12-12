@@ -88,8 +88,7 @@ request log uses `responses`, a boolean, and only a total.
 All went through API Management to the project's `/openai/v1/responses`, so some
 fields may belong to the project endpoint rather than the account endpoint the
 simulator copies. `tests/test_live_replies.py` holds the simulator to these
-replies and lists the body fields it leaves out. It does not compare headers or
-replay the refused requests in the last table.
+replies and lists the body fields it leaves out. It does not compare headers.
 
 Confirmed, with no change needed:
 
@@ -108,6 +107,19 @@ Changed to match:
 | Blocked prompt | 400 with the verdict in `error.content_filters` and `innererror.code: "ContentFiltered"` | 400 with `code` and `message` only |
 | Spent limit | 429 `rate_limit_exceeded`, `type: "error"` | 429 with code `429` |
 | `content_filters` while streaming | `null` until the last event | Filled in from the first |
+| `temperature` on a reasoning model | 400 `Unsupported parameter`, with a null code | Accepted |
+| `max_tokens` on Responses | 400 `unknown_parameter` | 400 `parameter_not_supported` |
+| Effort `minimal` | 400 `unsupported_value` for this model | Accepted |
+| `reasoning.summary: "auto"` | Accepted and reported as `detailed`; the summary was empty for a short prompt | Refused by name |
+
+The last four are the model's rules, not the API's. `app/model_rules.py` lists
+them by model name, with `gpt-6.1-terra` the only entry, and applies them to a
+deployment whose `model` is listed. Any other deployment is as it was, so the
+example config's `gpt-4o-mini` deployments still take a temperature and every
+effort, and still answer `max_tokens` on Responses with
+`parameter_not_supported` (live would say `unknown_parameter` for any model, but
+only the reasoning model was recorded). `top_p` was not recorded and is still
+taken. Only `"auto"` is taken for a summary.
 
 Still different:
 
@@ -115,11 +127,8 @@ Still different:
 | --- | --- | --- |
 | Request that would exceed the token limit | Refused before it runs, on the estimate | Answered; the next one is refused |
 | `Retry-After` for the request limit | Seconds until one request is given back (6, at 10 a minute) | Seconds until the window ends |
-| `temperature` on a reasoning model | 400 `Unsupported parameter`, with a null code | Accepted |
-| `max_tokens` on Responses | 400 `unknown_parameter` | 400 `parameter_not_supported` |
-| Effort `minimal` | 400 `unsupported_value` for this model | Accepted |
-| Effort `max` | 400 `invalid_payload`, though the same endpoint lists `max` as supported | Accepted |
-| `reasoning.summary: "auto"` | Accepted; the summary was empty for a short prompt | Refused by name |
+| Effort `max` | 400 `invalid_payload`, though the same endpoint lists `max` as supported | Accepted (see below) |
+| An effort nobody knows (`huge`) | 400 `invalid_payload`, from the project endpoint's own check | 400 with the same `type` and `param`, no code, the simulator's wording |
 | Reasoning when no effort is sent | Default `medium`; easy prompts spent nothing | None |
 | Service headers | `x-ms-served-model` on answers only, `openai-processing-ms`, `apim-request-id` and others; no `x-ms-error-code` | `x-request-id` and `x-ms-region` |
 
@@ -136,7 +145,9 @@ Confirmed, with no change needed:
 - chat refuses a blocked prompt with a 400 even when streaming, unlike Responses;
 - chat reasoning counts towards `max_completion_tokens`; a cut reply has empty
   content and `finish_reason: "length"`;
-- chat does not take effort `max`; the live list is `none` to `xhigh`;
+- chat does not take effort `max`; the live list is `none` to `xhigh`. On a
+  reasoning model's deployment the simulator now refuses `max` on chat in the
+  shape recorded for `minimal`, which is inferred: `max` on chat was not recorded;
 - embeddings' body, apart from the `id` below.
 
 Changed to match:
@@ -151,18 +162,31 @@ Changed to match:
 | Chat block message | Ends with the fwlink | Ended at "documentation." |
 | No credential | The wording in `errors.unauthorized` | Told the caller which header to use |
 | Embeddings | No `id` | `embd-…` |
+| `max_tokens` on chat | 400 `unsupported_parameter`, pointing at `max_completion_tokens` | Accepted |
+| `temperature` other than 1 on chat | 400 `unsupported_value` | Accepted |
+| Effort `minimal` on chat | 400 `unsupported_value`, listing `none` to `xhigh` | Accepted |
+| Function tools with a reasoning effort on chat | 400, `param: reasoning_effort`: use Responses or effort `none` | Answered |
+
+These four are also the model's rules (`app/model_rules.py`), applied to the
+deployment-scoped and v1 chat routes of a listed model's deployment. The Model
+Inference route was not recorded and is unchanged.
 
 Still different:
 
 | Case | Live | Simulator |
 | --- | --- | --- |
-| Function tools with a reasoning effort on chat | 400, `param: reasoning_effort`: use Responses or effort `none` | Answered |
-| `max_tokens` on chat | 400 `unsupported_parameter` | Accepted |
-| `temperature` other than 1 on chat | 400 `unsupported_value` | Accepted |
-| Effort `max` on Responses | Accepted on the account endpoint, refused with `invalid_payload` through the project | Accepted |
+| Function tools on chat when no effort is sent | 400 as above, because the default effort is `medium` | Answered: the simulator has no default effort, so it refuses only when the request names one |
+| Effort `max` on Responses | Accepted on the account endpoint, refused with `invalid_payload` through the project | Accepted on both |
 | Protected material | Checked per streamed piece and on the reply | Not simulated |
 | Embeddings rate headers | Token limit and remaining only; two calls inside 10 seconds both answered | All the request and token headers, when limited |
 | 429 headers on chat | `x-ratelimit-remaining-requests: -1`, `reset-requests` 65, `Retry-After` 6 | Remaining 0, reset and `Retry-After` the window's end |
+
+Effort `max` stays accepted on purpose. The simulator serves
+`/api/projects/{project}/openai/v1/...` by rewriting the path to `/openai/v1/...`
+before routing (`app/main.py`), so both paths run the account endpoint's code and
+nothing after the rewrite knows which was called. Refusing `max` for the project
+path alone would mean carrying that through to the Responses checks for one
+case, where the project's reply contradicts its own list of supported values.
 
 The account endpoint's Responses reply adds `frequency_penalty`,
 `presence_penalty`, `max_tool_calls`, `moderation`, `prompt_cache_key`,

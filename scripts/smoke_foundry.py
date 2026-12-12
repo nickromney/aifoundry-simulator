@@ -198,6 +198,31 @@ def smoke_console_and_request_log() -> None:
         require("gpt-demo" in log.json()["summary"], f"expected gpt-demo in the summary, got {log.json()['summary']}")
 
 
+def smoke_reasoning_model() -> None:
+    """A deployment of a listed reasoning model refuses what that model refuses; one of another model does not."""
+    path = "/foundry/management/deployments/smoke-reasoning"
+    with client() as http:
+        created = http.put(path, headers=ADMIN_HEADERS, json={"model": "gpt-6.1-terra", "content_filter": None})
+        require(created.status_code in (200, 201), f"expected a deployment, got {created.status_code}: {created.text}")
+        try:
+            for model, expected in (("smoke-reasoning", 400), ("gpt-demo", 200)):
+                answer = http.post(
+                    "/openai/v1/responses",
+                    headers=API_HEADERS,
+                    json={"model": model, "input": "Return pong.", "temperature": 0.2},
+                )
+                require(answer.status_code == expected, f"{model}: expected {expected}, got {answer.status_code}")
+            refused = http.post(
+                "/openai/v1/chat/completions",
+                headers=API_HEADERS,
+                json={"model": "smoke-reasoning", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 8},
+            )
+            code = refused.json()["error"]["code"]
+            require((refused.status_code, code) == (400, "unsupported_parameter"), f"unexpected reply: {refused.text}")
+        finally:
+            http.delete(path, headers=ADMIN_HEADERS)
+
+
 def main() -> int:
     retry_call(check_health)
     smoke_root_hint()
@@ -211,6 +236,7 @@ def main() -> int:
     smoke_management()
     smoke_tools_and_conversations()
     smoke_console_and_request_log()
+    smoke_reasoning_model()
 
     print("foundry core smoke passed")
     print("- root hint, health, startup reachable")
@@ -224,6 +250,7 @@ def main() -> int:
     print("- management surface admin-gated")
     print("- tool call, conversation, JSON output and the project endpoint OK")
     print("- console served; request log lists chat, embeddings and responses")
+    print("- a reasoning model's deployment refuses temperature and chat max_tokens")
     return 0
 
 

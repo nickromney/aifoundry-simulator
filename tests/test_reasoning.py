@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from tests.conftest import API_HEADERS, CHAT_PATH, chat_body
+from tests.conftest import API_HEADERS, CHAT_PATH, chat_body, reasoning_config
 
 V1 = "/openai/v1"
 WEATHER = {"type": "function", "name": "get_weather", "parameters": {"type": "object"}}
@@ -188,3 +188,82 @@ def test_chat_refuses_efforts_azure_does_not_take(client):
     for bad in ("max", "huge", 1, {"effort": "low"}):
         refused = chat(client, reasoning_effort=bad)
         assert refused.status_code == 400 and refused.json()["error"]["param"] == "reasoning_effort", bad
+
+
+@pytest.fixture
+def reasoner(make_client):
+    """gpt-demo serves a reasoning model (app/model_rules.py); gpt-nofilter still serves gpt-4o-mini."""
+    return make_client(reasoning_config())
+
+
+def error(response) -> dict:
+    assert response.status_code == 400, response.text
+    return response.json()["error"]
+
+
+@pytest.mark.contract("V1-RESPONSES-REASONING")
+def test_a_reasoning_model_has_its_own_responses_parameters(reasoner, make_client):
+    # Any temperature is refused, the default included; nothing was recorded for top_p, which is still taken.
+    assert error(respond(reasoner, temperature=1))["param"] == "temperature"
+    assert respond(reasoner, top_p=0.5).status_code == 200
+    assert error(respond(reasoner, max_tokens=None))["code"] == "unknown_parameter"
+    # Only "auto" is taken for a summary; it is reported as the model's choice and summarises nothing.
+    summarised = respond(reasoner, reasoning={"effort": "low", "summary": "auto"}).json()
+    assert summarised["reasoning"]["summary"] == "detailed" and summarised["output"][0]["summary"] == []
+    assert respond(reasoner, reasoning={"summary": "auto"}).json()["reasoning"] is None
+    assert error(respond(reasoner, reasoning={"effort": "low", "summary": "concise"}))["param"] == "reasoning.summary"
+    for effort in ("none", "low", "medium", "high", "xhigh", "max"):
+        assert respond(reasoner, reasoning={"effort": effort}).status_code == 200, effort
+    for bad in ({"effort": "huge"}, {"effort": ["minimal"]}, "minimal"):
+        assert error(respond(reasoner, reasoning=bad))["code"] is None, bad
+
+    # The message names the deployment's own model version when it has one.
+    config = reasoning_config()
+    config["deployments"][0]["model_version"] = "2027-01-01"
+    refused = error(respond(make_client(config), reasoning={"effort": "minimal"}))
+    assert "'gpt-6.1-terra-2027-01-01' model" in refused["message"]
+
+
+@pytest.mark.contract("AOAI-CHAT-REASONING")
+def test_a_reasoning_model_has_its_own_chat_parameters(reasoner):
+    assert chat(reasoner, temperature=1, max_completion_tokens=400, max_tokens=None).status_code == 200
+    assert "does not support 0 with" in error(chat(reasoner, temperature=0))["message"]
+    assert error(chat(reasoner, temperature="warm"))["code"] is None
+    # "max" is refused like "minimal": the recorded list of what chat takes ends at xhigh.
+    refused = error(chat(reasoner, reasoning_effort="max"))
+    assert refused["code"] == "unsupported_value" and refused["message"].endswith("'high', and 'xhigh'.")
+    assert error(chat(reasoner, reasoning_effort="huge"))["code"] is None
+
+    weather = {"type": "function", "function": {"name": "get_weather"}}
+    for effort in ("low", "xhigh"):
+        refused = error(chat(reasoner, tools=[weather], reasoning_effort=effort))
+        assert (refused["param"], refused["code"]) == ("reasoning_effort", None)
+    assert chat(reasoner, tools=[], reasoning_effort="low").status_code == 200
+    assert chat(reasoner, tools=[weather], reasoning_effort="none").status_code == 200
+    # Nothing reasons unless asked, so tools with no effort are answered; a live model's default refuses them.
+    assert chat(reasoner, tools=[weather]).status_code == 200
+    # The v1 route has the same rules; the Model Inference route was not recorded and has none.
+    v1 = {"model": "gpt-demo", **chat_body("hello", max_tokens=8)}
+    assert error(reasoner.post(f"{V1}/chat/completions", headers=API_HEADERS, json=v1))["param"] == "max_tokens"
+    inference = reasoner.post("/models/chat/completions?api-version=2025-04-01", headers=API_HEADERS, json=v1)
+    assert inference.status_code == 200
+
+
+@pytest.mark.contract("AOAI-CHAT-REASONING")
+def test_another_model_keeps_every_parameter(reasoner):
+    """The rules belong to the model: a gpt-4o-mini deployment beside the reasoning one is as it was."""
+    plain = {"model": "gpt-nofilter", "input": "hello"}
+    for extra in ({"temperature": 0.2}, {"reasoning": {"effort": "minimal"}}):
+        assert reasoner.post(f"{V1}/responses", headers=API_HEADERS, json={**plain, **extra}).status_code == 200
+    for extra in ({"max_tokens": 8}, {"reasoning": {"effort": "low", "summary": "auto"}}):
+        refused = error(reasoner.post(f"{V1}/responses", headers=API_HEADERS, json={**plain, **extra}))
+        assert refused["code"] == "parameter_not_supported"
+    weather = {"type": "function", "function": {"name": "get_weather"}}
+    for extra in (
+        {"max_tokens": 8},
+        {"temperature": 0.2},
+        {"reasoning_effort": "minimal"},
+        {"tools": [weather], "reasoning_effort": "low"},
+    ):
+        body = {"model": "gpt-nofilter", **chat_body("hello", **extra)}
+        assert reasoner.post(f"{V1}/chat/completions", headers=API_HEADERS, json=body).status_code == 200, extra

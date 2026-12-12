@@ -188,7 +188,10 @@ observation, with no new HTTP surface or hosted-agent capability.
   tokens before the answer, counted in usage and towards the output limit, and
   a limit that reasoning uses up leaves no answer. Any deployment accepts it,
   and none reasons unless asked, where a real reasoning model has its own
-  default ([MODEL-SERVING.md](MODEL-SERVING.md#reasoning))
+  default. A deployment whose `model` is listed in `app/model_rules.py`
+  (`gpt-6.1-terra`) also refuses what that model refused live: `temperature`,
+  `max_tokens`, effort `minimal`, and function tools with an effort on chat
+  ([MODEL-SERVING.md](MODEL-SERVING.md#reasoning))
 - `service_tier` (`auto`, `default`, `flex`, `priority`) is checked and
   reported back, with `auto` reported as `default`. Nothing is faster or slower
 - `model: "auto"` (Azure's model router) on the v1 chat and Responses routes
