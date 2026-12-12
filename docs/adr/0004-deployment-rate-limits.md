@@ -40,6 +40,12 @@ testers rely on most.
    caller who waited 6 seconds would be refused again. Tokens keep their window.
 3. Requests are counted at admission. Tokens are charged from the answer's
    reported usage, after it is generated.
+   **Amended 2026-12-12:** tokens are charged when the request arrives, for an
+   estimate of its prompt, and a request whose estimate does not fit is refused
+   before it runs. Every recorded live reply was charged a quarter of its
+   prompt's characters (8 more on chat) and nothing for its answer, so charging
+   reported usage made `x-ratelimit-remaining-tokens` wrong on every answer and
+   let through the one request Azure refuses.
 4. A refused request gets 429 with `Retry-After`, `retry-after-ms` and the
    `x-ratelimit-*` headers; an answered one gets the `x-ratelimit-*` headers.
 5. The contract is labelled **adapted** where admission differs from Azure
@@ -50,9 +56,12 @@ testers rely on most.
 
 - ADR 0001's exclusion now reads as "limits a gateway applies", not "any
   rate limit".
-- Charging after the answer keeps the limiter out of request parsing and
-  makes the count equal to the `usage` a caller sees, at the cost of
-  admitting the request that crosses the limit.
+- Charging after the answer kept the limiter out of request parsing and
+  made the count equal to the `usage` a caller sees, at the cost of
+  admitting the request that crosses the limit. Since the amendment the route
+  reads the body once more to estimate it, only for a deployment with a token
+  limit, and the count no longer equals `usage`: output and reasoning tokens
+  are not charged, as they were not live.
 - The fixed token window is easy to reason about in a test, and a test can move
   the limiter's clock, but it does not reproduce Azure's burst behaviour.
 - Since the amendment, a spent request limit recovers one request at a time

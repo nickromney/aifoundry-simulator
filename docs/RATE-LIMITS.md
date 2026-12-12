@@ -57,7 +57,7 @@ validation, carries the headers for the limits it declares:
 | `x-ratelimit-limit-requests` | Requests that can be owed at once: `requests_per_minute`, unless the window is shorter than a minute |
 | `x-ratelimit-remaining-requests` | Requests that can be sent now; `-1` on a 429 from the request limit |
 | `x-ratelimit-limit-tokens` | `tokens_per_minute` |
-| `x-ratelimit-remaining-tokens` | Tokens left in the window |
+| `x-ratelimit-remaining-tokens` | Tokens left in the window; `0` on a 429 from the token limit |
 | `x-ratelimit-reset-requests` | Seconds until every request has been given back, when `requests_per_minute` is set |
 | `x-ratelimit-reset-tokens` | Seconds until the token window ends, when `tokens_per_minute` is set |
 | `x-ratelimit-renewalperiod-requests`, `x-ratelimit-renewalperiod-tokens` | Length of each window in seconds |
@@ -134,30 +134,37 @@ A deployment with no limits sends none of these headers.
 - **Token window.** One fixed 60-second window per deployment, opened by the
   first request after the previous one ended. All three route families (Azure
   OpenAI, Foundry v1, Model Inference) share a deployment's limits.
-- **Tokens.** A request is admitted while at least one token is left. The
-  `usage.total_tokens` its answer reports is charged afterwards, so the
-  request that crosses the limit is answered and the next one is refused.
-  Streamed answers are charged the same total. A semantic-cache hit is
-  charged no tokens; an answer with no `usage` (a validation error, a
-  content-filter refusal) is charged none.
+- **Tokens.** A request is charged when it arrives, for an estimate of its
+  prompt, as a live deployment charged it: the characters of its `input`,
+  `messages` and `instructions` text divided by four and rounded down, plus 8 on
+  chat. Tools, a schema, the output limit and the answer cost nothing, so what
+  `usage` then reports is not what was charged. A request whose estimate is
+  more than the window has left is refused before it runs, and takes nothing;
+  so is any request once nothing is left. A blocked prompt and a request that
+  fails validation keep their charge. A semantic-cache hit is given its back.
 - **Fault rules first.** A [fault rule](FAULTS-AND-RESET.md) that fires
   replaces the answer before the limiter runs, so an injected failure is not
   counted.
 
-Token counts are the simulator's estimate (about four characters per token),
-not a tokenizer's.
+The estimate reproduces every charge in the recordings: 3 tokens for "Return
+pong." on Responses, 16 for a 33-character chat message, 1 then 2 and 2 for the
+three embeddings calls. Those were all single short messages. What live charges
+for several messages, for a function call's output or for the turns of a
+previous response was not recorded: here every message's text counts, the 8 is
+added once per chat request, and earlier turns the request does not send count
+for nothing.
 
 ## What differs from Azure
 
 The status code, `Retry-After` and header names are the contract. Admission
 is **adapted**:
 
-- Azure estimates a request's tokens when it arrives and can refuse a single
-  request that would exceed the quota. The simulator charges reported usage after
-  the answer. On a live Responses deployment the estimate was the prompt's
-  characters divided by four: a 37,200-character prompt took 9,300 from the
-  limit, though the model counted 6,006 tokens, and one twice as long was refused
-  before it ran. `max_output_tokens` was not counted.
+- The token estimate is the recorded one (a 37,200-character prompt took 9,300
+  from the limit, though the model counted 6,006 tokens, and one twice as long
+  was refused before it ran), applied beyond what was recorded as above.
+- A live deployment answered a request that failed validation with no rate-limit
+  headers at all, so it probably checks the body before the limiter. The
+  simulator counts and charges such a request.
 - Azure can throttle a burst before its limit is reached. The simulator admits
   requests until the limit's worth are owed.
 - The 429 message is the simulator's own wording, except on v1 chat.
