@@ -340,6 +340,7 @@ contracts:
       - tests/test_reasoning.py::test_output_filter_blocks_the_message_after_the_reasoning
       - tests/test_reasoning.py::test_reasoning_options_the_simulator_cannot_honour_are_refused
       - tests/test_reasoning.py::test_a_reasoning_model_has_its_own_responses_parameters
+      - tests/test_reasoning.py::test_a_reasoning_model_reasons_by_default_when_asked_a_question
     assertion_kind: http-json
 
   - id: V1-RESPONSES-LIVE-SHAPE
@@ -406,6 +407,7 @@ contracts:
       - tests/test_reasoning.py::test_chat_reasoning_counts_towards_the_completion
       - tests/test_reasoning.py::test_chat_refuses_efforts_azure_does_not_take
       - tests/test_reasoning.py::test_a_reasoning_model_has_its_own_chat_parameters
+      - tests/test_reasoning.py::test_a_reasoning_model_reasons_by_default_on_chat
       - tests/test_reasoning.py::test_another_model_keeps_every_parameter
     assertion_kind: http-json
 

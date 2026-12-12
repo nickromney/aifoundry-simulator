@@ -9,6 +9,10 @@ wire format does, an effort included.
 The one entry was read from a live deployment's refusals of 11 December 2026
 (docs/LIVE-COMPARISON-2026-12-11.md), and the messages are the ones it sent.
 The Model Inference routes were not recorded and are not checked.
+
+A reasoning model also has a default effort, used when a request names none.
+The live model did not always spend it: ``thinks_unasked`` is the simulator's
+own rule for when it does.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from fastapi.responses import JSONResponse
 
 from app import engine, errors
 from app.config import Deployment
+from app.tools import ToolCall
 
 
 @dataclass(frozen=True)
@@ -31,6 +36,8 @@ class ReasoningModel:
     chat_efforts: tuple[str, ...]
     # What a reply reports for ``reasoning.summary: "auto"``.
     auto_summary: str
+    # The effort of a request that names none.
+    default_effort: str
 
 
 REASONING_MODELS: dict[str, ReasoningModel] = {
@@ -39,12 +46,37 @@ REASONING_MODELS: dict[str, ReasoningModel] = {
         responses_efforts=("none", "low", "medium", "high", "xhigh", "max"),
         chat_efforts=("none", "low", "medium", "high", "xhigh"),
         auto_summary="detailed",
+        default_effort="medium",
     ),
 }
 
 
 def reasoning_model(deployment: Deployment) -> ReasoningModel | None:
     return REASONING_MODELS.get(deployment.model)
+
+
+def thinks_unasked(messages: list[Any], tool_call: ToolCall | None) -> bool:
+    """Whether a default effort spends its tokens on this request.
+
+    A real model decides. The recorded one spent nothing on "Return pong." or
+    on a request it answered with a function call, and reasoned about each
+    question, so the rule is: the last user message asks one and no tool is called.
+    """
+    return tool_call is None and "?" in engine.last_user_message(messages)
+
+
+def effort_for(
+    deployment: Deployment, named: str | None, messages: list[Any], tool_call: ToolCall | None
+) -> tuple[str | None, bool]:
+    """(the effort this request runs at, whether it spends that effort's tokens).
+
+    An effort the request names is always spent. A reasoning model's default
+    is spent when ``thinks_unasked``; any other model has no default.
+    """
+    rules = reasoning_model(deployment)
+    if named is not None or rules is None:
+        return named, True
+    return rules.default_effort, thinks_unasked(messages, tool_call)
 
 
 def _listed(values: tuple[str, ...]) -> str:
@@ -108,6 +140,8 @@ def refuse_chat(deployment: Deployment, body: dict[str, Any], *, tools: bool) ->
             code="unsupported_value",
         )
     effort = body.get("reasoning_effort")
+    if effort is None:
+        effort = rules.default_effort
     if _refused_effort(effort, rules.chat_efforts):
         return errors.openai_error(
             400,

@@ -130,7 +130,14 @@ deployment showed on 11 December 2026, in the same error shapes:
 | Chat with `max_tokens` | 400 `unsupported_parameter`: use `max_completion_tokens` |
 | Chat with a `temperature` other than 1 | 400 `unsupported_value` |
 | Chat with effort `minimal` or `max` | 400 `unsupported_value`, listing `none` to `xhigh` |
-| Chat with function tools and an effort other than `none` | 400, `param: reasoning_effort` |
+| Chat with function tools and an effort other than `none`, or no effort | 400, `param: reasoning_effort` |
+| Either, with no effort | Runs at the default, `medium`, which Responses reports |
+
+The default effort does not always spend its 128 tokens. The live model spent
+nothing on "Return pong." or on a request it answered with a function call, and
+reasoned about questions, so the simulator's rule is: the default is spent when
+the last user message contains a `?` and no tool is called. An effort the
+request names is always spent.
 
 Deployments of any other model, the example config's included, have no such
 rules. The Model Inference route (`/models/chat/completions`) has none either.
@@ -147,12 +154,11 @@ rules. The Model Inference route (`/models/chat/completions`) has none either.
 - Reasoning items can be sent back as input and are kept in conversations. They
   add nothing to the next prompt.
 
-Some things a real reasoning model does are not simulated. It applies its own
-default effort when the request names none, though it may still spend nothing on
-an easy prompt; here nothing reasons unless asked. Live reasoning items also
-carry `encrypted_content` and a `response_id`, which are left out. Because
-there is no default effort, chat tools sent with no effort are answered, where
-the live model's default refuses them. Azure documents that most reasoning
+Some things a real reasoning model does are not simulated. It decides for
+itself how long to think, and may spend nothing even at a named effort. A
+deployment of a model that is not listed has no default effort and reasons only
+when asked. Live reasoning items also carry `encrypted_content` and a
+`response_id`, which are left out. Azure documents that most reasoning
 models refuse `top_p`; it was not recorded and is still accepted. A
 `reasoning.summary` other than `"auto"` on a listed model is refused, and so are
 `reasoning.context` and `reasoning.mode` unless they have the values every reply

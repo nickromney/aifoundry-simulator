@@ -289,6 +289,7 @@ class _ResponsesWire:
     def build(self, deployment: Deployment, messages: list[Any], prompt_text: str) -> dict[str, Any]:
         request, body = self.request, self.request.body
         text_format = body["text"]["format"] if "text" in body else None
+        effort, spent = model_rules.effort_for(deployment, request.reasoning_effort, messages, self.tool_call)
         payload = engine.responses_payload(
             model=deployment.name,
             messages=messages,
@@ -309,8 +310,9 @@ class _ResponsesWire:
             parallel_tool_calls=body.get("parallel_tool_calls", True),
             previous_response_id=request.previous_response_id,
             conversation=request.conversation,
-            reasoning_effort=request.reasoning_effort,
+            reasoning_effort=effort,
             reasoning_summary=request.reasoning_summary,
+            reasoning_spent=spent,
         )
         if request.service_tier is not None:
             payload["service_tier"] = tools.served_tier(request.service_tier)

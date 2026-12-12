@@ -62,8 +62,9 @@ In priority order.
    tokens counted as `reasoning_tokens`. It reported `temperature: 1`, `top_p:
    0.98` and `reasoning.effort: "medium"` without being asked. Another, to a
    one-word prompt, reported the same effort but spent no reasoning tokens and had
-   no reasoning item. The simulator still reasons only when the request names an effort, and reports `null` for a
-   temperature or `top_p` that was not sent.
+   no reasoning item. A deployment of that model now has the same default
+   (see below); any other still reasons only when the request names an effort.
+   The simulator reports `null` for a temperature or `top_p` that was not sent.
 3. **The RPM ratio in [RATE-LIMITS.md](RATE-LIMITS.md) was incomplete (fixed).**
    It said Azure gives 6 RPM per 1,000 TPM. That holds for the embeddings
    deployment, but both chat deployments get 1. The ratio depends on the model.
@@ -111,8 +112,9 @@ Changed to match:
 | `max_tokens` on Responses | 400 `unknown_parameter` | 400 `parameter_not_supported` |
 | Effort `minimal` | 400 `unsupported_value` for this model | Accepted |
 | `reasoning.summary: "auto"` | Accepted and reported as `detailed`; the summary was empty for a short prompt | Refused by name |
+| Reasoning when no effort is sent | Default `medium`; easy prompts spent nothing | None |
 
-The last four are the model's rules, not the API's. `app/model_rules.py` lists
+The last five are the model's rules, not the API's. `app/model_rules.py` lists
 them by model name, with `gpt-6.1-terra` the only entry, and applies them to a
 deployment whose `model` is listed. Any other deployment is as it was, so the
 example config's `gpt-4o-mini` deployments still take a temperature and every
@@ -120,6 +122,16 @@ effort, and still answer `max_tokens` on Responses with
 `parameter_not_supported` (live would say `unknown_parameter` for any model, but
 only the reasoning model was recorded). `top_p` was not recorded and is still
 taken. Only `"auto"` is taken for a summary.
+
+The default effort is always reported. Whether it is spent is the simulator's
+own rule, fitted to the recordings: the live model spent nothing on "Return
+pong." or on a request it answered with a function call, and reasoned about
+every question, so the default spends its tokens (128 for `medium`) when the last
+user message contains a `?` and no tool is called. A real model decides for
+itself, and an effort the request names is still always spent: live spent
+nothing on "Return pong." even at `max`, where the simulator spends the cap.
+With that rule the tests replay every recorded request as it was sent, where
+they used to add the effort the live model had chosen.
 
 Still different:
 
@@ -129,7 +141,6 @@ Still different:
 | `Retry-After` for the request limit | Seconds until one request is given back (6, at 10 a minute) | Seconds until the window ends |
 | Effort `max` | 400 `invalid_payload`, though the same endpoint lists `max` as supported | Accepted (see below) |
 | An effort nobody knows (`huge`) | 400 `invalid_payload`, from the project endpoint's own check | 400 with the same `type` and `param`, no code, the simulator's wording |
-| Reasoning when no effort is sent | Default `medium`; easy prompts spent nothing | None |
 | Service headers | `x-ms-served-model` on answers only, `openai-processing-ms`, `apim-request-id` and others; no `x-ms-error-code` | `x-request-id` and `x-ms-region` |
 
 ## Second recording: chat completions, embeddings and auth
@@ -169,13 +180,13 @@ Changed to match:
 
 These four are also the model's rules (`app/model_rules.py`), applied to the
 deployment-scoped and v1 chat routes of a listed model's deployment. The Model
-Inference route was not recorded and is unchanged.
+Inference route was not recorded and is unchanged. Tools sent with no effort
+are refused too, as recorded, because the model's default effort is `medium`.
 
 Still different:
 
 | Case | Live | Simulator |
 | --- | --- | --- |
-| Function tools on chat when no effort is sent | 400 as above, because the default effort is `medium` | Answered: the simulator has no default effort, so it refuses only when the request names one |
 | Effort `max` on Responses | Accepted on the account endpoint, refused with `invalid_payload` through the project | Accepted on both |
 | Protected material | Checked per streamed piece and on the reply | Not simulated |
 | Embeddings rate headers | Token limit and remaining only; two calls inside 10 seconds both answered | All the request and token headers, when limited |

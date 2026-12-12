@@ -61,18 +61,10 @@ def same_shape(live: Any, ours: Any) -> None:
     assert without(fields(ours), SIMULATOR_ONLY) - fields(live) == set(), "simulator fields the live reply lacks"
 
 
-def ask(client, name: str, **named: Any):
-    """Send a recorded request to the simulator; a chat the live model reasoned on by default asks for medium.
-
-    ``named`` adds fields the live model filled in for itself.
-    """
+def ask(client, name: str):
+    """Send a recorded request to the simulator as it was sent, but for the deployment's name."""
     recorded = LIVE[name]
-    request = {**recorded["request"], "model": MODELS.get(recorded["request"]["model"], "no-such-deployment"), **named}
-    reasoned = "body" in recorded and recorded["body"].get("usage", {}).get("completion_tokens_details", {})
-    if reasoned and reasoned["reasoning_tokens"] and "reasoning_effort" not in request:
-        request["reasoning_effort"] = "medium"
-    if "stream" in request and "reasoning_effort" not in request:
-        request["reasoning_effort"] = "low" if "cut" in name else "none"
+    request = {**recorded["request"], "model": MODELS.get(recorded["request"]["model"], "no-such-deployment")}
     response = client.post(f"/openai/v1{recorded['path']}", headers=API_HEADERS, json=request)
     assert response.status_code == recorded["status"], response.text
     return response
@@ -100,6 +92,9 @@ def test_chat_answers_have_the_live_shape(client, name):
     live, ours = LIVE[name]["body"], ask(client, name).json()
     assert ours["choices"][0]["finish_reason"] == live["choices"][0]["finish_reason"]
     assert ours["choices"][0]["message"].keys() == live["choices"][0]["message"].keys()
+    # With no effort named, the model's default is spent on the prompts the live model spent it on.
+    spent = [reply["usage"]["completion_tokens_details"]["reasoning_tokens"] for reply in (ours, live)]
+    assert bool(spent[0]) == bool(spent[1])
     if live["choices"][0]["content_filter_results"] == {}:
         assert ours["choices"][0]["content_filter_results"] == {}
     same_shape(live, ours)
@@ -149,11 +144,9 @@ def test_chat_parameters_the_model_refuses_are_refused_as_live(client, name):
 
 @pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
 def test_function_tools_with_an_effort_are_refused_as_live(client):
-    # The recorded request names no effort and the live model used its default. The
-    # simulator has no default, so the request names the one the live model used.
+    # The recorded request names no effort: the model's default is what refuses it.
     assert "reasoning_effort" not in LIVE["chat-tool-reasoning"]["request"]
-    refused = ask(client, "chat-tool-reasoning", reasoning_effort="medium")
-    assert refused.json() == LIVE["chat-tool-reasoning"]["body"]
+    assert ask(client, "chat-tool-reasoning").json() == LIVE["chat-tool-reasoning"]["body"]
     # With effort none the same tools are called, as recorded.
     assert LIVE["chat-tool"]["request"]["reasoning_effort"] == "none"
     assert ask(client, "chat-tool").json()["choices"][0]["finish_reason"] == "tool_calls"

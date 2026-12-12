@@ -217,17 +217,20 @@ def responses_payload(
     prompt_text: str | None = None,
     reasoning_effort: str | None = None,
     reasoning_summary: str | None = None,
+    reasoning_spent: bool = True,
 ) -> dict[str, Any]:
     """``tool_call`` makes the output a ``function_call`` item; ``structured`` is the text, already JSON.
 
     With a ``reasoning_effort`` the output starts with a ``reasoning`` item,
     and holds nothing else when reasoning used all of ``max_output_tokens``.
     ``reasoning_summary`` is only reported: the item's summary stays empty.
+    ``reasoning_spent`` false reports the effort and spends none of it, as a
+    model does when it applies its default effort to a prompt that needs no thought.
     """
     input_tokens = estimate_tokens(prompt_text_from_messages(messages) if prompt_text is None else prompt_text)
     response_id = f"resp_{uuid.uuid4().hex[:24]}"
     created_at = int(time.time())
-    reasoning_tokens, answer_tokens = _spend_reasoning(reasoning_effort, max_output_tokens)
+    reasoning_tokens, answer_tokens = _spend_reasoning(reasoning_effort if reasoning_spent else None, max_output_tokens)
     output: list[dict[str, Any]] = []
     if reasoning_tokens:
         output.append({"id": f"rs_{uuid.uuid4().hex[:24]}", "type": "reasoning", "summary": [], "content": []})

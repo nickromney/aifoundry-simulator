@@ -212,6 +212,16 @@ def smoke_reasoning_model() -> None:
                     json={"model": model, "input": "Return pong.", "temperature": 0.2},
                 )
                 require(answer.status_code == expected, f"{model}: expected {expected}, got {answer.status_code}")
+            asked = http.post(
+                "/openai/v1/responses",
+                headers=API_HEADERS,
+                json={"model": "smoke-reasoning", "input": "Is 221 prime?"},
+            ).json()
+            kinds = [item["type"] for item in asked["output"]]
+            require(
+                (asked["reasoning"]["effort"], kinds) == ("medium", ["reasoning", "message"]),
+                f"expected the default effort to be spent on a question, got {asked['reasoning']} and {kinds}",
+            )
             refused = http.post(
                 "/openai/v1/chat/completions",
                 headers=API_HEADERS,
@@ -250,7 +260,7 @@ def main() -> int:
     print("- management surface admin-gated")
     print("- tool call, conversation, JSON output and the project endpoint OK")
     print("- console served; request log lists chat, embeddings and responses")
-    print("- a reasoning model's deployment refuses temperature and chat max_tokens")
+    print("- a reasoning model's deployment refuses temperature and chat max_tokens, and reasons by default")
     return 0
 
 

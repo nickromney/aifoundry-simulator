@@ -186,11 +186,12 @@ observation, with no new HTTP surface or hosted-agent capability.
 - Reasoning effort (`reasoning.effort` on Responses, `reasoning_effort` on
   chat). No model thinks: each effort spends a fixed number of reasoning
   tokens before the answer, counted in usage and towards the output limit, and
-  a limit that reasoning uses up leaves no answer. Any deployment accepts it,
-  and none reasons unless asked, where a real reasoning model has its own
-  default. A deployment whose `model` is listed in `app/model_rules.py`
-  (`gpt-6.1-terra`) also refuses what that model refused live: `temperature`,
-  `max_tokens`, effort `minimal`, and function tools with an effort on chat
+  a limit that reasoning uses up leaves no answer. Any deployment accepts it.
+  A deployment whose `model` is listed in `app/model_rules.py`
+  (`gpt-6.1-terra`) also refuses what that model refused live (`temperature`,
+  `max_tokens`, effort `minimal`, and function tools with an effort on chat)
+  and has its default effort, spent when the last user message asks a
+  question and no tool is called. No other deployment reasons unless asked
   ([MODEL-SERVING.md](MODEL-SERVING.md#reasoning))
 - `service_tier` (`auto`, `default`, `flex`, `priority`) is checked and
   reported back, with `auto` reported as `default`. Nothing is faster or slower

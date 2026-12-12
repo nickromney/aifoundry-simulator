@@ -108,11 +108,8 @@ def same_shape(live: Any, ours: Any) -> None:
 
 
 def ask(client, name: str):
-    """Send a recorded request to the simulator, naming the effort the live model used by default."""
+    """Send a recorded request to the simulator as it was sent, but for the deployment's name."""
     request = {**LIVE[name]["request"], "model": "gpt-demo"}
-    final = LIVE[name]["events"][-1]["response"] if "events" in LIVE[name] else LIVE[name]["body"]
-    if "reasoning" not in request and any(item["type"] == "reasoning" for item in final.get("output", [])):
-        request["reasoning"] = {"effort": final["reasoning"]["effort"]}
     response = client.post("/openai/v1/responses", headers=API_HEADERS, json=request)
     assert response.status_code == LIVE[name]["status"], response.text
     return response
@@ -123,9 +120,12 @@ def ask(client, name: str):
 def test_answers_have_the_live_shape(client, name):
     live, ours = LIVE[name]["body"], ask(client, name).json()
     assert ours["status"] == live["status"] and ours["incomplete_details"] == live["incomplete_details"]
+    # With no effort named the model's default is reported, and spent on the prompts the live model spent it on.
     assert [item["type"] for item in ours["output"]] == [item["type"] for item in live["output"]]
-    if "reasoning" in LIVE[name]["request"]:
-        assert ours["reasoning"] == live["reasoning"]
+    assert ours["reasoning"] == live["reasoning"]
+    assert bool(ours["usage"]["output_tokens_details"]["reasoning_tokens"]) == bool(
+        live["usage"]["output_tokens_details"]["reasoning_tokens"]
+    )
     same_shape(live, ours)
 
 
