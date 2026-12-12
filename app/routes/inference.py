@@ -174,7 +174,8 @@ async def _answer(
     response = await runner(state, deployment, request, **options)
     # The runner notes the tokens its answer reports; an error answer notes none.
     charged = state.rate_limits.charge(deployment, getattr(request.state, wire.TOKENS_USED, 0))
-    response.headers.update(charged.headers())
+    # A live embeddings answer carried the token limit and what was left of it, and nothing else.
+    response.headers.update(charged.headers(totals_only=deployment.kind == "embeddings"))
     return response, False
 
 

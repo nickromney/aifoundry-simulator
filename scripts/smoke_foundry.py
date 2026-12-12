@@ -233,6 +233,25 @@ def smoke_reasoning_model() -> None:
             http.delete(path, headers=ADMIN_HEADERS)
 
 
+def smoke_request_limit() -> None:
+    """Ten requests a minute: ten at once are answered and the eleventh waits for one to be given back."""
+    path = "/foundry/management/deployments/smoke-limited"
+    limited = {"model": "gpt-4o-mini", "content_filter": None, "requests_per_minute": 10}
+    with client() as http:
+        created = http.put(path, headers=ADMIN_HEADERS, json=limited)
+        require(created.status_code in (200, 201), f"expected a deployment, got {created.status_code}: {created.text}")
+        try:
+            body = {"model": "smoke-limited", "messages": [{"role": "user", "content": "hi"}]}
+            answers = [http.post("/openai/v1/chat/completions", headers=API_HEADERS, json=body) for _ in range(11)]
+            statuses = [answer.status_code for answer in answers]
+            require(statuses == [200] * 10 + [429], f"expected ten answers and a 429, got {statuses}")
+            refused = answers[-1].headers
+            found = (refused["retry-after"], refused["x-ratelimit-remaining-requests"])
+            require(found == ("6", "-1"), f"expected Retry-After 6 and -1 remaining, got {found}")
+        finally:
+            http.delete(path, headers=ADMIN_HEADERS)
+
+
 def main() -> int:
     retry_call(check_health)
     smoke_root_hint()
@@ -247,6 +266,7 @@ def main() -> int:
     smoke_tools_and_conversations()
     smoke_console_and_request_log()
     smoke_reasoning_model()
+    smoke_request_limit()
 
     print("foundry core smoke passed")
     print("- root hint, health, startup reachable")
@@ -261,6 +281,7 @@ def main() -> int:
     print("- tool call, conversation, JSON output and the project endpoint OK")
     print("- console served; request log lists chat, embeddings and responses")
     print("- a reasoning model's deployment refuses temperature and chat max_tokens, and reasons by default")
+    print("- a spent request limit answers 429 with Retry-After for one request")
     return 0
 
 

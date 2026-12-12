@@ -218,3 +218,34 @@ def test_a_spent_limit_is_refused_in_the_live_shape(make_client, name, limit):
     for message in (refused.json()["error"]["message"], live["body"]["error"]["message"]):
         assert f"exceeded {kind} rate limit" in message
     assert int(refused.headers["retry-after"]) >= 1 and int(live["headers"]["retry-after"]) >= 1
+
+
+REQUEST_HEADERS = [f"x-ratelimit-{name}-requests" for name in ("limit", "remaining", "reset", "renewalperiod")]
+
+
+def limited(make_client):
+    """A client with the live deployments' limits, on a clock that stands still."""
+    config = reasoning_config()
+    config["deployments"][0] |= {"requests_per_minute": 10, "tokens_per_minute": 10_000}
+    config["deployments"][2] |= {"requests_per_minute": 6, "request_window_seconds": 10, "tokens_per_minute": 1000}
+    client = make_client(config)
+    client.app.state.foundry.rate_limits.clock = lambda: 1000.0
+    return client
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+def test_the_request_limit_headers_are_the_live_ones(make_client):
+    client = limited(make_client)
+    answered = ask(client, "default")
+    for header in REQUEST_HEADERS:
+        assert answered.headers[header] == LIVE["default"]["headers"][header], header
+    # Live gives one request back every six seconds: the eleventh at once is refused for six.
+    for _ in range(9):
+        assert ask(client, "default").status_code == 200
+    refused = client.post("/openai/v1/responses", headers=API_HEADERS, json={"model": "gpt-demo", "input": "pong"})
+    live = LIVE["burst"]["headers"]
+    for header in ("retry-after", *REQUEST_HEADERS):
+        if header != "x-ratelimit-reset-requests":
+            assert refused.headers[header] == live[header], header
+    # Eleven requests' worth of six seconds; the live ten took a second to send.
+    assert (refused.headers["x-ratelimit-reset-requests"], live["x-ratelimit-reset-requests"]) == ("66", "65")

@@ -89,7 +89,8 @@ request log uses `responses`, a boolean, and only a total.
 All went through API Management to the project's `/openai/v1/responses`, so some
 fields may belong to the project endpoint rather than the account endpoint the
 simulator copies. `tests/test_live_replies.py` holds the simulator to these
-replies and lists the body fields it leaves out. It does not compare headers.
+replies and lists the body fields it leaves out. Of the headers it compares
+only the request-limit ones.
 
 Confirmed, with no change needed:
 
@@ -113,8 +114,12 @@ Changed to match:
 | Effort `minimal` | 400 `unsupported_value` for this model | Accepted |
 | `reasoning.summary: "auto"` | Accepted and reported as `detailed`; the summary was empty for a short prompt | Refused by name |
 | Reasoning when no effort is sent | Default `medium`; easy prompts spent nothing | None |
+| `Retry-After` for the request limit | Seconds until one request is given back (6, at 10 a minute) | Seconds until the window ends |
 
-The last five are the model's rules, not the API's. `app/model_rules.py` lists
+The limiter now gives requests back one at a time instead of reopening a fixed
+window, so that `Retry-After` is true of it
+([RATE-LIMITS.md](RATE-LIMITS.md), [ADR 0004](adr/0004-deployment-rate-limits.md)).
+The five rows before it are the model's rules, not the API's. `app/model_rules.py` lists
 them by model name, with `gpt-6.1-terra` the only entry, and applies them to a
 deployment whose `model` is listed. Any other deployment is as it was, so the
 example config's `gpt-4o-mini` deployments still take a temperature and every
@@ -138,7 +143,7 @@ Still different:
 | Case | Live | Simulator |
 | --- | --- | --- |
 | Request that would exceed the token limit | Refused before it runs, on the estimate | Answered; the next one is refused |
-| `Retry-After` for the request limit | Seconds until one request is given back (6, at 10 a minute) | Seconds until the window ends |
+| `Retry-After` and `x-ratelimit-reset-tokens` for the token limit | 30 and 0 | Both the seconds until the token window ends |
 | Effort `max` | 400 `invalid_payload`, though the same endpoint lists `max` as supported | Accepted (see below) |
 | An effort nobody knows (`huge`) | 400 `invalid_payload`, from the project endpoint's own check | 400 with the same `type` and `param`, no code, the simulator's wording |
 | Service headers | `x-ms-served-model` on answers only, `openai-processing-ms`, `apim-request-id` and others; no `x-ms-error-code` | `x-request-id` and `x-ms-region` |
@@ -177,8 +182,11 @@ Changed to match:
 | `temperature` other than 1 on chat | 400 `unsupported_value` | Accepted |
 | Effort `minimal` on chat | 400 `unsupported_value`, listing `none` to `xhigh` | Accepted |
 | Function tools with a reasoning effort on chat | 400, `param: reasoning_effort`: use Responses or effort `none` | Answered |
+| 429 headers on chat | `x-ratelimit-remaining-requests: -1`, `reset-requests` 65, `Retry-After` 6 | Remaining 0, reset and `Retry-After` the window's end |
+| Embeddings rate headers | Token limit and remaining only | All the request and token headers, when limited |
 
-These four are also the model's rules (`app/model_rules.py`), applied to the
+The 429's reset is 66 in a test, where the clock stands still; live's ten
+requests took a second. The four rows before those two are also the model's rules (`app/model_rules.py`), applied to the
 deployment-scoped and v1 chat routes of a listed model's deployment. The Model
 Inference route was not recorded and is unchanged. Tools sent with no effort
 are refused too, as recorded, because the model's default effort is `medium`.
@@ -189,8 +197,7 @@ Still different:
 | --- | --- | --- |
 | Effort `max` on Responses | Accepted on the account endpoint, refused with `invalid_payload` through the project | Accepted on both |
 | Protected material | Checked per streamed piece and on the reply | Not simulated |
-| Embeddings rate headers | Token limit and remaining only; two calls inside 10 seconds both answered | All the request and token headers, when limited |
-| 429 headers on chat | `x-ratelimit-remaining-requests: -1`, `reset-requests` 65, `Retry-After` 6 | Remaining 0, reset and `Retry-After` the window's end |
+| Embeddings request limit | Listed as one request per 10 seconds; two calls inside 10 seconds both answered | The second is refused |
 
 Effort `max` stays accepted on purpose. The simulator serves
 `/api/projects/{project}/openai/v1/...` by rewriting the path to `/openai/v1/...`

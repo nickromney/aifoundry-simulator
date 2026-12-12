@@ -27,8 +27,10 @@ resource in December 2026, `gpt-6.1-terra` and `gpt-5.6-luna` got 1 RPM per
 1,000 TPM, and `text-embedding-3-small` got 6. The simulator does not derive one
 from the other: set `requests_per_minute` yourself if you want it.
 
-Azure also renews some request limits more often than once a minute: that
-embeddings deployment gets its 6 RPM as 1 request every 10 seconds. Set
+Requests are given back one at a time, as a live deployment gave them back:
+10 RPM is one request every 6 seconds, with up to 10 owed at once. Azure also
+lets some deployments owe less than a minute's worth: that embeddings deployment
+is listed with its 6 RPM as 1 request every 10 seconds. Set
 `request_window_seconds` (1 to 60, default 60) to copy that:
 
 ```json
@@ -43,7 +45,7 @@ embeddings deployment gets its 6 RPM as 1 request every 10 seconds. Set
 ```
 
 The limit must come to a whole number of requests per window, so 10 RPM every 10
-seconds is refused. Tokens always renew every 60 seconds.
+seconds is refused. Tokens always renew together, every 60 seconds.
 
 ## What a caller sees
 
@@ -52,16 +54,27 @@ validation, carries the headers for the limits it declares:
 
 | Header | Value |
 | --- | --- |
-| `x-ratelimit-limit-requests` | Requests allowed per request window: `requests_per_minute`, unless the window is shorter than a minute |
-| `x-ratelimit-remaining-requests` | Requests left in the window |
+| `x-ratelimit-limit-requests` | Requests that can be owed at once: `requests_per_minute`, unless the window is shorter than a minute |
+| `x-ratelimit-remaining-requests` | Requests that can be sent now; `-1` on a 429 from the request limit |
 | `x-ratelimit-limit-tokens` | `tokens_per_minute` |
 | `x-ratelimit-remaining-tokens` | Tokens left in the window |
-| `x-ratelimit-reset-requests` | Seconds until the request window ends, when `requests_per_minute` is set |
+| `x-ratelimit-reset-requests` | Seconds until every request has been given back, when `requests_per_minute` is set |
 | `x-ratelimit-reset-tokens` | Seconds until the token window ends, when `tokens_per_minute` is set |
 | `x-ratelimit-renewalperiod-requests`, `x-ratelimit-renewalperiod-tokens` | Length of each window in seconds |
 
-A refused request is a 429 with `Retry-After` (whole seconds until the window
-that refused it ends, at least 1; the later one when both limits are spent), `retry-after-ms`, `x-ms-error-code: 429` and:
+These are the values a live deployment sent on 11 December 2026. With 10 RPM,
+the first answer has 9 remaining and a reset of 6; a request sent when all 10 are
+owed gets a 429 with `Retry-After: 6`, `-1` remaining and a reset of 66 (live
+counted the refused request in both, and sent 65 because its ten requests took a
+second).
+
+An answered embeddings request carries only `x-ratelimit-limit-tokens` and
+`x-ratelimit-remaining-tokens`, as live did, and nothing when only a request
+limit is set. Its 429 was not recorded and carries them all.
+
+A refused request is a 429 with `Retry-After` (whole seconds, at least 1, until
+one request is given back or the token window ends; the longer wait when both
+limits are spent), `retry-after-ms`, `x-ms-error-code: 429` and:
 
 ```json
 {
@@ -109,14 +122,18 @@ A deployment with no limits sends none of these headers.
 
 ## How requests are counted
 
-- **Windows.** One fixed window per limit and deployment, opened by the first
-  request after the previous one ended: 60 seconds for tokens,
-  `request_window_seconds` for requests. All three route families (Azure
-  OpenAI, Foundry v1, Model Inference) share a deployment's windows.
-- **Requests.** A request counts when it is admitted: after authentication
+- **Requests.** An admitted request is owed, and one owed request is given
+  back every `60 / requests_per_minute` seconds. A request is admitted while
+  fewer than the limit are owed: `requests_per_minute`, or its share of
+  `request_window_seconds`. So 10 RPM answers ten at once and then one every 6
+  seconds. A limit changed by a deployment write applies to what is already owed.
+- **What counts.** A request counts when it is admitted: after authentication
   and deployment resolution, so a 401 or `DeploymentNotFound` is not counted,
-  and a refused request is not counted either. An admitted request that then
-  fails validation still counts as a request.
+  and a refused request is not counted either, though its headers report it. An
+  admitted request that then fails validation still counts as a request.
+- **Token window.** One fixed 60-second window per deployment, opened by the
+  first request after the previous one ended. All three route families (Azure
+  OpenAI, Foundry v1, Model Inference) share a deployment's limits.
 - **Tokens.** A request is admitted while at least one token is left. The
   `usage.total_tokens` its answer reports is charged afterwards, so the
   request that crosses the limit is answered and the next one is refused.
@@ -141,26 +158,27 @@ is **adapted**:
   characters divided by four: a 37,200-character prompt took 9,300 from the
   limit, though the model counted 6,006 tokens, and one twice as long was refused
   before it ran. `max_output_tokens` was not counted.
-- Azure gives requests back one at a time: with 10 a minute, `Retry-After` was 6
-  seconds, not the rest of the minute. The simulator reopens the whole window at
-  once.
-- Azure can throttle a burst before its window's total is reached. The simulator
-  admits requests until the window's count is spent.
+- Azure can throttle a burst before its limit is reached. The simulator admits
+  requests until the limit's worth are owed.
 - The 429 message is the simulator's own wording, except on v1 chat.
-- Live sent `x-ratelimit-remaining-requests: -1` on a 429, and a
-  `reset-requests` of 65 with a `Retry-After` of 6. The simulator sends 0 and the
-  window's end in both.
+- Live sent `x-ratelimit-reset-tokens: 0` on every reply, a token 429 included,
+  and a `Retry-After` of 30 on that 429. The simulator sends the seconds until
+  the token window ends in both.
+- Live did not count a 429 from the token limit against requests in its
+  headers either, but what it does with repeated refusals was not recorded.
 - A live embeddings deployment listed as one request per 10 seconds answered two
-  inside 10 seconds, and sent only the token limit headers.
+  inside 10 seconds. The simulator refuses the second.
 - There is no provisioned-throughput (PTU) behaviour and no quota shared
   between deployments of a model.
 
 ## Inspecting and clearing
 
 `GET /foundry/management/rate-limits` (admin key) lists each limited
-deployment with its limits, the tokens and requests used in the current
-windows, and the seconds until each ends. `POST /foundry/management/reset`
-empties every window.
+deployment with its limits, the tokens used in the current window and the
+seconds until it ends, and the requests not yet given back
+(`requests_used`) with the seconds until all of them are
+(`request_window_resets_in_seconds`). `POST /foundry/management/reset`
+empties them all.
 
 These limits are the deployment's own quota. A gateway's per-subscription or
 per-key token limits (`llm-token-limit`, `azure-openai-token-limit`) are the

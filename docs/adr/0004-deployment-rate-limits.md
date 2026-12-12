@@ -32,6 +32,12 @@ testers rely on most.
    deployment resolution, over fixed windows per deployment: 60 seconds for
    tokens, and 60 seconds or a shorter `request_window_seconds` for requests
    (added 2026-12-11, after Azure listed a live deployment as renewing every 10).
+   **Amended 2026-12-12:** requests no longer have a fixed window. A live
+   deployment gave them back one at a time (`Retry-After: 6` at 10 a minute), so
+   an admitted request is owed and one is given back every
+   `60 / requests_per_minute` seconds, with at most a window's worth owed at
+   once. A fixed window could only send that `Retry-After` untruthfully: a
+   caller who waited 6 seconds would be refused again. Tokens keep their window.
 3. Requests are counted at admission. Tokens are charged from the answer's
    reported usage, after it is generated.
 4. A refused request gets 429 with `Retry-After`, `retry-after-ms` and the
@@ -47,8 +53,11 @@ testers rely on most.
 - Charging after the answer keeps the limiter out of request parsing and
   makes the count equal to the `usage` a caller sees, at the cost of
   admitting the request that crosses the limit.
-- The fixed window is easy to reason about in a test, and a test can move
+- The fixed token window is easy to reason about in a test, and a test can move
   the limiter's clock, but it does not reproduce Azure's burst behaviour.
+- Since the amendment, a spent request limit recovers one request at a time
+  rather than all at once, so a test that waited a full window still passes and
+  one that counted on a refusal until the window's end does not.
 - The Terraform provider's deployment resource does not know the two new
   fields. A deployment it writes has no limits, and limits set another way
   are removed by its next apply.

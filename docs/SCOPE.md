@@ -91,10 +91,11 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   LangChain) are not tested
 - Per-deployment rate limits (`tokens_per_minute`, `requests_per_minute`,
   `request_window_seconds`): 429 with `Retry-After` and `x-ratelimit-*` headers
-  (limit, remaining, reset and renewal period) once a deployment's token or
-  request window is spent. The status, headers and `Retry-After` are the
-  contract; admission is adapted (tokens are charged from reported usage
-  after the answer, fixed windows)
+  (limit, remaining, reset and renewal period) once a deployment's token
+  window or request limit is spent. The status, headers and `Retry-After` are
+  the contract; admission is adapted (tokens are charged from reported usage
+  after the answer, over a fixed window; requests are given back one at a time,
+  as live gave them back)
   ([RATE-LIMITS.md](RATE-LIMITS.md), [ADR 0004](adr/0004-deployment-rate-limits.md))
 - Operator fault rules on the inference routes (`/foundry/management/faults`):
   injected 429 with `Retry-After`, 500, 503 and added latency, selected by

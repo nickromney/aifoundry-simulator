@@ -20,7 +20,7 @@ import pytest
 
 from tests.conftest import API_HEADERS, base_config, reasoning_config
 from tests.test_live_replies import LIVE as PROJECT_LIVE
-from tests.test_live_replies import fields, without
+from tests.test_live_replies import REQUEST_HEADERS, fields, limited, without
 
 LIVE: dict[str, Any] = json.loads((Path(__file__).parent / "fixtures" / "live_v1.json").read_text())
 MODELS = {"gpt-6.1-terra": "gpt-demo", "text-embedding-3-small": "text-embedding-demo"}
@@ -200,6 +200,29 @@ def test_a_spent_chat_limit_is_refused_as_live(make_client):
     assert "have exceeded request rate limit." in refused.json()["error"]["message"]
     assert "x-ms-error-code" not in refused.headers
     assert int(refused.headers["retry-after"]) >= 1 and int(live["headers"]["retry-after"]) >= 1
+
+
+@pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
+def test_the_chat_request_limit_headers_are_the_live_ones(make_client):
+    client = limited(make_client)
+    answered = ask(client, "chat-low")
+    for header in REQUEST_HEADERS:
+        assert answered.headers[header] == LIVE["chat-low"]["headers"][header], header
+    for _ in range(9):
+        assert ask(client, "chat-low").status_code == 200
+    refused, live = ask(client, "chat-burst"), LIVE["chat-burst"]["headers"]
+    for header in ("retry-after", *REQUEST_HEADERS):
+        if header != "x-ratelimit-reset-requests":
+            assert refused.headers[header] == live[header], header
+    assert (refused.headers["x-ratelimit-reset-requests"], live["x-ratelimit-reset-requests"]) == ("66", "65")
+
+
+@pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
+def test_an_embeddings_answer_carries_only_the_live_rate_headers(make_client):
+    client = limited(make_client)
+    answered, live = ask(client, "embeddings"), LIVE["embeddings"]["headers"]
+    ours = {name: value for name, value in answered.headers.items() if name.startswith("x-ratelimit")}
+    assert ours == {name: value for name, value in live.items() if name.startswith("x-ratelimit")}
 
 
 def test_the_listed_gaps_are_real(client):

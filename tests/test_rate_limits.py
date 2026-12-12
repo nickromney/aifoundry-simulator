@@ -44,23 +44,49 @@ def test_requests_per_minute_refuses_the_request_after_the_limit(make_client):
     assert first.headers["x-ratelimit-remaining-requests"] == "1"
     assert second.headers["x-ratelimit-remaining-requests"] == "0"
     assert "x-ratelimit-limit-tokens" not in first.headers
-    # Seconds until the window reopens; only for the limit that is set.
-    assert first.headers["x-ratelimit-reset-requests"] == "60"
+    # Seconds until every request is given back, one each 30 seconds; only for the limit that is set.
+    assert (first.headers["x-ratelimit-reset-requests"], second.headers["x-ratelimit-reset-requests"]) == ("30", "60")
     assert "x-ratelimit-reset-tokens" not in first.headers
 
-    assert third.headers["retry-after"] == "60"
-    assert third.headers["x-ratelimit-reset-requests"] == "60"
-    assert third.headers["retry-after-ms"] == "60000"
+    # Retry-After is the wait for one request; what is left and the reset count the refused request, as live did.
+    assert third.headers["retry-after"] == "30"
+    assert third.headers["x-ratelimit-reset-requests"] == "90"
+    assert third.headers["retry-after-ms"] == "30000"
     assert third.headers["x-ms-error-code"] == "429"
-    assert third.headers["x-ratelimit-remaining-requests"] == "0"
+    assert third.headers["x-ratelimit-remaining-requests"] == "-1"
     assert "x-foundry-injected-fault" not in third.headers
     error = third.json()["error"]
     assert error["code"] == "429"
     assert "request rate limit" in error["message"]
-    assert "retry after 60 seconds" in error["message"]
+    assert "retry after 30 seconds" in error["message"]
 
-    clock.now += 45.2
-    assert chat(client).headers["retry-after"] == "15"
+    clock.now += 12.5
+    waiting = chat(client)
+    assert (waiting.status_code, waiting.headers["retry-after"]) == (429, "18")
+    assert waiting.headers["x-ratelimit-reset-requests"] == "78"
+    clock.now += 17.5
+    assert chat(client).status_code == 200
+
+
+@pytest.mark.contract("RATE-LIMIT-REQUESTS")
+def test_requests_are_given_back_one_at_a_time(make_client):
+    """Ten a minute is one every six seconds, not ten more when a minute is up."""
+    client, clock = limited_client(make_client, chat={"requests_per_minute": 10})
+    answers = [chat(client) for _ in range(11)]
+    assert [answer.status_code for answer in answers] == [200] * 10 + [429]
+    assert [int(answer.headers["x-ratelimit-remaining-requests"]) for answer in answers] == [*range(9, -1, -1), -1]
+    assert [answer.headers["x-ratelimit-reset-requests"] for answer in answers[::5]] == ["6", "36", "66"]
+    assert answers[-1].headers["retry-after"] == "6"
+
+    clock.now += 5.9
+    assert chat(client).headers["retry-after"] == "1"
+    clock.now += 0.1
+    assert [chat(client).status_code, chat(client).status_code] == [200, 429]
+    clock.now += 12
+    assert [chat(client).status_code for _ in range(3)] == [200, 200, 429]
+    # A refused request is not counted, however many there are: a minute gives all ten back.
+    clock.now += 60
+    assert chat(client).headers["x-ratelimit-remaining-requests"] == "9"
 
 
 @pytest.mark.contract("RATE-LIMIT-REQUESTS")
@@ -120,7 +146,11 @@ def test_embeddings_and_responses_are_charged(make_client):
     first = client.post(EMBEDDINGS_PATH, headers=API_HEADERS, json={"input": "enough text to spend three tokens"})
     assert first.status_code == 200
     assert first.headers["x-ratelimit-remaining-tokens"] == "0"
-    assert first.headers["x-ratelimit-remaining-requests"] == "4"
+    # An answered embeddings request carries the token limit and what is left, as live did; a refusal has them all.
+    assert {name for name in first.headers if name.startswith("x-ratelimit")} == {
+        "x-ratelimit-limit-tokens",
+        "x-ratelimit-remaining-tokens",
+    }
     refused = client.post(EMBEDDINGS_PATH, headers=API_HEADERS, json={"input": "more"})
     assert refused.status_code == 429
     assert refused.headers["x-ratelimit-remaining-requests"] == "4"
@@ -213,9 +243,15 @@ def test_rate_limit_status_lists_limited_deployments(make_client):
     }
 
     used = chat(client).json()["usage"]["total_tokens"]
-    clock.now += 20
+    clock.now += 5
     status = client.get(LIMITS, headers=ADMIN_HEADERS).json()["deployments"]["gpt-demo"]
-    assert (status["tokens_used"], status["requests_used"], status["window_resets_in_seconds"]) == (used, 1, 40)
+    assert (status["tokens_used"], status["requests_used"], status["window_resets_in_seconds"]) == (used, 1, 55)
+    assert status["request_window_resets_in_seconds"] == 7
+    # The request is given back after 12 seconds; the tokens when their minute ends.
+    clock.now += 15
+    status = client.get(LIMITS, headers=ADMIN_HEADERS).json()["deployments"]["gpt-demo"]
+    assert (status["tokens_used"], status["requests_used"], status["window_resets_in_seconds"]) == (used, 0, 40)
+    assert status["request_window_resets_in_seconds"] is None
 
     clock.now += 40
     status = client.get(LIMITS, headers=ADMIN_HEADERS).json()["deployments"]["gpt-demo"]
@@ -257,7 +293,8 @@ def test_a_charge_after_the_window_was_dropped_reports_a_fresh_window():
     limiter = RateLimiter()
     deployment = parse_deployment({"name": "d", "model": "m", "tokens_per_minute": 10}, "d", SemanticCacheSettings())
     charged = limiter.charge(deployment, 4)
-    assert (charged.allowed, charged.remaining_tokens, charged.retry_after_seconds) == (True, 6, 60)
+    assert (charged.allowed, charged.remaining_tokens, charged.reset_tokens_seconds) == (True, 6, 60)
+    assert (charged.remaining_requests, charged.reset_requests_seconds, charged.retry_after_seconds) == (None, 0, 1)
     assert limiter.snapshot({"d": deployment})["deployments"]["d"]["tokens_used"] == 0
 
 
@@ -290,6 +327,9 @@ def test_admission_headers_name_only_the_limits_that_are_set():
         "x-ratelimit-renewalperiod-tokens": "60",
     }
     assert both.headers() == {**requests, **tokens}
+    totals = {name: tokens[name] for name in ("x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens")}
+    assert both.headers(totals_only=True) == totals
+    assert Admission(None, 5, 4, 7, 10, None, None, 42).headers(totals_only=True) == {}
     assert Admission(None, 5, 4, 7, 10, None, None, 42).headers() == requests
     assert Admission(None, None, None, 7, 10, 100, 90, 42).headers() == tokens
 
@@ -373,6 +413,16 @@ def test_a_short_request_window_renews_alone():
     assert (again.allowed, again.remaining_tokens, again.reset_tokens_seconds) == (True, 6, 50)
 
 
+def test_the_token_window_reopens_exactly_when_its_minute_ends():
+    limiter, now, deployment = _limiter(tokens_per_minute=10)
+    limiter.admit(deployment)
+    limiter.charge(deployment, 10)
+    now[0] += 59.9
+    assert limiter.admit(deployment).exceeded == "tokens"
+    now[0] += 0.1
+    assert limiter.admit(deployment).remaining_tokens == 10
+
+
 def test_when_both_limits_are_spent_the_longer_wait_is_reported():
     limiter, now, deployment = _limiter(requests_per_minute=6, request_window_seconds=10, tokens_per_minute=10)
     limiter.admit(deployment)
@@ -394,8 +444,9 @@ def test_a_request_window_shorter_than_a_minute(make_client):
 
     first, refused = embed(), embed()
     assert [first.status_code, refused.status_code] == [200, 429]
-    assert first.headers["x-ratelimit-limit-requests"] == "1"
-    assert first.headers["x-ratelimit-renewalperiod-requests"] == "10"
+    assert not [name for name in first.headers if name.startswith("x-ratelimit")]
+    assert refused.headers["x-ratelimit-limit-requests"] == "1"
+    assert refused.headers["x-ratelimit-renewalperiod-requests"] == "10"
     assert refused.headers["retry-after"] == "10"
     clock.now += 10
     assert embed().status_code == 200
@@ -415,13 +466,41 @@ def test_the_request_limit_must_divide_into_its_window():
     assert _deployment("d", request_window_seconds=10).requests_per_minute is None
 
 
-def test_a_request_that_outlasts_its_window_reports_the_next_one():
+def test_a_request_that_outlasts_its_wait_reports_it_given_back():
     limiter, now, deployment = _limiter(requests_per_minute=6, request_window_seconds=10)
     assert limiter.admit(deployment).remaining_requests == 0
-    now[0] += 12  # the answer took longer than the window
+    now[0] += 4
     charged = limiter.charge(deployment, 0)
-    assert (charged.remaining_requests, charged.reset_requests_seconds) == (1, 10)
+    assert (charged.remaining_requests, charged.reset_requests_seconds) == (0, 6)
+    now[0] += 8  # the answer took longer than the ten seconds its request is owed for
+    charged = limiter.charge(deployment, 0)
+    assert (charged.remaining_requests, charged.reset_requests_seconds) == (1, 0)
     assert limiter.admit(deployment).allowed
-    # Ending exactly as the window does counts as outlasting it, as admission does.
+    # Given back exactly as the ten seconds end, as admission has it.
     now[0] += 10
     assert limiter.charge(deployment, 0).remaining_requests == 1
+
+
+def test_a_limit_that_does_not_divide_a_minute_still_gives_each_request_back_on_time():
+    limiter, now, deployment = _limiter(requests_per_minute=7)
+    assert [limiter.admit(deployment).remaining_requests for _ in range(8)] == [6, 5, 4, 3, 2, 1, 0, -1]
+    refused = limiter.admit(deployment)
+    assert (refused.exceeded, refused.retry_after_seconds, refused.reset_requests_seconds) == ("requests", 9, 69)
+    for _ in range(7):  # 60/7 seconds each, a sum that does not come to exactly 60
+        now[0] += 60 / 7
+        assert limiter.admit(deployment).allowed
+        assert not limiter.admit(deployment).allowed
+    now[0] += 60
+    assert limiter.snapshot({"d": deployment})["deployments"]["d"]["requests_used"] == 0
+
+
+def test_requests_owed_are_kept_when_the_limit_changes():
+    limiter, now, slow = _limiter(requests_per_minute=1)
+    assert [limiter.admit(slow).allowed, limiter.admit(slow).allowed] == [True, False]
+    faster = _deployment("d", requests_per_minute=3)
+    assert [limiter.admit(faster).remaining_requests for _ in range(3)] == [1, 0, -1]
+    # Only a token limit: nothing is owed and nothing is kept.
+    tokens_only = _deployment("d", tokens_per_minute=10)
+    unlimited = limiter.admit(tokens_only)
+    assert (unlimited.remaining_requests, unlimited.reset_requests_seconds) == (None, 0)
+    assert limiter.admit(faster).allowed is False
