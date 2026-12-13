@@ -302,3 +302,163 @@ def test_document_size_limit_returns_per_document_error(client):
     assert errors_by_id["1"]["innererror"]["code"] == "InvalidDocument"
     assert "5120 text elements" in errors_by_id["1"]["innererror"]["message"]
     assert errors_by_id["3"]["innererror"]["message"] == "Document text is empty."
+
+
+def _entities(client: Any, text: str, **parameters: Any) -> list[dict[str, Any]]:
+    response = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body(text, **parameters))
+    assert response.status_code == 200, response.text
+    return response.json()["results"]["documents"][0]["entities"]
+
+
+def _span(entity: dict[str, Any]) -> tuple[int, int]:
+    return entity["offset"], entity["length"]
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+@pytest.mark.parametrize(
+    ("index_type", "expected"),
+    [
+        (None, (2, 13)),  # the default is counted in code points here (see docs/PII.md)
+        ("TextElement_v8", (2, 13)),
+        ("UnicodeCodePoint", (2, 13)),
+        ("Utf16CodeUnit", (3, 13)),
+    ],
+)
+def test_string_index_type_changes_offsets_after_an_astral_character(client, index_type, expected):
+    parameters = {} if index_type is None else {"stringIndexType": index_type}
+    [entity] = _entities(client, "\U0001f600 a@example.com", **parameters)
+    assert entity["text"] == "a@example.com"
+    assert _span(entity) == expected
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+def test_utf16_length_counts_an_astral_character_inside_the_entity(client):
+    text = "x [simulate:pii=Person:Zo\U0001f600e]"
+    entities = _entities(client, text, stringIndexType="Utf16CodeUnit")
+    person = [entity for entity in entities if entity["category"] == "Person"][0]
+    assert person["text"] == "Zo\U0001f600e"
+    assert person["length"] == 5  # four code points, five UTF-16 code units
+    utf16 = text.encode("utf-16-le")
+    start = person["offset"] * 2
+    assert utf16[start : start + person["length"] * 2].decode("utf-16-le") == person["text"]
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+@pytest.mark.parametrize("index_type", ["UnicodeCodePoint", "Utf16CodeUnit", "TextElement_v8", None])
+def test_offsets_slice_back_to_the_entity_in_the_requested_unit(client, index_type):
+    text = "\U0001f600\U0001f600 jane@contoso.com é \U0001f468 10.0.0.1 \U0001f600 078-05-1120"
+    parameters = {} if index_type is None else {"stringIndexType": index_type}
+    entities = _entities(client, text, **parameters)
+    assert [entity["category"] for entity in entities] == ["Email", "IPAddress", "USSocialSecurityNumber"]
+    units = text.encode("utf-16-le") if index_type == "Utf16CodeUnit" else None
+    for entity in entities:
+        offset, length = _span(entity)
+        if units is not None:
+            assert units[offset * 2 : (offset + length) * 2].decode("utf-16-le") == entity["text"]
+        else:
+            assert text[offset : offset + length] == entity["text"]
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+def test_combining_text_is_counted_in_code_points_not_graphemes(client):
+    # Azure's default counts text elements, which would give 2; the simulator documents counting 3.
+    [entity] = _entities(client, "é a@example.com")
+    assert _span(entity) == (3, 13)
+    [entity] = _entities(client, "é a@example.com", stringIndexType="Utf16CodeUnit")
+    assert _span(entity) == (3, 13)
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+def test_each_document_is_converted_against_its_own_text(client):
+    body = pii_body("\U0001f600 a@example.com", "plain b@example.com", "\U0001f600\U0001f600 c@example.com")
+    body["parameters"]["stringIndexType"] = "Utf16CodeUnit"
+    response = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=body)
+    offsets = [document["entities"][0]["offset"] for document in response.json()["results"]["documents"]]
+    assert offsets == [3, 6, 5]
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+def test_overlapping_matches_keep_the_earliest_longest_span_in_utf16(client):
+    text = "\U0001f600 [simulate:pii=Person:a@example.com] a@example.com"
+    entities = _entities(client, text, stringIndexType="Utf16CodeUnit")
+    assert [(entity["category"], entity["offset"], entity["length"]) for entity in entities] == [
+        ("Person", 24, 13),
+        ("Person", 39, 13),
+    ]
+
+
+@pytest.mark.contract("LANG-PII-REDACTION")
+@pytest.mark.parametrize("index_type", ["UnicodeCodePoint", "Utf16CodeUnit"])
+def test_redaction_is_unaffected_by_the_index_type(client, index_type):
+    text = json.dumps({"content": "\U0001f600 a@example.com"}, ensure_ascii=False)
+    document = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body(text, stringIndexType=index_type)).json()[
+        "results"
+    ]["documents"][0]
+    assert document["redactedText"] == '{"content": "\U0001f600 *************"}'
+    assert json.loads(document["redactedText"])["content"] == "\U0001f600 " + "*" * 13
+    entity_mask = client.post(
+        PII_PATH,
+        headers=LANGUAGE_HEADERS,
+        json=pii_body(text, stringIndexType=index_type, redactionPolicies={"policyKind": "entityMask"}),
+    ).json()["results"]["documents"][0]
+    assert entity_mask["redactedText"] == '{"content": "\U0001f600 [EMAIL_1]"}'
+
+
+@pytest.mark.contract("LANG-PII-VALIDATION")
+@pytest.mark.parametrize("value", ["Grapheme", "utf16codeunit", "", 8, None, ["UnicodeCodePoint"]])
+def test_unsupported_string_index_types_are_refused(client, value):
+    response = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body("hi", stringIndexType=value))
+    assert response.status_code == 400
+    assert response.json()["error"]["innererror"]["code"] == "InvalidParameterValue"
+    assert "stringIndexType" in response.json()["error"]["message"]
+
+
+@pytest.mark.contract("LANG-PII-CATEGORIES")
+def test_exclude_pii_categories_removes_entities_and_their_redaction(client):
+    text = "jane@contoso.com 078-05-1120 10.0.0.1"
+    document = client.post(
+        PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body(text, excludePiiCategories=["email", "IPAddress"])
+    ).json()["results"]["documents"][0]
+    assert [entity["category"] for entity in document["entities"]] == ["USSocialSecurityNumber"]
+    assert document["redactedText"] == "jane@contoso.com *********** 10.0.0.1"
+
+
+@pytest.mark.contract("LANG-PII-CATEGORIES")
+def test_exclusion_wins_over_inclusion(client):
+    text = "jane@contoso.com 078-05-1120"
+    entities = _entities(
+        client, text, piiCategories=["Email", "USSocialSecurityNumber"], excludePiiCategories=["Email"]
+    )
+    assert [entity["category"] for entity in entities] == ["USSocialSecurityNumber"]
+    assert _entities(client, text, piiCategories=["Email"], excludePiiCategories=["Email"]) == []
+    everything = ["Person", "Email", "USSocialSecurityNumber"]
+    assert _entities(client, text, piiCategories=everything, excludePiiCategories=everything) == []
+
+
+@pytest.mark.contract("LANG-PII-CATEGORIES")
+def test_an_excluded_category_does_not_hide_an_overlapping_included_one(client):
+    # Person (a simulation trigger) and Email claim the same span; with Person excluded the Email is reported.
+    text = "[simulate:pii=Person:a@example.com]"
+    assert {entity["category"] for entity in _entities(client, text)} == {"Person"}
+    entities = _entities(client, text, excludePiiCategories=["Person"])
+    assert [(entity["category"], entity["offset"]) for entity in entities] == [("Email", 21)]
+
+
+@pytest.mark.contract("LANG-PII-CATEGORIES")
+def test_exclusion_applies_to_every_policy_and_to_the_no_mask_answer(client):
+    text = "jane@contoso.com 10.0.0.1"
+    document = client.post(
+        PII_PATH,
+        headers=LANGUAGE_HEADERS,
+        json=pii_body(text, excludePiiCategories=["Email"], redactionPolicies={"policyKind": "entityMask"}),
+    ).json()["results"]["documents"][0]
+    assert document["redactedText"] == "jane@contoso.com [IPADDRESS_1]"
+
+
+@pytest.mark.contract("LANG-PII-VALIDATION")
+@pytest.mark.parametrize("value", ["Email", [1], ["Unicorn"], {"Email": 1}])
+def test_bad_exclude_pii_categories_are_refused(client, value):
+    response = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body("hi", excludePiiCategories=value))
+    assert response.status_code == 400
+    assert response.json()["error"]["innererror"]["code"] == "InvalidParameterValue"
+    assert "excludePiiCategories" in response.json()["error"]["message"]

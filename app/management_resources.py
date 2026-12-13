@@ -213,6 +213,9 @@ def _store_content_filter(state: AppState, ids: Ids, fields: dict[str, Any]) -> 
     _validated(dataclasses.replace(state.config, content_filters=content_filters), status=422)
     created = name not in state.config.content_filters
     state.config.content_filters[name] = policy
+    # A cached answer was filtered under the old policy, and a request in
+    # flight must not store one: the same flush a deployment write makes.
+    state.semantic_cache.flush()
     return policy, created
 
 
@@ -227,11 +230,15 @@ def _remove_content_filter(state: AppState, ids: Ids) -> None:
             "so it cannot be deleted. PUT it to replace its settings.",
         )
     _refuse_if_in_use(state.config, "content_filter", "Content filter", "deployment", name)
+    # No flush: only a filter no deployment uses can be deleted, so no cached
+    # answer was filtered under it.
     del state.config.content_filters[name]
 
 
 # Blocklists and their items. app.blocklists owns the rules; these are its
 # config-file-shaped surface. No size limits apply here (docs/CONTENT-SAFETY.md).
+# Item writes flush the semantic cache inside ``Blocklists``, which the
+# Content Safety surface shares.
 
 
 def _blocklist_error(exc: BlocklistError) -> ManagementError:

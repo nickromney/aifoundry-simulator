@@ -168,6 +168,7 @@ contracts:
     owner_tests:
       - tests/test_entra_auth.py::test_valid_token_with_role_is_accepted
       - tests/test_entra_auth.py::test_valid_token_without_role_is_permission_denied
+      - tests/test_live_v1_replies.py::test_a_principal_without_a_role_is_refused_as_live
       - tests/test_entra_auth.py::test_roles_are_scoped_per_surface
       - tests/test_entra_auth.py::test_invalid_tokens_are_rejected
       - tests/test_entra_auth.py::test_alg_none_is_rejected
@@ -286,6 +287,14 @@ contracts:
     doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
     owner_tests:
       - tests/test_tools_and_state.py::test_chat_structured_output_is_json_that_fits_the_schema
+      - tests/test_tools_and_state.py::test_a_malformed_nested_schema_is_a_named_400_before_any_answer
+      - tests/test_tools_and_state.py::test_a_schema_nested_past_the_walk_limit_is_refused_not_recursed
+      - tests/test_tools_and_state.py::test_a_loose_schema_is_still_answered_when_not_strict
+      - tests/test_tools_and_state.py::test_a_strict_schema_is_answered_in_property_order
+      - tests/test_tools_and_state.py::test_a_strict_schema_outside_the_supported_subset_is_refused_by_name
+      - tests/test_tools_and_state.py::test_strict_schemas_keep_to_the_documented_size_limits
+      - tests/test_tools_and_state.py::test_strict_must_be_a_boolean
+      - tests/test_tools_and_state.py::test_a_strict_format_is_never_served_from_the_semantic_cache
     assertion_kind: http-json
 
   - id: V1-RESPONSES-TOOLS
@@ -359,6 +368,9 @@ contracts:
       - tests/test_live_replies.py::test_an_effort_nobody_knows_is_refused_for_the_same_field
       - tests/test_live_v1_replies.py::test_effort_max_is_taken_on_responses_as_the_account_endpoint_takes_it
       - tests/test_live_v1_replies.py::test_a_responses_answer_reports_what_the_account_endpoint_reports
+      - tests/test_live_replies.py::test_recorded_streams_keep_their_framing
+      - tests/test_live_v1_replies.py::test_the_account_responses_stream_has_the_live_events
+      - tests/test_live_v1_replies.py::test_a_blocked_responses_prompt_is_refused_as_the_account_endpoint_refused_it
     assertion_kind: http-json
 
   - id: V1-CHAT-LIVE-SHAPE
@@ -378,6 +390,7 @@ contracts:
       - tests/test_live_v1_replies.py::test_the_chat_request_limit_headers_are_the_live_ones
       - tests/test_live_v1_replies.py::test_embeddings_answers_carry_only_the_live_rate_headers_with_the_live_charge
       - tests/test_live_v1_replies.py::test_a_chat_request_is_charged_what_live_charged_it
+      - tests/test_live_v1_replies.py::test_recorded_chat_streams_keep_their_framing
       - tests/test_live_v1_replies.py::test_every_answer_names_the_model_it_served
       - tests/test_live_v1_replies.py::test_no_refusal_names_a_served_model
       - tests/test_live_v1_replies.py::test_function_tools_with_an_effort_are_refused_as_live
@@ -435,6 +448,12 @@ contracts:
     doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
     owner_tests:
       - tests/test_tools_and_state.py::test_the_project_endpoint_serves_the_v1_api
+      - tests/test_live_replies.py::test_a_project_answers_its_recorded_errors_as_recorded
+      - tests/test_live_replies.py::test_the_account_endpoint_keeps_its_own_shape_for_the_same_errors
+      - tests/test_live_replies.py::test_only_the_recorded_project_errors_are_mapped
+      - tests/test_live_replies.py::test_the_alias_marks_project_requests_before_dropping_the_prefix
+      - tests/test_live_replies.py::test_input_checks_differ_only_for_a_missing_input_on_a_project
+      - tests/test_live_v1_replies.py::test_a_project_responses_answer_has_the_live_shape
     assertion_kind: http-json
 
   - id: MODELS-API-CHAT

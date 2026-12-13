@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
-from app.request_log import OUTCOMES, RequestLog, outcome_for
+from app.request_log import FIELDS, OUTCOMES, RequestLog, RequestRecord, outcome_for
 from tests.conftest import ADMIN_HEADERS, API_HEADERS, CHAT_PATH, EMBEDDINGS_PATH, base_config, chat_body
 
 REQUESTS = "/foundry/management/requests"
@@ -247,3 +249,50 @@ def test_defaults_are_a_hundred_rows_no_tokens_and_no_cache():
     assert len(log.recent()) == 100
     assert len(log.snapshot()["requests"]) == 100
     assert log.snapshot()["held"] == 150
+
+
+def test_recent_rows_are_flat_projections_of_the_approved_fields(monkeypatch):
+    # The console and the management route show exactly these. A field added to the
+    # record must be added here on purpose; a nested value would need its own copy.
+    assert FIELDS == (
+        "sequence",
+        "at",
+        "deployment",
+        "operation",
+        "status",
+        "outcome",
+        "duration_ms",
+        "total_tokens",
+        "cache",
+        "stream",
+    )
+    assert tuple(field.name for field in dataclasses.fields(RequestRecord)) == FIELDS
+
+    def no_recursion(*args, **kwargs):
+        raise AssertionError("recent() must not convert records recursively")
+
+    monkeypatch.setattr(dataclasses, "_asdict_inner", no_recursion)
+    log = _log()
+    _add(log, tokens=3, cache="hit", stream=True)
+    first, second = log.recent(), log.recent()
+    assert (
+        first
+        == second
+        == [
+            {
+                "sequence": 1,
+                "at": 1700000000.5,
+                "deployment": "d",
+                "operation": "chat.completions",
+                "status": 200,
+                "outcome": "ok",
+                "duration_ms": 1.0,
+                "total_tokens": 3,
+                "cache": "hit",
+                "stream": True,
+            }
+        ]
+    )
+    assert all(type(value) in (int, float, str, bool, type(None)) for value in first[0].values())
+    first[0]["deployment"] = "changed by a reader"
+    assert first[0] is not second[0] and log.recent()[0]["deployment"] == "d"

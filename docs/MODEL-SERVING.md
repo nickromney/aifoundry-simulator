@@ -18,16 +18,18 @@ The JSON config has two distinct names:
 ```
 
 `name` is the deployment identity. It is used in the deployment URL, the v1
-request `model`, and every inference response `model`. The configured
-underlying `model` is management metadata only. This matches Azure's
-deployment-based routing and prevents a local configuration detail from
-changing the client-visible contract.
+request `model`, and every inference response `model`. Routing never uses the
+underlying `model`. It does select the model's rules (`app/model_rules.py`:
+reasoning efforts, refused parameters), and with the deployment's
+`model_version` it sets the `x-ms-served-model` response header. This matches
+Azure's deployment-based routing, and the response body still carries only the
+deployment name.
 
 ## Implemented surfaces
 
 | Surface | Implemented behavior |
 | --- | --- |
-| Azure OpenAI deployment routes | Text chat completions and text embeddings; `api-version` is required. |
+| Azure OpenAI deployment routes | Text chat completions and text embeddings; `api-version` is required (only its presence is checked, not its value). |
 | Foundry v1 | Chat completions, embeddings, text-only Responses, conversations, and model catalog; `api-version` is optional and accepts `v1` or `preview` when supplied. |
 | Azure AI Model Inference | Chat and embeddings at `api-version=2025-04-01` (the legacy `2024-05-01-preview` version is also accepted); request `model` may be omitted only when exactly one compatible deployment exists. |
 
@@ -55,7 +57,11 @@ events, text deltas, and `response.completed`) and does not use chat's
 
 A response can continue from an earlier one. `previous_response_id` names a
 stored response, and its turns and answer go in front of the new input; an
-unknown id is a 400 `previous_response_not_found`. A conversation is the named
+unknown id is a 400 `previous_response_not_found` on the account endpoint. Through
+a project endpoint the simulator answers as recorded: 400 `invalid_payload` with a
+`ValidationError` detail. A missing `input` there is
+`missing_required_parameter`, and an unknown deployment carries `param: null` and
+a `request_id`. No other project error is mapped. A conversation is the named
 form: create one at `POST /openai/v1/conversations`, send `conversation` with
 each request, and the request's input and output are appended to it. Send one
 or the other, not both. `instructions` are never carried over.
@@ -101,7 +107,19 @@ A client that reads `choices[0]` of every chunk has to skip it.
 
 `response_format` (chat) and `text.format` (Responses) take `json_object`,
 which returns `{"simulated":true,"model":...,"prompt":...}`, and `json_schema`,
-which returns the smallest value that fits the schema.
+which returns the smallest value that fits the schema, with properties in the
+order the schema lists them. A schema whose nested shape is wrong (a
+`required` that is not a list of strings, a `properties` that is not an
+object of schemas, a local `$ref` that resolves to nothing or loops) is a 400
+`invalid_json_schema`, or `invalid_function_parameters` for a function tool,
+before any output, streamed or not. With `strict: true` the schema must also
+fit the strict subset in Microsoft's structured output guide: an object root,
+`additionalProperties: false` and every property required on each object,
+only the listed types and keywords, at most 5 object levels and 100
+properties, and local refs only. Each refusal names the rule. Strict chat
+formats are never served from the semantic cache, because its key sorts JSON
+keys and would alias two property orders. The exact live wording of these
+errors has not been recorded.
 
 ## Reasoning
 

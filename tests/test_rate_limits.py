@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from app.config import ConfigError, SemanticCacheSettings, parse_deployment
@@ -286,6 +288,13 @@ def test_limits_follow_a_deployment_write_and_reset_empties_the_windows(make_cli
     listed = client.get("/foundry/management/deployments", headers=ADMIN_HEADERS).json()["deployments"][0]
     assert (listed["tokens_per_minute"], listed["requests_per_minute"]) == (None, 3)
 
+    # Lowered below what is owed: refused until one more fits at the new rate, not admitted on negative headroom.
+    assert client.put(url, headers=ADMIN_HEADERS, json={**current, "requests_per_minute": 1}).status_code == 200
+    lowered = chat(client)
+    assert (lowered.status_code, lowered.headers["retry-after"]) == (429, "180")
+    assert lowered.headers["x-ratelimit-remaining-requests"] == "-3"
+    assert lowered.headers["x-ratelimit-reset-requests"] == "240"
+
     assert client.post("/foundry/management/reset", headers=ADMIN_HEADERS).status_code == 200
     assert [chat(client).status_code, chat(client).status_code] == [200, 429]
 
@@ -538,3 +547,91 @@ def test_requests_owed_are_kept_when_the_limit_changes():
     unlimited = limiter.admit(tokens_only)
     assert (unlimited.remaining_requests, unlimited.reset_requests_seconds) == (None, 0)
     assert limiter.admit(faster).allowed is False
+
+
+# --- A limit lowered below what is already owed ---------------------------
+
+
+def test_a_lowered_request_limit_refuses_until_one_more_really_fits():
+    limiter, now, three = _limiter(requests_per_minute=3)
+    assert [limiter.admit(three).remaining_requests for _ in range(4)] == [2, 1, 0, -1]  # -1 at ordinary exhaustion
+    one = _deployment("d", requests_per_minute=1)
+    # Three owed, given back one a minute now: the third is back after 180 seconds, and then one fits.
+    refused = limiter.admit(one)
+    assert (refused.allowed, refused.exceeded, refused.retry_after_seconds) == (False, "requests", 180)
+    # What is left counts the owed debt and the refused request, unclamped; so does the reset.
+    assert (refused.limit_requests, refused.remaining_requests, refused.reset_requests_seconds) == (1, -3, 240)
+    # A refusal leaves the debt as it was, however many there are.
+    for _ in range(3):
+        assert not limiter.admit(one).allowed
+    assert limiter.snapshot({"d": one})["deployments"]["d"]["requests_used"] == 3
+    # Halfway through a request the debt is fractional and still refuses.
+    now[0] += 90
+    halfway = limiter.admit(one)
+    assert (halfway.exceeded, halfway.retry_after_seconds, halfway.remaining_requests) == ("requests", 90, -2)
+    assert halfway.reset_requests_seconds == 150
+    now[0] += 89
+    last = limiter.admit(one)
+    assert (last.exceeded, last.retry_after_seconds, last.remaining_requests) == ("requests", 1, -1)
+    now[0] += 1
+    admitted = limiter.admit(one)
+    assert (admitted.allowed, admitted.remaining_requests, admitted.reset_requests_seconds) == (True, 0, 60)
+    assert not limiter.admit(one).allowed
+
+
+def test_a_lowered_limit_in_a_short_window_waits_at_the_new_rate():
+    limiter, now, two = _limiter(requests_per_minute=12, request_window_seconds=10)
+    assert [limiter.admit(two).allowed for _ in range(3)] == [True, True, False]
+    one = _deployment("d", requests_per_minute=6, request_window_seconds=10)
+    refused = limiter.admit(one)
+    assert (refused.exceeded, refused.retry_after_seconds, refused.limit_requests) == ("requests", 20, 1)
+    assert (refused.remaining_requests, refused.reset_requests_seconds) == (-2, 30)
+    now[0] += 19
+    assert limiter.admit(one).retry_after_seconds == 1
+    now[0] += 1
+    assert limiter.admit(one).allowed
+
+
+def test_a_lowered_request_limit_with_a_token_limit_names_the_longer_wait():
+    limiter, _, three = _limiter(requests_per_minute=3, tokens_per_minute=100)
+    assert all(limiter.admit(three, 10).allowed for _ in range(3))
+    # Both spent: the requests take 180 seconds, the tokens 60.
+    lowered = _deployment("d", requests_per_minute=1, tokens_per_minute=20)
+    refused = limiter.admit(lowered)
+    assert (refused.exceeded, refused.retry_after_seconds, refused.remaining_tokens) == ("requests", 180, 0)
+    assert refused.remaining_requests == -3
+    # Only the request limit is spent: the tokens left do not let it through.
+    refused = limiter.admit(_deployment("d", requests_per_minute=1, tokens_per_minute=100))
+    assert (refused.exceeded, refused.retry_after_seconds, refused.remaining_tokens) == ("requests", 180, 70)
+
+    # One owed over a limit of 30 is back in 4 seconds; with the tokens spent too, their 60 seconds are named.
+    limiter, _, sixty = _limiter(requests_per_minute=60, tokens_per_minute=100)
+    assert all(limiter.admit(sixty, 1).allowed for _ in range(31))
+    refused = limiter.admit(_deployment("d", requests_per_minute=30, tokens_per_minute=20))
+    assert (refused.exceeded, refused.retry_after_seconds, refused.remaining_tokens) == ("tokens", 60, 0)
+    assert (refused.remaining_requests, refused.reset_requests_seconds) == (-1, 62)
+    refused = limiter.admit(_deployment("d", requests_per_minute=30, tokens_per_minute=100))
+    assert (refused.exceeded, refused.retry_after_seconds, refused.remaining_tokens) == ("requests", 4, 69)
+    assert limiter.snapshot({"d": sixty})["deployments"]["d"]["requests_used"] == 31
+
+
+def test_an_admitted_request_builds_no_refusal(monkeypatch):
+    import app.rate_limits as rate_limits
+
+    built = []
+    monkeypatch.setattr(
+        rate_limits, "replace", lambda *args, **changes: built.append(changes) or replace(*args, **changes)
+    )
+    limiter, now, deployment = _limiter(requests_per_minute=2, tokens_per_minute=10)
+    first = limiter.admit(deployment, 4)
+    assert (first.exceeded, first.remaining_requests, first.remaining_tokens) == (None, 1, 6)
+    assert (first.reset_requests_seconds, first.reset_tokens_seconds, first.retry_requests_seconds) == (30, 60, 1)
+    assert limiter.admit(deployment, 3).remaining_tokens == 3
+    assert built == []
+    # A refusal builds only the one it returns.
+    assert limiter.admit(deployment).exceeded == "requests"
+    assert built == [{"exceeded": "requests", "retry_requests_seconds": 30}]
+    built.clear()
+    now[0] += 59
+    assert limiter.admit(_deployment("d", tokens_per_minute=10), 4).exceeded == "tokens"
+    assert built == [{"exceeded": "tokens", "remaining_tokens": 0}]

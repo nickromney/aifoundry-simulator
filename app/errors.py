@@ -7,8 +7,10 @@ handle the same failure bodies they would see in Azure.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
+from fastapi import Request
 from fastapi.responses import JSONResponse
 
 
@@ -68,6 +70,74 @@ def v1_deployment_not_found(*, embeddings: bool = False) -> JSONResponse:
     return JSONResponse(status_code=404, content={"error": error})
 
 
+# --- Project endpoint (/api/projects/<project>/openai/v1/...) --------------
+#
+# app/main.py:ProjectEndpointAlias marks a request that came in under a project
+# prefix before it drops the prefix. The project answered three Responses
+# errors differently from the simulator's account-endpoint shape on 11 December
+# 2026 (tests/fixtures/live_responses.json); only those three are mapped. Other
+# project errors keep the account shape until a capture shows otherwise.
+PROJECT_ROUTE = "foundry_project_route"
+
+
+def from_project(request: Request) -> bool:
+    """Whether the request was sent to a Foundry project endpoint rather than the account's."""
+    return bool(getattr(request.state, PROJECT_ROUTE, False))
+
+
+def project_missing_parameter(param: str) -> JSONResponse:
+    """The project's 400 for a Responses body without ``input``: a code, and a request id in the error."""
+    return JSONResponse(
+        status_code=400,
+        content={
+            "error": {
+                "message": f"Missing required parameter: '{param}'.",
+                "type": "invalid_request_error",
+                "param": param,
+                "code": "missing_required_parameter",
+                "request_id": uuid.uuid4().hex,
+            }
+        },
+    )
+
+
+def project_invalid_payload(message: str, param: str) -> JSONResponse:
+    """The project's own validation failure: ``invalid_payload`` with one ValidationError detail."""
+    request_id = uuid.uuid4().hex
+    return JSONResponse(
+        status_code=400,
+        media_type="application/json; charset=utf-8",
+        content={
+            "error": {
+                "code": "invalid_payload",
+                "message": f"{message} [Request ID: {request_id}]",
+                "param": param,
+                "type": "invalid_request_error",
+                "details": [
+                    {"code": "ValidationError", "message": message, "param": param, "type": "error", "details": []}
+                ],
+                "additionalInfo": {"request_id": request_id},
+            }
+        },
+    )
+
+
+def project_deployment_not_found() -> JSONResponse:
+    """The project's Responses 404: the account's code and message, with a null param and a request id."""
+    return JSONResponse(
+        status_code=404,
+        content={
+            "error": {
+                "message": V1_DEPLOYMENT_NOT_FOUND,
+                "type": "invalid_request_error",
+                "param": None,
+                "code": "DeploymentNotFound",
+                "request_id": uuid.uuid4().hex,
+            }
+        },
+    )
+
+
 def unauthorized() -> JSONResponse:
     # The wording a live /openai/v1 route returned on 11 December 2026 for a request with no credential.
     return azure_resource_error(
@@ -115,6 +185,9 @@ def auth_failure(failure: Any) -> JSONResponse:
     """Azure OpenAI 401 for a rejected credential, keeping key/token/role distinct."""
     if failure.kind == "key":
         return unauthorized()
+    if failure.kind == "role":
+        # Live role refusals (tests/fixtures/live_v1.json, no-role captures) sent no x-ms-error-code.
+        return JSONResponse(status_code=401, content={"error": {"code": failure.code, "message": failure.message}})
     return azure_resource_error(401, failure.code, failure.message)
 
 

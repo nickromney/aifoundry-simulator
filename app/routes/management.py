@@ -24,6 +24,7 @@ from app.auth import is_admin
 from app.config import ConfigError
 from app.faults import FaultError, parse_rule_set
 from app.management_resources import Kind, ManagementError
+from app.query import parse_limit
 from app.state import AppState
 
 router = APIRouter(prefix="/foundry")
@@ -187,12 +188,12 @@ async def rate_limits(request: Request) -> Response:
 @router.get("/management/requests", response_model=None)
 async def requests_read(request: Request) -> Response:
     def read(state: AppState) -> dict[str, Any]:
-        limit = request.query_params.get("limit", "100")
-        if not limit.isdigit() or not 1 <= int(limit) <= state.requests.capacity:
+        limit = parse_limit(request.query_params.get("limit", "100"), state.requests.capacity)
+        if limit is None:
             raise ManagementError(
                 422, "InvalidQuery", f"'limit' must be a whole number from 1 to {state.requests.capacity}."
             )
-        return state.requests.snapshot(int(limit), request.query_params.get("deployment"))
+        return state.requests.snapshot(limit, request.query_params.get("deployment"))
 
     return await _managed(request, read)
 

@@ -283,7 +283,7 @@ class _ChatWire:
     service_tier: str | None = None
     reasoning_effort: str | None = None
 
-    def build(self, deployment: Deployment, messages: list[Any], prompt_text: str) -> dict[str, Any]:
+    def build(self, deployment: Deployment, messages: list[Any], prompt_text: str | None) -> dict[str, Any]:
         payload = engine.chat_completion_payload(
             model=deployment.name,
             messages=messages,
@@ -402,7 +402,8 @@ async def run_chat_completion(
         messages,
         chat,
         # A request that declares tools is never cached: whether it calls one depends on more than the prompt.
-        cache_options=None if declared else chat.cache_options(),
+        # Nor is a strict format: its cache key sorts the schema's keys, so it cannot keep their order.
+        cache_options=None if declared or (response_format or {}).get("strict") else chat.cache_options(),
     )
     if generation.blocked is not None:
         return wire.prompt_blocked(request, generation.blocked, headers, model_inference=model_inference)
@@ -414,6 +415,28 @@ async def run_chat_completion(
     assert generation.payload is not None
     wire.note_tokens(request, generation.payload, cached=generation.cache_hit is not None)
     return _respond(generation.payload, stream=stream, include_usage=include_usage, headers=headers)
+
+
+# What Azure OpenAI and OpenAI accept in one embeddings request; token limits are not modelled.
+_EMBEDDINGS_MAX_INPUTS = 2048
+
+
+def _embeddings_input_limits(inputs: list[str], *, is_list: bool) -> tuple[str, str] | None:
+    """The message and param for the first input the OpenAI-compatible surfaces refuse, if any."""
+    if len(inputs) > _EMBEDDINGS_MAX_INPUTS:
+        return (
+            f"Invalid 'input': array too long. Expected an array with maximum length {_EMBEDDINGS_MAX_INPUTS}, "
+            f"but got an array with length {len(inputs)} instead.",
+            "input",
+        )
+    for index, text in enumerate(inputs):
+        if not text:
+            param = f"input[{index}]" if is_list else "input"
+            return (
+                f"Invalid '{param}': empty string. Expected a string with minimum length 1, but got an empty string.",
+                param,
+            )
+    return None
 
 
 def _validate_embeddings_body(
@@ -458,6 +481,10 @@ def _validate_embeddings_body(
         return wire.validation_error(
             "'input' is required (string or array of strings).", "input", model_inference=model_inference
         )
+    if not model_inference:
+        refused = _embeddings_input_limits(inputs, is_list=isinstance(raw_input, list))
+        if refused is not None:
+            return wire.validation_error(refused[0], refused[1], model_inference=False)
     input_type = body.get("input_type", "text")
     if input_type != "text":
         return wire.unsupported_parameter("input_type", input_type, model_inference=model_inference)

@@ -181,7 +181,10 @@ responses carry `prompt_filter_results` and per-choice
 uses it for attacks hidden in grounding documents, and a chat prompt here has
 none. Output-side trips keep HTTP 200 but empty the
 content and set `finish_reason: "content_filter"`; output-filtered
-responses are never stored in the semantic cache.
+responses are never stored in the semantic cache. A successful content filter
+write or blocklist item change, through management or the Content Safety
+routes, flushes the semantic cache, so the next request is filtered under the
+new rules (docs/SEMANTIC-CACHE.md).
 
 A live guardrail sets each control for the prompt and the completion apart, and
 can annotate without blocking. Four optional fields do the same here; left out,

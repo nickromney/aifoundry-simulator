@@ -55,7 +55,7 @@ def embed_text(text: str, dimensions: int = 256) -> list[float]:
         trigram = compact[start : start + 3]
         bucket, sign = _bucket_and_sign(f"t:{trigram}", dimensions)
         vector[bucket] += sign * _TRIGRAM_WEIGHT
-    norm = math.sqrt(sum(component * component for component in vector))
+    norm = math.sqrt(sum(map(mul, vector, vector)))
     if norm == 0.0:
         # Empty input maps to a fixed unit vector so cosine stays defined.
         vector[0] = 1.0

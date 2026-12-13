@@ -161,6 +161,18 @@ class RateLimiter:
             retry_requests_seconds=max(1, _whole((owed + 1) * interval - deployment.request_window_seconds)),
         )
 
+    def _refusal(
+        self, deployment: Deployment, owed: float, window: _Window, now: float, *, no_requests: bool, no_tokens: bool
+    ) -> Admission:
+        """The one refusal to return: by the limit that is spent, or the longer wait when both are."""
+        found = self._admission(deployment, owed, window, now)
+        if no_requests and not (no_tokens and found.reset_tokens_seconds > found.retry_requests_seconds):
+            # Refused by the request limit, live counted the refused request in what it reported.
+            counted = self._admission(deployment, owed + 1, window, now)
+            return replace(counted, exceeded="requests", retry_requests_seconds=found.retry_requests_seconds)
+        # A refusal by the token limit reports nothing left, as live did.
+        return replace(found, exceeded="tokens", remaining_tokens=0)
+
     def admit(self, deployment: Deployment, tokens: int = 0) -> Admission | None:
         """Count one request and its ``tokens`` against ``deployment``, or refuse it. None when it has no limits."""
         if deployment.tokens_per_minute is None and deployment.requests_per_minute is None:
@@ -169,24 +181,15 @@ class RateLimiter:
         with self._lock:
             owed = self._owed(deployment, now)
             window = _open(self._tokens, deployment.name, WINDOW_SECONDS, now)
-            found = self._admission(deployment, owed, window, now)
-            no_requests = found.remaining_requests == 0
+            limit = _requests_per_window(deployment)
+            # None left, or fewer than none once a lowered limit leaves more owed than it allows.
+            no_requests = limit is not None and _whole(owed) >= limit
+            left = _remaining(deployment.tokens_per_minute, window.used)
             # Nothing left, or less than this request is estimated to need.
-            no_tokens = found.remaining_tokens is not None and found.remaining_tokens < max(1, tokens)
-            # A refusal by the token limit reports nothing left, as live did.
-            by_tokens = replace(found, exceeded="tokens", remaining_tokens=0)
-            # Refused by the request limit, live counted the refused request in what it reported.
-            by_requests = replace(self._admission(deployment, owed + 1, window, now), exceeded="requests")
-            by_requests = replace(by_requests, retry_requests_seconds=found.retry_requests_seconds)
-            if no_requests and no_tokens:
-                # Both are spent: name the one that keeps the caller waiting longer.
-                later = found.reset_tokens_seconds > found.retry_requests_seconds
-                return by_tokens if later else by_requests
-            if no_requests:
-                return by_requests
-            if no_tokens:
-                return by_tokens
-            if found.limit_requests is not None:
+            no_tokens = left is not None and left < max(1, tokens)
+            if no_requests or no_tokens:
+                return self._refusal(deployment, owed, window, now, no_requests=no_requests, no_tokens=no_tokens)
+            if limit is not None:
                 self._requests[deployment.name] = _Owed(owed + 1, now)
             window.used += max(0, tokens)
             return self._admission(deployment, owed + 1, window, now)

@@ -27,8 +27,8 @@ curl -s "http://localhost:8020/language/:analyze-text?api-version=2026-05-01" \
   }' | jq .
 ```
 
-The response lists each entity with its character `offset` and `length`
-in the original text, and `redactedText` is the same length as the input
+The response lists each entity with its `offset` and `length` in the original
+text (code points here; see [Offsets](#offsets-and-stringindextype)), and `redactedText` is the same length as the input
 with only entity characters replaced by `*`, so it is still valid JSON:
 
 ```json
@@ -74,6 +74,8 @@ with only entity characters replaced by `*`, so it is still valid JSON:
 | `kind` | `PiiEntityRecognition` only; other kinds → 400 |
 | `parameters.modelVersion` | `latest` (default) or `2026-05-01` |
 | `parameters.piiCategories` | optional list of the categories below (case-insensitive); absent means all |
+| `parameters.excludePiiCategories` | optional list of the categories below (case-insensitive), removed from whatever `piiCategories` selects; an exclusion wins over an inclusion. An unknown name → 400, like `piiCategories` |
+| `parameters.stringIndexType` | `TextElement_v8` (default), `UnicodeCodePoint` or `Utf16CodeUnit`; any other value → 400. See [Offsets](#offsets-and-stringindextype) |
 | `parameters.redactionPolicies` | optional object, or list of objects, with `policyKind` `characterMask` (default), `entityMask` or `noMask`, `redactionCharacter` (default `*`) and optional `entityTypes` to scope a policy |
 | `analysisInput.documents` | 1–5 documents, each with a unique string `id`, string `text` and optional `language` |
 
@@ -121,6 +123,37 @@ works for any supported category, for example
 `\`. Triggers follow the resource-wide `content_safety.simulation_triggers`
 switch; when it is `false`, no trigger entities are produced.
 
+### Offsets and `stringIndexType`
+
+Entities are found and redacted over Python string indices (Unicode code
+points). The `offset` and `length` on the wire are converted from those at the
+edge, per `parameters.stringIndexType`:
+
+| Value | Wire offsets and lengths |
+| --- | --- |
+| `UnicodeCodePoint` | code points, as found |
+| `Utf16CodeUnit` | UTF-16 code units: an astral character such as an emoji counts 2, so `"😀 a@example.com"` gives the email offset 3, not 2 |
+| `TextElement_v8` (the default) | **code points**, not grapheme clusters |
+
+`TextElement_v8` is Azure's default and counts grapheme clusters under
+Unicode 8. The simulator ships no segmentation library, so it does not
+implement that: for the default, text containing combining sequences
+(`"e\u0301"` is one text element in Azure, two code points here) or
+multi-code-point emoji (flags, ZWJ sequences, skin tones) reports offsets
+later than Azure's. Send `UnicodeCodePoint` or `Utf16CodeUnit` explicitly when
+the unit matters; those are exact. Redaction is unaffected by the choice:
+`redactedText` is built from the code-point spans and is the same whichever unit
+is requested, and `characterMask` writes one mask character per code point.
+The 5,120-element size limit is also counted in code points.
+
+### Exclusions
+
+`excludePiiCategories` is applied to the candidate entities before overlaps are
+resolved and before redaction. An excluded category is neither reported nor
+masked, and it does not hide an overlapping entity of another category (with
+`Person` excluded, the email inside a `Person` trigger is reported as `Email`).
+Excluding every category yields no entities and an unchanged `redactedText`.
+
 ## Limits and errors
 
 - A document longer than 5,120 characters is not analysed. It appears in
@@ -138,10 +171,10 @@ the document is in `results.errors` and `results.documents` is empty.
 
 ## Differences from Azure
 
-- Offsets, lengths and the size limit count Python characters (Unicode code
-  points). Azure counts text elements (`TextElements_v8`) by default. They
-  agree unless the text has combining sequences or emoji.
-  `stringIndexType` is not read.
+- `TextElement_v8`, Azure's default `stringIndexType`, is counted in code
+  points rather than grapheme clusters; `UnicodeCodePoint` and `Utf16CodeUnit`
+  follow Azure's definitions. Other values are refused. See
+  [Offsets](#offsets-and-stringindextype).
 - Azure's sample responses sometimes report IP addresses as category `IP`;
   the simulator always returns `IPAddress`, the `piiCategories` name.
 - Unsupported `api-version` values return 400 here; Azure returns 404.
@@ -151,5 +184,4 @@ the document is in `results.errors` and `results.documents` is empty.
 - Only the categories above are detected. Requesting any other Azure
   category returns 400 rather than an empty result, so a policy cannot
   silently believe it is checking something it is not.
-- `domain`, `loggingOptOut`, `stringIndexType` and `excludePiiCategories`
-  are ignored if sent.
+- `domain` and `loggingOptOut` are ignored if sent.

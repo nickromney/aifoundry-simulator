@@ -160,6 +160,19 @@ def parse_tools(body: dict[str, Any], *, nested: bool) -> tuple[list[FunctionToo
                 return validation_error(
                     f"'{field}' parameters must be a JSON Schema object.", field, model_inference=False
                 )
+            strict = _strict(function, f"{field}.function" if nested else field)
+            if isinstance(strict, JSONResponse):
+                return strict
+            if parameters is not None:
+                refused = _schema_refused(
+                    parameters,
+                    strict=strict,
+                    subject=f"function '{name}'",
+                    param=f"{field}.function.parameters" if nested else f"{field}.parameters",
+                    code="invalid_function_parameters",
+                )
+                if refused is not None:
+                    return refused
             declared.append(FunctionTool(name=name, parameters=parameters))
     if "parallel_tool_calls" in body and not isinstance(body["parallel_tool_calls"], bool):
         return validation_error(
@@ -210,7 +223,39 @@ def parse_format(raw: Any, field: str, *, nested: bool) -> dict[str, Any] | None
     schema = described.get("schema", {})
     if not isinstance(schema, dict):
         return validation_error(f"'{field}' schema must be a JSON Schema object.", field, model_inference=False)
-    return {"type": kind, "schema": schema}
+    strict = _strict(described, f"{field}.json_schema" if nested else field)
+    if isinstance(strict, JSONResponse):
+        return strict
+    refused = _schema_refused(
+        schema,
+        strict=strict,
+        subject=f"{field} '{described['name']}'",
+        param=field if nested else f"{field}.schema",
+        code="invalid_json_schema",
+    )
+    if refused is not None:
+        return refused
+    # Only a strict format says so, which keeps a legacy format's cache key as it was.
+    return {"type": kind, "schema": schema, "strict": True} if strict else {"type": kind, "schema": schema}
+
+
+def _strict(described: dict[str, Any], field: str) -> bool | JSONResponse:
+    """A schema's ``strict`` flag: absent or null is the legacy, unchecked mode."""
+    strict = described.get("strict")
+    if strict is not None and not isinstance(strict, bool):
+        return validation_error(f"'{field}.strict' must be a boolean.", f"{field}.strict", model_inference=False)
+    return strict is True
+
+
+def _schema_refused(
+    schema: dict[str, Any], *, strict: bool, subject: str, param: str, code: str
+) -> JSONResponse | None:
+    """The 400 for a schema a request may not carry (app/tools.py:check_schema), before anything is generated."""
+    try:
+        tools.check_schema(schema, strict=strict)
+    except tools.SchemaProblem as problem:
+        return errors.openai_error(400, f"Invalid schema for {subject}: {problem}", param=param, code=code)
+    return None
 
 
 def parse_service_tier(body: dict[str, Any]) -> str | None | JSONResponse:

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tests.conftest import ANALYZE_PATH, API_HEADERS, CS_VERSION, SHIELD_PATH
+from tests.conftest import ADMIN_HEADERS, ANALYZE_PATH, API_HEADERS, CS_VERSION, SHIELD_PATH
 
 
 @pytest.mark.contract("CS-TEXT-ANALYZE")
@@ -461,3 +461,112 @@ def test_blocklist_item_count_limit(client):
 
     assert post(100).status_code == 200
     _assert_invalid(post(101))
+
+
+# match_blocklists lowers the input once per pass (review P1) and searches
+# each regex item with the pattern installed with it (review P2).
+
+
+class _CountingText(str):
+    """A str that counts how often it is lowered."""
+
+    lowered = 0
+
+    def lower(self) -> str:
+        type(self).lowered += 1
+        return str.lower(self)
+
+
+def _items(*specs: tuple[str, bool]):
+    from app.config import BlocklistItem
+
+    return [BlocklistItem(item_id=str(index), text=text, is_regex=regex) for index, (text, regex) in enumerate(specs)]
+
+
+@pytest.mark.contract("CS-BLOCKLIST-MATCH")
+def test_match_lowers_the_input_once_per_pass_and_only_for_literals():
+    from app.config import Blocklist
+    from app.content_safety import match_blocklists
+
+    literals = Blocklist(name="lit", items=_items(("Alpha", False), ("beta", False), ("GAMMA", False)))
+    regexes = Blocklist(name="re", items=_items(("al.ha", True), ("BET[A]", True)))
+    empty = Blocklist(name="empty")
+
+    _CountingText.lowered = 0
+    text = _CountingText("ALPHA beta Gamma")
+    matches = match_blocklists(text, [literals, regexes, empty])
+    assert _CountingText.lowered == 1
+    assert [(m.blocklist_name, m.item_id) for m in matches] == [
+        ("lit", "0"),
+        ("lit", "1"),
+        ("lit", "2"),
+        ("re", "0"),
+        ("re", "1"),
+    ]
+    _CountingText.lowered = 0
+    match_blocklists(_CountingText("ALPHA beta"), [regexes, empty])
+    assert _CountingText.lowered == 0
+
+
+@pytest.mark.contract("CS-BLOCKLIST-MATCH")
+def test_match_keeps_str_lower_semantics_and_searches_regexes_in_the_original_text():
+    from app.config import Blocklist
+    from app.content_safety import match_blocklists
+
+    # "İ".lower() is "i̇" (two code points): literals compare lowered text,
+    # regexes see the original, exactly as before.
+    items = _items(("i̇stanbul", False), ("^İ", True), ("STRASSE", False), ("Straße", False))
+    matches = match_blocklists("İstanbul Straße", [Blocklist(name="u", items=items)], blocking=False)
+    assert [(m.item_id, m.item_text, m.blocking) for m in matches] == [
+        ("0", "i̇stanbul", False),
+        ("1", "^İ", False),
+        ("3", "Straße", False),
+    ]
+
+
+@pytest.mark.contract("CS-BLOCKLIST-MATCH")
+def test_mixed_case_regex_items_match_case_insensitively_on_both_surfaces(client):
+    management = client.put(
+        "/foundry/management/blocklists/demo-blocklist/items/mixed",
+        headers=ADMIN_HEADERS,
+        json={"text": "Mixed[A-Z]+Case", "is_regex": True},
+    )
+    assert management.status_code == 201
+    assert management.json() == {"item_id": "mixed", "text": "Mixed[A-Z]+Case", "is_regex": True, "description": ""}
+    added = client.post(
+        f"/contentsafety/text/blocklists/demo-blocklist:addOrUpdateBlocklistItems?{CS_VERSION}",
+        headers=API_HEADERS,
+        json={"blocklistItems": [{"blocklistItemId": "upper", "text": "UP+ER", "isRegex": True}]},
+    )
+    assert added.status_code == 200
+    assert added.json()["blocklistItems"] == [
+        {"blocklistItemId": "upper", "description": "", "text": "UP+ER", "isRegex": True}
+    ]
+    listed = client.get(
+        f"/contentsafety/text/blocklists/demo-blocklist/blocklistItems?{CS_VERSION}", headers=API_HEADERS
+    )
+    assert all(set(item) == {"blocklistItemId", "description", "text", "isRegex"} for item in listed.json()["value"])
+
+    analysis = client.post(
+        ANALYZE_PATH,
+        headers=API_HEADERS,
+        json={"text": "mixedabccase and uppper", "blocklistNames": ["demo-blocklist"], "haltOnBlocklistHit": True},
+    )
+    assert analysis.status_code == 200
+    assert [hit["blocklistItemId"] for hit in analysis.json()["blocklistsMatch"]] == ["mixed", "upper"]
+
+
+@pytest.mark.contract("CS-BLOCKLIST-MATCH")
+def test_reset_reinstalls_regex_patterns_from_the_config_file(client):
+    client.put(
+        "/foundry/management/blocklists/demo-blocklist/items/1",
+        headers=ADMIN_HEADERS,
+        json={"text": "replaced-\\d+", "is_regex": True},
+    )
+    assert client.post("/foundry/management/reset", headers=ADMIN_HEADERS).status_code == 200
+    analysis = client.post(
+        ANALYZE_PATH,
+        headers=API_HEADERS,
+        json={"text": "INTERNAL-CODENAME-Falcon replaced-7", "blocklistNames": ["demo-blocklist"]},
+    )
+    assert [hit["blocklistItemText"] for hit in analysis.json()["blocklistsMatch"]] == ["internal-codename-\\w+"]

@@ -15,6 +15,8 @@ import math
 import struct
 import time
 import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from app.content_safety import rewrite_output_directives
@@ -59,10 +61,14 @@ def _spend_reasoning(effort: str | None, max_tokens: int | None) -> tuple[int, i
 
 
 def estimate_tokens(text: str) -> int:
-    stripped = text.strip()
+    return tokens_for_length(len(text.strip()))
+
+
+def tokens_for_length(stripped: int) -> int:
+    """``estimate_tokens`` of a text that is ``stripped`` characters long once stripped."""
     if not stripped:
         return 0
-    return max(1, math.ceil(len(stripped) / 4))
+    return max(1, math.ceil(stripped / 4))
 
 
 def prompt_text_from_messages(messages: list[Any]) -> str:
@@ -86,6 +92,66 @@ def prompt_text_from_messages(messages: list[Any]) -> str:
                 elif isinstance(part, str):
                     chunks.append(f"{role}: {part}")
     return "\n".join(chunks)
+
+
+@dataclass(frozen=True, slots=True)
+class PromptSize:
+    """``len(prompt_text_from_messages(messages).strip())``, known without building the text.
+
+    Every chunk of the flattened text is ``role: text``, and its ':' is not
+    whitespace, so stripping reaches only into the first chunk's start and
+    the last chunk's end. A run of messages is therefore summed up exactly by
+    its chunk count, the chunks' total length, the first chunk's leading
+    whitespace and the last chunk's trailing whitespace; two runs join with
+    one newline between them. A text with no chunk is empty.
+    """
+
+    chunks: int = 0
+    chars: int = 0
+    lead: int = 0
+    trail: int = 0
+
+    @classmethod
+    def of(cls, messages: Iterable[Any]) -> PromptSize:
+        """The size of these messages, chunked exactly as ``prompt_text_from_messages`` chunks them."""
+        size = cls()
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            role = str(message.get("role", "user"))
+            content = message.get("content")
+            if isinstance(content, str):
+                size = size.then(cls._chunk(role, content))
+            elif isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and isinstance(part.get("text"), str):
+                        size = size.then(cls._chunk(role, part["text"]))
+                    elif isinstance(part, str):
+                        size = size.then(cls._chunk(role, part))
+        return size
+
+    @classmethod
+    def _chunk(cls, role: str, text: str) -> PromptSize:
+        """The size of the one chunk ``f"{role}: {text}"``."""
+        kept = text.rstrip()
+        # With nothing kept of the text, the space after the colon is trailing whitespace too.
+        trail = len(text) - len(kept) + (0 if kept else 1)
+        return cls(1, len(role) + 2 + len(text), len(role) - len(role.lstrip()), trail)
+
+    def then(self, after: PromptSize) -> PromptSize:
+        """The size of this run followed by ``after``."""
+        if not after.chunks:
+            return self
+        if not self.chunks:
+            return after
+        return PromptSize(self.chunks + after.chunks, self.chars + after.chars, self.lead, after.trail)
+
+    @property
+    def stripped(self) -> int:
+        """The flattened text's length once stripped."""
+        if not self.chunks:
+            return 0
+        return self.chars + self.chunks - 1 - self.lead - self.trail
 
 
 def last_user_message(messages: list[Any]) -> str:
@@ -231,6 +297,7 @@ def responses_payload(
     parallel_tool_calls: bool = True,
     conversation: str | None = None,
     prompt_text: str | None = None,
+    input_tokens: int | None = None,
     reasoning_effort: str | None = None,
     reasoning_summary: str | None = None,
     reasoning_spent: bool = True,
@@ -242,8 +309,13 @@ def responses_payload(
     ``reasoning_summary`` is only reported: the item's summary stays empty.
     ``reasoning_spent`` false reports the effort and spends none of it, as a
     model does when it applies its default effort to a prompt that needs no thought.
+    ``input_tokens`` is the prompt's estimate when the caller counted it without
+    flattening ``messages``; ``prompt_text``, when given, is counted instead.
     """
-    input_tokens = estimate_tokens(prompt_text_from_messages(messages) if prompt_text is None else prompt_text)
+    if prompt_text is not None:
+        input_tokens = estimate_tokens(prompt_text)
+    elif input_tokens is None:
+        input_tokens = estimate_tokens(prompt_text_from_messages(messages))
     response_id = f"resp_{uuid.uuid4().hex[:24]}"
     created_at = int(time.time())
     reasoning_tokens, answer_tokens = _spend_reasoning(reasoning_effort if reasoning_spent else None, max_output_tokens)

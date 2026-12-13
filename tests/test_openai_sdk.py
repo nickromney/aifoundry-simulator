@@ -266,3 +266,20 @@ def test_v1_client_parses_tool_calls_structured_output_and_conversations(sdk):
     assert in_conversation.model == "gpt-demo" and in_conversation.conversation.id.startswith("conv_")
     assert [item.type for item in items] == ["message", "message", "message"]
     assert deleted.deleted is True
+
+
+@pytest.mark.contract("SDK-OPENAI-V1")
+def test_v1_client_pages_through_a_responses_input_items(sdk):
+    async def scenario(azure, v1, admin):
+        created = await v1.responses.create(
+            model="gpt-demo", input=[{"role": "user", "content": f"input {n}"} for n in range(45)]
+        )
+        first = await v1.responses.input_items.list(created.id)
+        newest = [item async for item in v1.responses.input_items.list(created.id)]
+        oldest = [item async for item in v1.responses.input_items.list(created.id, order="asc", limit=7)]
+        return first, newest, oldest
+
+    first, newest, oldest = sdk(scenario)
+    assert len(first.data) == 20 and first.has_more is True
+    assert [item.content[0].text for item in oldest] == [f"input {n}" for n in range(45)]
+    assert [item.id for item in newest] == [item.id for item in reversed(oldest)]

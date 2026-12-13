@@ -14,7 +14,9 @@ import pytest
 from app.tools import (
     SERVICE_TIERS,
     FunctionTool,
+    SchemaProblem,
     ToolCall,
+    check_schema,
     decide_tool_call,
     schema_instance,
     served_tier,
@@ -70,7 +72,7 @@ def decide(messages, mode="auto", forced=None, tools=(WEATHER, CLOCK), triggers=
         # A type list takes its first entry.
         ({"type": ["string", "null"]}, ""),
         ({"type": []}, None),
-        # Objects: required properties only, in the order `required` gives.
+        # Objects: required properties only, in the order `properties` gives.
         ({"type": "object"}, {}),
         ({"type": "object", "properties": "nope"}, {}),
         ({"properties": {"a": {"type": "string"}}}, {"a": ""}),
@@ -85,6 +87,8 @@ def decide(messages, mode="auto", forced=None, tools=(WEATHER, CLOCK), triggers=
         ({"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a", "ghost"]}, {"a": ""}),
         ({"type": "object", "properties": {"a": {"type": "string"}}, "required": "a"}, {"a": ""}),
         ({"type": "object", "properties": {"a": {"type": "string"}}, "required": []}, {}),
+        # A malformed member of `required` is not a property name; nothing raises.
+        ({"type": "object", "properties": {"a": {"type": "string"}}, "required": [{}, "a"]}, {"a": ""}),
         # Arrays: empty unless minItems asks for 1 to 8 items.
         ({"type": "array", "items": {"type": "string"}}, []),
         ({"type": "array", "items": {"type": "integer"}, "minItems": 1}, [0]),
@@ -195,6 +199,301 @@ def test_structured_text():
     # No schema, or an empty one, is JSON null rather than an error.
     assert structured_text({"type": "json_schema"}, model="m", prompt="p") == "null"
     assert structured_text({"type": "json_schema", "schema": None}, model="m", prompt="p") == "null"
+
+
+def test_schema_instance_keeps_the_order_of_properties_not_of_required():
+    schema = {
+        "type": "object",
+        "properties": {"z": {"type": "string"}, "m": {"type": "boolean"}, "a": {"type": "integer"}},
+        "required": ["a", "z", "m"],
+    }
+    assert list(schema_instance(schema)) == ["z", "m", "a"]
+    assert structured_text({"type": "json_schema", "schema": schema}, model="m", prompt="p") == (
+        '{"z":"","m":false,"a":0}'
+    )
+
+
+def closed(properties, **extra):
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+        **extra,
+    }
+
+
+def problem(schema, *, strict=False):
+    with pytest.raises(SchemaProblem) as raised:
+        check_schema(schema, strict=strict)
+    return str(raised.value)
+
+
+def nest_items(levels):
+    schema = {"type": "string"}
+    for _ in range(levels):
+        schema = {"type": "array", "items": schema}
+    return schema
+
+
+def nest_objects(levels):
+    schema = closed({"leaf": {"type": "string"}})
+    for _ in range(levels - 1):
+        schema = closed({"inner": schema})
+    return schema
+
+
+@pytest.mark.parametrize(
+    ("schema", "message"),
+    [
+        ({"type": 7}, "In context=(), 'type' must be a string or an array of strings."),
+        ({"type": ["string", 3]}, "In context=(), 'type' must be a string or an array of strings."),
+        ({"required": "a"}, "In context=(), 'required' must be an array of strings."),
+        ({"required": ["a", {}]}, "In context=(), 'required' must be an array of strings."),
+        ({"properties": ["a"]}, "In context=(), 'properties' must be an object of schemas."),
+        ({"properties": {"a": 1}}, "In context=('properties', 'a'), a schema must be a JSON Schema object."),
+        ({"$defs": []}, "In context=(), '$defs' must be an object of schemas."),
+        ({"definitions": {"d": "x"}}, "In context=('definitions', 'd'), a schema must be a JSON Schema object."),
+        ({"anyOf": {"type": "string"}}, "In context=(), 'anyOf' must be an array of schemas."),
+        ({"oneOf": "x"}, "In context=(), 'oneOf' must be an array of schemas."),
+        ({"allOf": [3]}, "In context=('allOf', 0), a schema must be a JSON Schema object."),
+        ({"anyOf": [{"type": "string"}, 2]}, "In context=('anyOf', 1), a schema must be a JSON Schema object."),
+        ({"items": "x"}, "In context=('items',), a schema must be a JSON Schema object."),
+        ({"items": [{}, {"type": 3}]}, "In context=('items', 1), 'type' must be a string or an array of strings."),
+        (
+            {"additionalProperties": {"required": 1}},
+            "In context=('additionalProperties',), 'required' must be an array of strings.",
+        ),
+        ({"not": {"type": 3}}, "In context=('not',), 'type' must be a string or an array of strings."),
+        ({"$ref": 7}, "In context=(), '$ref' must be a string."),
+        ({"$ref": "#/$defs/none"}, "In context=(), '$ref' '#/$defs/none' does not resolve to a schema."),
+        (
+            {"$ref": "#/$defs/t/x", "$defs": {"t": {}}},
+            "In context=(), '$ref' '#/$defs/t/x' does not resolve to a schema.",
+        ),
+        (
+            {"$ref": "#/$defs/s", "$defs": {"s": "text"}},
+            "In context=(), '$ref' '#/$defs/s' does not resolve to a schema.",
+        ),
+        ({"$ref": "#/anyOf/1", "anyOf": [{}]}, "In context=(), '$ref' '#/anyOf/1' does not resolve to a schema."),
+        ({"$ref": "#/anyOf/x", "anyOf": [{}]}, "In context=(), '$ref' '#/anyOf/x' does not resolve to a schema."),
+        (
+            # ~01 is the key "~1", not a slash: ~1 is decoded before ~0.
+            {"$ref": "#/$defs/~01", "$defs": {"/": {}}},
+            "In context=(), '$ref' '#/$defs/~01' does not resolve to a schema.",
+        ),
+        (
+            {"$ref": "#/$defs/a", "$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}}},
+            "In context=(), '$ref' '#/$defs/a' is circular: it never reaches a schema.",
+        ),
+        ({"$ref": "#"}, "In context=(), '$ref' '#' is circular: it never reaches a schema."),
+        (
+            {
+                "$ref": "#/$defs/a",
+                "$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/c"}, "c": {"$ref": "#/$defs/b"}},
+            },
+            "In context=(), '$ref' '#/$defs/a' is circular: it never reaches a schema.",
+        ),
+        (
+            {"properties": {"a": {"$ref": "#/$defs/x"}}, "$defs": {"x": {"$ref": "#/$defs/x"}}},
+            "In context=('properties', 'a'), '$ref' '#/$defs/x' is circular: it never reaches a schema.",
+        ),
+        (nest_items(65), "In context=" + repr(("items",) * 65) + ", the schema is nested more than 64 levels deep."),
+    ],
+)
+def test_check_schema_names_a_malformed_member(schema, message):
+    assert problem(schema) == message
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {},
+        {"type": "object", "properties": {"a": {"type": "string", "minLength": 2}}, "required": ["a"]},
+        {"type": ["string", "null"], "enum": "loose", "minimum": "x"},
+        {"type": "array", "items": True, "minItems": 9},
+        {"items": [{"type": "string"}, False]},
+        {"additionalProperties": True, "not": {"type": "null"}, "properties": {"t": True}},
+        {"additionalProperties": {"type": "string"}},
+        {"properties": {"me": {"$ref": "#"}, "far": {"$ref": "https://example.com/s.json"}, "rel": {"$ref": "x"}}},
+        {
+            "properties": {"pet": {"$ref": "#/$defs/pet"}},
+            "$defs": {"pet": {"$ref": "#/definitions/dog"}},
+            "definitions": {"dog": {}},
+        },
+        {"properties": {"t": {"$ref": "#/$defs/t"}}, "$defs": {"t": True}},
+        {
+            "properties": {"a/b": {"$ref": "#/$defs/a~1b"}, "t~x": {"$ref": "#/$defs/t~0x"}},
+            "$defs": {"a/b": {}, "t~x": {}},
+        },
+        {"properties": {"x": {"$ref": "#/$defs/~01"}}, "$defs": {"~1": {}}},
+        {"anyOf": [{"type": "string"}], "properties": {"a": {"$ref": "#/anyOf/0"}}},
+        {"properties": {"a": {"$ref": "#/$defs/b"}}, "$defs": {"b": {"$ref": "https://example.com/b.json"}}},
+        {"properties": {"a": {"$ref": "#/$defs/b"}}, "$defs": {"b": {"$ref": "#/$defs/c"}, "c": {"type": "string"}}},
+        nest_items(64),
+    ],
+)
+def test_check_schema_takes_a_loose_schema_when_not_strict(schema):
+    check_schema(schema, strict=False)
+
+
+STRICT_KEYWORDS = [
+    "minLength",
+    "maxLength",
+    "pattern",
+    "format",
+    "minimum",
+    "maximum",
+    "multipleOf",
+    "patternProperties",
+    "unevaluatedProperties",
+    "propertyNames",
+    "minProperties",
+    "maxProperties",
+    "unevaluatedItems",
+    "contains",
+    "minContains",
+    "maxContains",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "allOf",
+    "oneOf",
+    "not",
+    "if",
+    "then",
+    "else",
+    "dependentRequired",
+    "dependentSchemas",
+]
+
+
+@pytest.mark.parametrize("keyword", STRICT_KEYWORDS)
+def test_a_strict_schema_refuses_each_unsupported_keyword(keyword):
+    # Each value is well formed, so legacy mode takes what strict refuses.
+    value = [{}] if keyword in ("allOf", "oneOf") else {} if keyword == "not" else 1
+    schema = closed({"a": {"type": "string", keyword: value}})
+    assert (
+        problem(schema, strict=True)
+        == f"In context=('properties', 'a'), '{keyword}' is not permitted in a strict schema."
+    )
+    check_schema(schema, strict=False)
+
+
+@pytest.mark.parametrize("kind", ["string", "number", "boolean", "integer", "array", "null"])
+def test_a_strict_schema_takes_each_supported_type(kind):
+    check_schema(closed({"a": {"type": kind}, "b": {"type": [kind, "null"]}}), strict=True)
+
+
+@pytest.mark.parametrize(
+    ("schema", "message"),
+    [
+        ({"type": "array"}, "In context=(), the root schema must be an object ('type': 'object'), not anyOf."),
+        ({"type": ["object"]}, "In context=(), the root schema must be an object ('type': 'object'), not anyOf."),
+        (
+            {"properties": {}, "additionalProperties": False},
+            "In context=(), the root schema must be an object ('type': 'object'), not anyOf.",
+        ),
+        (
+            closed({}, anyOf=[closed({})]),
+            "In context=(), the root schema must be an object ('type': 'object'), not anyOf.",
+        ),
+        ({"type": "object"}, "In context=(), 'additionalProperties' is required to be supplied and to be false."),
+        (
+            closed({}, additionalProperties=True),
+            "In context=(), 'additionalProperties' is required to be supplied and to be false.",
+        ),
+        (
+            closed({}, additionalProperties={"type": "string"}),
+            "In context=(), 'additionalProperties' is required to be supplied and to be false.",
+        ),
+        (
+            {**closed({"a": {"type": "string"}, "b": {"type": "string"}}), "required": ["a"]},
+            "In context=(), 'required' is required to be supplied and to be an array including every key in properties. Missing 'b'.",
+        ),
+        (
+            {"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": False},
+            "In context=(), 'required' is required to be supplied and to be an array including every key in properties. Missing 'a'.",
+        ),
+        (
+            closed({"a": {"properties": {"x": {"type": "string"}}, "required": ["x"]}}),
+            "In context=('properties', 'a'), 'additionalProperties' is required to be supplied and to be false.",
+        ),
+        (
+            closed({"a": {"type": "date"}}),
+            "In context=('properties', 'a'), type 'date' is not supported in a strict schema.",
+        ),
+        (
+            closed({"a": {"type": ["string", "date"]}}),
+            "In context=('properties', 'a'), type 'date' is not supported in a strict schema.",
+        ),
+        (closed({"a": True}), "In context=('properties', 'a'), a schema must be a JSON Schema object."),
+        (
+            closed({"a": {"type": "array", "items": [{"type": "string"}]}}),
+            "In context=('properties', 'a', 'items'), a schema must be a JSON Schema object.",
+        ),
+        (
+            closed({"a": {"$ref": "#/$defs/t"}}, **{"$defs": {"t": True}}),
+            "In context=('properties', 'a'), '$ref' '#/$defs/t' does not resolve to a schema.",
+        ),
+        (closed({}, **{"$defs": {"t": True}}), "In context=('$defs', 't'), a schema must be a JSON Schema object."),
+        (
+            closed({"a": {"$ref": "#/$defs/t"}}, **{"$defs": {"t": {"$ref": "#/$defs/u"}}}),
+            "In context=('properties', 'a'), '$ref' '#/$defs/t' does not resolve to a schema.",
+        ),
+        (
+            closed({"a": {"$ref": "https://example.com/a.json"}}),
+            "In context=('properties', 'a'), '$ref' 'https://example.com/a.json' is not supported; only local references ('#...') are.",
+        ),
+        (
+            nest_objects(6),
+            "In context=" + repr(("properties", "inner") * 5) + ", objects are nested more than 5 levels deep.",
+        ),
+        (
+            closed({"rows": {"type": "array", "items": nest_objects(5)}}),
+            "In context="
+            + repr(("properties", "rows", "items") + ("properties", "inner") * 4)
+            + ", objects are nested more than 5 levels deep.",
+        ),
+        (
+            closed({"either": {"anyOf": [nest_objects(5), {"type": "null"}]}}),
+            "In context="
+            + repr(("properties", "either", "anyOf", 0) + ("properties", "inner") * 4)
+            + ", objects are nested more than 5 levels deep.",
+        ),
+        (
+            closed(
+                {f"p{n}": {"type": "string"} for n in range(100)}, **{"$defs": {"d": closed({"x": {"type": "string"}})}}
+            ),
+            "In context=('$defs', 'd'), the schema has more than 100 object properties.",
+        ),
+    ],
+)
+def test_a_strict_schema_outside_the_subset_is_refused(schema, message):
+    assert problem(schema, strict=True) == message
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        closed({}),
+        {"type": "object", "additionalProperties": False},
+        nest_objects(5),
+        closed({"rows": {"type": "array", "items": nest_objects(4)}}),
+        closed({"either": {"anyOf": [nest_objects(4), {"type": "null"}]}}),
+        # A definition is its own schema: its objects count from the top again.
+        closed({"d": {"$ref": "#/$defs/deep"}}, **{"$defs": {"deep": nest_objects(5)}}),
+        closed({"d": {"$ref": "#/definitions/deep"}}, definitions={"deep": nest_objects(5)}),
+        closed({f"p{n}": {"type": "string"} for n in range(99)}, **{"$defs": {"d": closed({"x": {"type": "string"}})}}),
+        closed(
+            {"next": {"anyOf": [{"$ref": "#"}, {"type": "null"}]}, "items": {"type": "array", "items": {"$ref": "#"}}}
+        ),
+        closed({"unit": {"type": ["string", "null"], "enum": ["F", "C"]}, "kind": {"const": "x"}}),
+        closed({"a": {"properties": {"x": {"type": "string"}}, "required": ["x"], "additionalProperties": False}}),
+    ],
+)
+def test_a_strict_schema_inside_the_subset_is_taken(schema):
+    check_schema(schema, strict=True)
 
 
 def test_served_tier_resolves_only_auto():

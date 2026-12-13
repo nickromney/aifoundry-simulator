@@ -11,10 +11,13 @@ transparent instead of pretend-neural (documented in docs/PII.md):
    every occurrence of ``Jane Doe`` in the document a ``Person`` entity.
    Any supported category may be forced the same way.
 
-Offsets and lengths are Python string indices (Unicode code points). Azure
-defaults to ``TextElements_v8`` (grapheme clusters); the two agree for text
-without combining sequences or emoji, which covers the APIM use case of a
-JSON request body.
+Entities carry Python string indices (Unicode code points) internally, and
+``redact`` works on those. The wire offsets and lengths are converted from
+them at the edge (``entity_payloads``) to the requested ``stringIndexType``:
+``UnicodeCodePoint`` as is, ``Utf16CodeUnit`` converted. ``TextElement_v8``,
+Azure's default, counts grapheme clusters; the simulator has no segmentation
+library, so it reports code points for it. The two agree for text without
+combining sequences or multi-code-point emoji (docs/PII.md).
 
 Redaction follows the documented policy kinds: ``characterMask`` keeps the
 text the same length and only replaces entity characters (so a JSON body
@@ -53,6 +56,10 @@ CONFIDENCE = {
     "IPAddress": 0.8,
     "PhoneNumber": 0.8,
 }
+
+# ``stringIndexType`` values Azure documents. ``TextElement_v8`` is counted as code points here.
+STRING_INDEX_TYPES = ("TextElement_v8", "UnicodeCodePoint", "Utf16CodeUnit")
+DEFAULT_STRING_INDEX_TYPE = "TextElement_v8"
 
 # Characters Azure documents as valid ``redactionCharacter`` values.
 REDACTION_CHARACTERS = frozenset("!#$%&*+-=?@^_~")
@@ -158,6 +165,24 @@ class PiiEntity:
             "length": self.length,
             "confidenceScore": self.confidence_score,
         }
+
+
+def entity_payloads(text: str, entities: list[PiiEntity], string_index_type: str) -> list[dict[str, object]]:
+    """Wire entities with offsets and lengths in ``string_index_type`` units; ``entities`` hold code points."""
+    if string_index_type != "Utf16CodeUnit" or text.isascii():
+        return [entity.payload() for entity in entities]
+    # prefix[i] is the UTF-16 length of text[:i]; astral characters take two units.
+    prefix = [0]
+    for char in text:
+        prefix.append(prefix[-1] + (2 if ord(char) > 0xFFFF else 1))
+    payloads: list[dict[str, object]] = []
+    for entity in entities:
+        end = entity.offset + entity.length
+        payload = entity.payload()
+        payload["offset"] = prefix[entity.offset]
+        payload["length"] = prefix[end] - prefix[entity.offset]
+        payloads.append(payload)
+    return payloads
 
 
 def _trigger_candidates(text: str) -> list[PiiEntity]:

@@ -21,6 +21,7 @@ from app.config import Deployment
 from app.content_safety import FilterOutcome
 from app.generation import generate
 from app.model_rules import ReasoningModel
+from app.response_store import EMPTY
 from app.state import AppState
 from app.tools import FunctionTool, ToolCall
 
@@ -160,9 +161,12 @@ class _ResponsesRequest:
 
 
 def _validate_responses_body(  # noqa: C901 - one check per field
-    body: dict[str, Any], rules: ReasoningModel | None = None
+    body: dict[str, Any], rules: ReasoningModel | None = None, *, project: bool = False
 ) -> _ResponsesRequest | JSONResponse:
-    """Check a Responses body. ``rules`` are the deployment's, when it is a reasoning model."""
+    """Check a Responses body. ``rules`` are the deployment's, when it is a reasoning model.
+
+    ``project`` is set for a request sent to a project endpoint, which named a missing ``input`` differently.
+    """
     supported = {
         "conversation",
         "input",
@@ -267,6 +271,8 @@ def _validate_responses_body(  # noqa: C901 - one check per field
         return wire.validation_error(
             "Send 'previous_response_id' or 'conversation', not both.", "conversation", model_inference=False
         )
+    if project and "input" not in body:
+        return errors.project_missing_parameter("input")
     entries = response_input_entries(body.get("input"))
     if isinstance(entries, JSONResponse):
         return entries
@@ -292,8 +298,10 @@ class _ResponsesWire:
 
     request: _ResponsesRequest
     tool_call: ToolCall | None
+    # ``estimate_tokens`` of the flattened prompt, counted from the context's size instead of its text.
+    prompt_tokens: int | None = None
 
-    def build(self, deployment: Deployment, messages: list[Any], prompt_text: str) -> dict[str, Any]:
+    def build(self, deployment: Deployment, messages: list[Any], prompt_text: str | None) -> dict[str, Any]:
         request, body = self.request, self.request.body
         text_format = body["text"]["format"] if "text" in body else None
         effort, spent = model_rules.effort_for(deployment, request.reasoning_effort, messages, self.tool_call)
@@ -307,6 +315,7 @@ class _ResponsesWire:
             model=deployment.name,
             messages=messages,
             prompt_text=prompt_text,
+            input_tokens=self.prompt_tokens,
             max_output_tokens=body.get("max_output_tokens"),
             instructions=body.get("instructions"),
             metadata=body.get("metadata", {}),
@@ -396,40 +405,59 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     refused = model_rules.refuse_responses(deployment, body)
     if refused is not None:
         return refused
-    validated = _validate_responses_body(body, model_rules.reasoning_model(deployment))
+    project = errors.from_project(request)
+    validated = _validate_responses_body(body, model_rules.reasoning_model(deployment), project=project)
     if isinstance(validated, JSONResponse):
         return validated
     stream = body.get("stream", False)
 
     # What came before this request: a stored response's turns, or a conversation's.
-    history: list[dict[str, Any]] = []
+    before = EMPTY
     if validated.previous_response_id is not None:
         previous = state.responses.get(validated.previous_response_id)
         if previous is None:
+            if project:
+                return errors.project_invalid_payload(
+                    f"Invalid previous_response_id '{validated.previous_response_id}'. The Agents Responses API"
+                    " requires an ID returned by a previous Responses operation. See the Responses API"
+                    " response-chaining documentation for your Azure cloud.",
+                    "previous_response_id",
+                )
             return errors.openai_error(
                 400,
                 f"Previous response with id '{validated.previous_response_id}' not found.",
                 param="previous_response_id",
                 code="previous_response_not_found",
             )
-        history = list(previous.context)
+        before = previous.context
     elif validated.conversation is not None:
-        found = state.conversations.messages(validated.conversation)
+        found = state.conversations.context(validated.conversation)
         if found is None:
             return errors.conversation_not_found(validated.conversation)
-        history = found
+        before = found
     input_items = [item for item, _ in validated.entries]
-    context = history + [message for _, message in validated.entries if message is not None]
-    messages = list(context)
-    if isinstance(body.get("instructions"), str):
-        messages.insert(0, {"role": "system", "content": body["instructions"]})
+    asked = [message for _, message in validated.entries if message is not None]
+    context = before.messages()
+    context += asked
+    # Instructions are for this turn only: in the prompt, never in what a later turn continues from.
+    instructions = body.get("instructions")
+    size = before.size.then(engine.PromptSize.of(asked))
+    if isinstance(instructions, str):
+        system = {"role": "system", "content": instructions}
+        messages = [system, *context]
+        size = engine.PromptSize.of([system]).then(size)
+    else:
+        messages = context
     mode, forced = validated.tool_choice
     tool_call = tools.decide_tool_call(
         validated.declared, mode, forced, context, triggers=state.config.simulation_triggers
     )
 
     headers = wire.base_headers()
-    generation = await generate(state, deployment, messages, _ResponsesWire(validated, tool_call))
+    prompt_tokens = engine.tokens_for_length(size.stripped)
+    generation = await generate(
+        state, deployment, messages, _ResponsesWire(validated, tool_call, prompt_tokens), prompt_tokens=prompt_tokens
+    )
     if generation.blocked is not None:
         refusal = generation.payload
         if refusal is None:
@@ -443,7 +471,7 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     output_entries = [_output_entry(item) for item in payload["output"]]
     if payload.get("store", True):
         said = [message for _, message in output_entries if message is not None]
-        state.responses.put(payload, input_items, [*context, *said])
+        state.responses.put(payload, input_items, before.extend([*asked, *said]))
     if validated.conversation is not None:
         state.conversations.append(validated.conversation, [*validated.entries, *output_entries])
     if stream:
