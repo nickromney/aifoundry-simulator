@@ -50,6 +50,14 @@ missed, and is waiting out `latency_ms` when the cache is flushed (by this
 endpoint or by a deployment write), returns its answer but does not cache it;
 `cache-events` shows a `discard` event for it.
 
+Policy writes flush the whole cache too, so a cached answer is never served
+under rules it was not filtered by. That covers a successful content filter
+PUT and any blocklist item add, replace or removal, through either the
+management API or the Content Safety blocklist routes. A refused write, or a
+removal of items the list does not hold, leaves the cache alone. Azure can
+take a few minutes to apply blocklist changes; the simulator applies them on
+the next request.
+
 ## Configuration
 
 Resource-level defaults, overridable per chat deployment:
@@ -75,7 +83,8 @@ Resource-level defaults, overridable per chat deployment:
 - The cache key text is the role-labelled concatenation of all messages, so
   a changed system prompt occupies a different cache position.
 - Entries are partitioned per deployment and output-affecting generation
-  options (`max_tokens`/`stop`), so a cached short completion cannot satisfy a
+  options: `max_tokens`, `stop`, and, when sent, `response_format`,
+  `service_tier` and `reasoning_effort` (`_ChatWire.cache_options`), so a cached short completion cannot satisfy a
   request that asked for a different limit. Streamed requests both hit
   (replayed as SSE) and store like non-streamed ones. Output-filtered
   responses are never stored.

@@ -18,7 +18,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 CAPACITY = 1000
@@ -39,6 +39,26 @@ class RequestRecord:
     total_tokens: int
     cache: str | None  # "hit" or "miss" when the semantic cache took part
     stream: bool
+
+
+# What a row of ``recent`` carries: every field of a record, each a scalar. A row
+# is a flat copy of these, so a record's fields must stay scalar to be listed.
+FIELDS = (
+    "sequence",
+    "at",
+    "deployment",
+    "operation",
+    "status",
+    "outcome",
+    "duration_ms",
+    "total_tokens",
+    "cache",
+    "stream",
+)
+
+
+def _row(record: RequestRecord) -> dict[str, Any]:
+    return {name: getattr(record, name) for name in FIELDS}
 
 
 def outcome_for(status: int, *, blocked: bool, injected: bool) -> str:
@@ -109,7 +129,7 @@ class RequestLog:
             if len(found) >= limit:
                 break
             if deployment is None or record.deployment == deployment:
-                found.append(asdict(record))
+                found.append(_row(record))
         return found
 
     def summary(self) -> dict[str, dict[str, Any]]:

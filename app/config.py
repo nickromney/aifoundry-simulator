@@ -135,12 +135,33 @@ class ContentFilterPolicy:
         return (*self.blocklists, *self.output_blocklists, *self.annotate_blocklists)
 
 
-@dataclass
+def blocklist_pattern(text: str) -> re.Pattern[str]:
+    """The pattern a regex blocklist item is searched with; raises ``re.error`` when ``text`` is invalid.
+
+    The one place a regex item is compiled: on load and on every write, never
+    while matching (``app.content_safety.match_blocklists``).
+    """
+    return re.compile(text, re.IGNORECASE)
+
+
+@dataclass(frozen=True)
 class BlocklistItem:
+    """One blocklist entry. Construction raises ``re.error`` for an invalid regex.
+
+    ``pattern`` is the compiled search pattern of a regex item, ``None`` for a
+    literal. It is derived from ``text`` and ``is_regex`` (so ``replace``
+    rebuilds it), is left out of equality and repr, and no payload carries it.
+    Frozen, so it can never fall out of step with ``text``.
+    """
+
     item_id: str
     text: str
     is_regex: bool = False
     description: str = ""
+    pattern: re.Pattern[str] | None = field(init=False, default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "pattern", blocklist_pattern(self.text) if self.is_regex else None)
 
 
 @dataclass
@@ -414,12 +435,10 @@ def parse_blocklist_item(raw: Any, context: str, *, item_id: str) -> BlocklistIt
     _require(isinstance(is_regex, bool), f"{context}: is_regex must be a boolean")
     description = raw.get("description", "")
     _require(isinstance(description, str), f"{context}: description must be a string")
-    if is_regex:
-        try:
-            re.compile(text)
-        except re.error as exc:
-            raise ConfigError(f"{context}: invalid regular expression: {exc}") from exc
-    return BlocklistItem(item_id=item_id, text=text, is_regex=is_regex, description=description)
+    try:
+        return BlocklistItem(item_id=item_id, text=text, is_regex=is_regex, description=description)
+    except re.error as exc:
+        raise ConfigError(f"{context}: invalid regular expression: {exc}") from exc
 
 
 def _parse_lexicons(raw: Any) -> dict[str, dict[int, tuple[str, ...]]]:

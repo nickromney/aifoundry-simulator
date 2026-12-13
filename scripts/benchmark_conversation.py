@@ -1,10 +1,19 @@
 """Time and memory for one long Responses conversation, with a digest of everything it returned.
 
-Each turn's request carries the whole history, so this is the workload where
-stored state and per-request work grow with the conversation. The digest
-covers every response body, plus stored responses, their input items and the
-conversation's items at intervals, with ids and timestamps replaced: two app
-trees that print the same digest answered identically.
+Each turn's request sends one new turn and the id of the conversation (or,
+with ``--chain``, of the previous response); the server rebuilds the history,
+so this is the workload where stored state and per-request work grow with the
+conversation. The digest covers every response body, plus stored responses,
+their input items and the conversation's items at intervals, with ids and
+timestamps replaced, so it is comparable across runs and app trees.
+
+The digest cannot see a retrieval that is broken the same way every time, or
+ids that link the wrong things, since every id of one kind scrubs to the same
+value. So, apart from the digest and without changing it, every sampled read
+must answer 200 and every id must link what it should: each response to the
+conversation or previous response it was sent with, a stored response and its
+input items to the turn that made them, and the conversation's items to the
+turns sent so far.
 
     uv run python scripts/benchmark_conversation.py --turns 2000
     uv run python scripts/benchmark_conversation.py --turns 2000 --chain
@@ -26,6 +35,7 @@ import resource
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HEADERS = {"api-key": "local-foundry-key-alpha"}
@@ -44,6 +54,36 @@ def scrub(text: str) -> bytes:
     return _TIMES.sub('"at":0', _IDS.sub(r'"\1_X"', text)).encode()
 
 
+def check_linkage(  # noqa: PLR0913 - one argument per id that must link
+    turn: int,
+    answered: dict[str, Any],
+    previous_id: str | None,
+    conversation: str | None,
+    reads: dict[str, Any],
+) -> None:
+    """Fail unless the ids in one turn's answer and its sampled reads link what they should.
+
+    Kept apart from the digest, which ``scrub`` makes blind to which id is which.
+    """
+    response_id = answered["id"]
+    if conversation is not None:
+        assert answered["conversation"] == {"id": conversation}, (turn, answered.get("conversation"))
+    else:
+        assert answered.get("previous_response_id") == previous_id, (turn, answered.get("previous_response_id"))
+    if not reads:
+        return
+    stored = reads[f"/openai/v1/responses/{response_id}"]
+    assert stored["id"] == response_id and stored["output"] == answered["output"], turn
+    inputs = reads[f"/openai/v1/responses/{response_id}/input_items"]["data"]
+    assert [part["text"] for item in inputs for part in item["content"]] == [f"turn {turn}"], (turn, inputs)
+    if conversation is not None:
+        items = reads[f"/openai/v1/conversations/{conversation}/items?limit=100&order=asc"]["data"]
+        # The first page holds the oldest turns: a user input and the reply that answered it, in order.
+        sent = [item["content"][0]["text"] for item in items if item.get("role") == "user"]
+        assert sent == [f"turn {index}" for index in range(len(sent))], (turn, sent[:3])
+        assert len(sent) == min(turn + 1, 50), (turn, len(sent))
+
+
 async def run(args: argparse.Namespace) -> dict[str, object]:
     import httpx
 
@@ -52,6 +92,8 @@ async def run(args: argparse.Namespace) -> dict[str, object]:
     application = create_app(str(REPO_ROOT / "examples" / "foundry.json"))
     digest = hashlib.sha256()
     samples: list[float] = []
+    checked_reads = 0
+    previous_id: str | None = None
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://simulator") as client:
         body: dict[str, object] = {"model": "gpt-nofilter"}
         conversation = None
@@ -66,15 +108,23 @@ async def run(args: argparse.Namespace) -> dict[str, object]:
             samples.append(time.perf_counter() - started)
             assert response.status_code == 200, response.text
             digest.update(scrub(response.text))
-            response_id = response.json()["id"]
+            answered = response.json()
+            response_id = answered["id"]
             if args.chain:
                 body["previous_response_id"] = response_id
+            reads: dict[str, Any] = {}
             if turn % 97 == 0:
                 paths = [f"/openai/v1/responses/{response_id}", f"/openai/v1/responses/{response_id}/input_items"]
                 if conversation is not None:
                     paths.append(f"/openai/v1/conversations/{conversation}/items?limit=100&order=asc")
                 for path in paths:
-                    digest.update(scrub((await client.get(path, headers=HEADERS)).text))
+                    read = await client.get(path, headers=HEADERS)
+                    digest.update(scrub(read.text))
+                    assert read.status_code == 200, (path, read.status_code, read.text[:200])
+                    reads[path] = read.json()
+                    checked_reads += 1
+            check_linkage(turn, answered, previous_id, conversation, reads)
+            previous_id = response_id if args.chain else None
         total_tokens = response.json()["usage"]["total_tokens"]
     samples.sort()
 
@@ -92,6 +142,7 @@ async def run(args: argparse.Namespace) -> dict[str, object]:
         # ru_maxrss is bytes on macOS and kibibytes on Linux.
         "peak_rss_mib": round(peak / (2**20 if sys.platform == "darwin" else 2**10), 1),
         "last_total_tokens": total_tokens,
+        "checked_reads": checked_reads,
         "digest": digest.hexdigest(),
     }
 

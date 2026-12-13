@@ -181,13 +181,22 @@ def detect_jailbreak(text: str, config: FoundryConfig) -> bool:
 
 
 def match_blocklists(text: str, blocklists: list[Blocklist], *, blocking: bool = True) -> list[BlocklistMatch]:
+    """Every item that matches ``text``, in list then item order.
+
+    A literal matches when its lowered text is in the lowered input; the input
+    is lowered once, at the first literal. A regex is searched, case-insensitively,
+    in the original input with the pattern compiled when the item was stored.
+    """
     matches: list[BlocklistMatch] = []
+    lowered: str | None = None
     for blocklist in blocklists:
         for item in blocklist.items:
-            if item.is_regex:
-                hit = re.search(item.text, text, re.IGNORECASE) is not None
+            if item.pattern is not None:
+                hit = item.pattern.search(text) is not None
             else:
-                hit = item.text.lower() in text.lower()
+                if lowered is None:
+                    lowered = text.lower()
+                hit = item.text.lower() in lowered
             if hit:
                 matches.append(
                     BlocklistMatch(

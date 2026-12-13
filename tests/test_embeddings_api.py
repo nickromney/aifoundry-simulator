@@ -6,7 +6,7 @@ import struct
 import pytest
 
 from app.embeddings import cosine_distance, embed_text
-from tests.conftest import API_HEADERS, EMBEDDINGS_PATH
+from tests.conftest import API_HEADERS, EMBEDDINGS_PATH, base_config
 
 
 @pytest.mark.contract("AOAI-EMBEDDINGS")
@@ -91,3 +91,103 @@ def test_unit_vectors():
         vector = embed_text(text)
         norm = sum(component * component for component in vector)
         assert norm == pytest.approx(1.0, abs=1e-9)
+
+
+def _small_embeddings_client(make_client):
+    config = base_config()
+    config["deployments"][-1]["dimensions"] = 8
+    return make_client(config)
+
+
+def _decode(encoded: str) -> list[float]:
+    return list(struct.unpack("<8f", base64.b64decode(encoded)))
+
+
+@pytest.mark.contract("V1-EMBEDDINGS")
+@pytest.mark.parametrize("path", ["/openai/v1/embeddings", EMBEDDINGS_PATH])
+@pytest.mark.parametrize(
+    ("value", "index"),
+    [("", None), ([""], 0), (["a", "", "c"], 1), (["a", "b", ""], 2)],
+)
+def test_embeddings_reject_empty_text_with_its_index(make_client, path, value, index):
+    client = _small_embeddings_client(make_client)
+    response = client.post(path, headers=API_HEADERS, json={"model": "text-embedding-demo", "input": value})
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["param"] == ("input" if index is None else f"input[{index}]")
+    assert "empty" in error["message"]
+
+
+@pytest.mark.contract("V1-EMBEDDINGS")
+@pytest.mark.parametrize("encoding", ["float", "base64"])
+def test_embeddings_accept_2048_inputs_in_order_and_reject_2049(make_client, encoding):
+    client = _small_embeddings_client(make_client)
+    texts = [f"item {number}" for number in range(2049)]
+    body = {"model": "text-embedding-demo", "encoding_format": encoding, "dimensions": 8}
+    accepted = client.post("/openai/v1/embeddings", headers=API_HEADERS, json={**body, "input": texts[:2048]})
+    assert accepted.status_code == 200
+    data = accepted.json()["data"]
+    assert [item["index"] for item in data] == list(range(2048))
+    for number in (0, 1, 1000, 2047):
+        vector = data[number]["embedding"]
+        vector = _decode(vector) if encoding == "base64" else vector
+        assert vector == pytest.approx(embed_text(texts[number], 8), abs=1e-6)
+    refused = client.post("/openai/v1/embeddings", headers=API_HEADERS, json={**body, "input": texts})
+    assert refused.status_code == 400
+    assert refused.json()["error"]["param"] == "input"
+    assert "2048" in refused.json()["error"]["message"]
+
+
+@pytest.mark.contract("V1-EMBEDDINGS")
+def test_embeddings_models_surface_is_not_held_to_the_openai_limits(make_client):
+    client = _small_embeddings_client(make_client)
+    response = client.post(
+        "/models/embeddings?api-version=2025-04-01",
+        headers=API_HEADERS,
+        json={"model": "text-embedding-demo", "input": ["", "x"]},
+    )
+    assert response.status_code == 200
+    assert len(response.json()["data"]) == 2
+
+
+def test_the_embedder_still_maps_empty_text_to_a_unit_vector():
+    assert embed_text("", 8) == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+
+def _embed_with_generator_norm(text: str, dimensions: int) -> list[float]:
+    """embed_text as it was before the norm used map(mul, ...): the same steps with a generator squared norm."""
+    import math
+    import re
+
+    from app import embeddings
+
+    vector = [0.0] * dimensions
+    lowered = text.lower()
+    for word in embeddings._WORD_RE.findall(lowered):
+        bucket, sign = embeddings._bucket_and_sign(f"w:{word}", dimensions)
+        vector[bucket] += sign * embeddings._WORD_WEIGHT
+    compact = re.sub(r"\s+", " ", lowered).strip()
+    for start in range(max(0, len(compact) - 2)):
+        bucket, sign = embeddings._bucket_and_sign(f"t:{compact[start : start + 3]}", dimensions)
+        vector[bucket] += sign * embeddings._TRIGRAM_WEIGHT
+    norm = math.sqrt(sum(component * component for component in vector))
+    if norm == 0.0:
+        vector[0] = 1.0
+        return vector
+    return [component / norm for component in vector]
+
+
+@pytest.mark.contract("EMBED-SIMILARITY")
+def test_the_ordered_norm_is_bit_identical_to_the_generator_norm():
+    import random
+    import struct as pack
+
+    rng = random.Random(8)
+    alphabet = "abcdefghij kl'mn 0123456789 ÉéÅ日本😀\n\t.,!?-"
+    texts = ["", " ", "a", "ab", "abc", "é" * 40, "x" * 5000, "same same same", "AbC aBc"]
+    texts += ["".join(rng.choice(alphabet) for _ in range(rng.randint(0, 300))) for _ in range(300)]
+    for dimensions in (8, 13, 64, 256, 1536):
+        for text in texts:
+            mine = embed_text(text, dimensions)
+            theirs = _embed_with_generator_norm(text, dimensions)
+            assert pack.pack(f"<{dimensions}d", *mine) == pack.pack(f"<{dimensions}d", *theirs), (dimensions, text[:20])

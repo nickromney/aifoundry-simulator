@@ -32,5 +32,7 @@ class AppState:
     def __post_init__(self) -> None:
         # The one writer of the loaded blocklists. It wraps the config's own
         # dict, so filter policies see every runtime edit immediately. Each
-        # app instance loads its own config, so no copy is needed.
-        self.blocklists = Blocklists(self.config)
+        # app instance loads its own config, so no copy is needed. An item
+        # change flushes the semantic cache: cached answers were filtered under
+        # the old items.
+        self.blocklists = Blocklists(self.config, on_change=self.semantic_cache.flush)

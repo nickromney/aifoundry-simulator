@@ -25,6 +25,7 @@ class RecordingWire:
 
     def build(self, deployment, messages, prompt_text) -> dict[str, Any]:
         self.calls.append("build")
+        self.prompt_text = prompt_text
         return {"text": self.text}
 
     def completion(self, payload) -> str:
@@ -131,3 +132,22 @@ def test_latency_override_is_awaited_before_the_engine(state, monkeypatch):
     monkeypatch.setattr("app.generation.asyncio.sleep", fake_sleep)
     run(state, "gpt-nofilter", "hello", RecordingWire())
     assert waited == [0.25]
+
+
+def test_a_counted_prompt_is_flattened_only_when_the_filter_or_the_cache_reads_it(state, tmp_path):
+    def given(state: AppState, deployment: str, **kwargs: Any) -> str | None:
+        wire = RecordingWire()
+        run(state, deployment, "  hello  ", wire, **kwargs)
+        return wire.prompt_text
+
+    assert given(state, "gpt-nofilter", prompt_tokens=3) is None
+    assert given(state, "gpt-nofilter", prompt_tokens=3, cache_options="{}") is None  # its cache is off
+    assert given(state, "gpt-nofilter") == "user:   hello  "
+    assert given(state, "gpt-demo", prompt_tokens=3) == "user:   hello  "  # the filter reads it
+    document = base_config()
+    document["deployments"][1]["semantic_cache"] = {"enabled": True}
+    path = tmp_path / "cached.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    cached = create_app(path).state.foundry
+    assert given(cached, "gpt-nofilter", prompt_tokens=3, cache_options="{}") == "user:   hello  "
+    assert given(cached, "gpt-nofilter", prompt_tokens=3) is None

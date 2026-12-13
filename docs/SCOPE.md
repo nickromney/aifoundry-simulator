@@ -36,7 +36,9 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   error envelopes, `DeploymentNotFound` (on deployment paths and, in the live
   v1 body, for an unknown `model`), `model_not_found` (Model Inference and
   `/openai/v1/models/{id}`),
-  `MissingApiVersionParameter`
+  `MissingApiVersionParameter` (the deployment-scoped and Content Safety
+  routes check only that `api-version` is present; the Model Inference routes
+  check its value)
 - Content Safety service surface (2024-09-01 shapes): `text:analyze`,
   `text:shieldPrompt`, text blocklist CRUD and matching; keys in
   `Ocp-Apim-Subscription-Key` or `api-key`; documented blocklist limits
@@ -178,7 +180,10 @@ observation, with no new HTTP surface or hosted-agent capability.
   `json_object` returns a fixed JSON object that echoes the prompt, and
   `json_schema` returns the smallest value that fits the schema (required
   properties, first `enum` value, `minimum` for numbers, the first `anyOf`
-  branch). `max_tokens` does not cut it short
+  branch), with properties in schema order. Malformed nested schemas are a
+  400 in every mode, and `strict: true` enforces the documented strict
+  subset; strict chat formats bypass the semantic cache. `max_tokens` does
+  not cut it short
 - Responses state: `previous_response_id` continues from a stored response,
   and `/openai/v1/conversations` (create, read, update, delete, and item
   list, add, read, delete) holds items that a request with `conversation`
@@ -212,10 +217,12 @@ observation, with no new HTTP surface or hosted-agent capability.
   the same value is always replaced the same way. Azure picks at random
 - Deployment `sku`, `model_version` and `version_upgrade_option`: Azure's
   deployment type and version policy, validated, stored and reported by the
-  management API and the Terraform provider. They change nothing a caller sees
+  management API and the Terraform provider. `sku` and `version_upgrade_option`
+  change nothing a caller sees. `model_version` sets `x-ms-served-model` on a
+  200, and the underlying `model` selects the model's rules
 
-- Completions echo the prompt deterministically; `usage` numbers use a
-  ~4-characters-per-token heuristic (good for exercising token policies,
+- Completions echo the prompt deterministically; `usage` numbers are
+  estimated at about 4 characters per token (`app/engine.py:estimate_tokens`) (good for exercising token policies,
   wrong for billing)
 - Embeddings are feature-hash vectors — similarity is lexical, not semantic
   (see [SEMANTIC-CACHE.md](SEMANTIC-CACHE.md))
@@ -262,8 +269,9 @@ observation, with no new HTTP surface or hosted-agent capability.
   Anthropic Messages endpoint
 - Embeddings formats beyond `float` and `base64`, token-array input, and
   model-specific embedding task modes
-- Durable Responses state, pagination beyond the in-memory input list, and
-  cross-instance response sharing
+- Durable Responses state and cross-instance response sharing (a stored
+  response's input items page in memory: default 20, `limit` 1–100, `order`,
+  `after` and `before`)
 - Semantic caching for the Responses/embeddings surfaces (chat completions
   only, matching the APIM policy's target)
 - External cache/vector stores (Redis/RediSearch) and cross-instance state —

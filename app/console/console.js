@@ -625,7 +625,7 @@ function deploymentForm(written, { list, status }, onSaved, onCancel) {
       field('Content filter', select('content_filter', [['', 'None (no filter)'], ...status.content_filters], written.content_filter ?? '')),
       field('Tokens per minute', number('tokens_per_minute', written.tokens_per_minute), 'Blank for no limit'),
       field('Requests per minute', number('requests_per_minute', written.requests_per_minute), 'Blank for no limit'),
-      field('Request window (seconds)', number('request_window_seconds', written.request_window_seconds), 'How often the request limit renews, 1–60'))),
+      field('Request window (seconds)', number('request_window_seconds', written.request_window_seconds), 'Length of the request window, 1–60. It sets how many requests may be owed at once; they are given back one at a time'))),
     h('fieldset', null, h('legend', null, 'Semantic cache'),
       h('label', { class: 'check' }, override, 'Override the resource defaults for this deployment'),
       h('p', { class: 'muted' }, 'Unticked, the deployment inherits the resource defaults. Saving any change flushes the semantic cache.'),
@@ -1300,12 +1300,13 @@ function pageQuota(root, page) {
       return stateMsg('No deployment has a rate limit. Set Tokens per minute or Requests per minute in a deployment’s Edit form (Models › deployment › Details).');
     }
     return [
-      h('p', { class: 'muted' }, `A window opens with a deployment's first request and lasts ${snapshot.window_seconds} s for tokens; a deployment can set a shorter one for requests. Use resets when it ends.`),
+      h('p', { class: 'muted' }, `Tokens have a window of ${snapshot.window_seconds} s that opens with the first request after the last one ended. Requests have no fixed reset: each one is owed and given back one at a time, and the request window sets how many may be owed at once. The time shown for requests is until all of them are given back; the next request may be admitted sooner, and this page does not show when.`),
       h('div', { class: 'grid' }, entries.map(([name, q]) => card(name,
         meter('Tokens per minute', q.tokens_used, q.tokens_per_minute),
         meter(`Requests per ${q.request_window_seconds} s`, q.requests_used, q.requests_per_window),
         h('p', { class: 'muted' }, [['Token', q.window_resets_in_seconds], ['Request', q.request_window_resets_in_seconds]]
-          .map(([name, left]) => (left === null ? `${name} window: not open.` : `${name} window resets in ${left} s.`)).join(' ')),
+          .map(([name, left]) => (left === null ? `${name}: ${name === 'Token' ? 'no window open' : 'none owed'}.` : name === 'Token'
+            ? `Token window ends in ${left} s.` : `All requests are given back in ${left} s.`)).join(' ')),
         h('a', { href: `#/models/${enc(name)}` }, `Open ${name}`)))),
     ];
   });

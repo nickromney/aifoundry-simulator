@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app import SERVICE_NAME, SERVICE_VERSION
+from app import SERVICE_NAME, SERVICE_VERSION, errors
 from app.config import load_config
 from app.routes import content_safety_api, inference, language_api, management
 from app.state import AppState
@@ -32,6 +32,9 @@ class ProjectEndpointAlias:
     Azure's SDKs are given ``.../api/projects/<project>`` and call
     ``/openai/v1/...`` under it. Projects are not modelled, so any project
     name reaches the one resource: the prefix is dropped before routing.
+    That the request came in under a project is kept in the request state
+    (``errors.PROJECT_ROUTE``), because a project answered some errors in its
+    own shape (app/errors.py).
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -41,7 +44,12 @@ class ProjectEndpointAlias:
         if scope["type"] == "http":
             match = _PROJECT_V1.match(scope["path"])
             if match is not None:
-                scope = {**scope, "path": match.group(1), "raw_path": match.group(1).encode("ascii", "ignore")}
+                scope = {
+                    **scope,
+                    "path": match.group(1),
+                    "raw_path": match.group(1).encode("ascii", "ignore"),
+                    "state": {**scope.get("state", {}), errors.PROJECT_ROUTE: True},
+                }
         await self.app(scope, receive, send)
 
 

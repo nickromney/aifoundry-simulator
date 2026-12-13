@@ -156,7 +156,7 @@ def test_zero_deployments_load(tmp_path, mutate):
     assert config.deployments == {}
 
 
-@pytest.mark.contract("CONFIG-ZERO-RESOURCES")
+@pytest.mark.contract("CONFIG-VALIDATION", "CONFIG-ZERO-RESOURCES")
 @pytest.mark.parametrize("value", [{}, "gpt", None, 3])
 def test_deployments_must_still_be_a_list(tmp_path, value):
     document = base_config()

@@ -19,12 +19,15 @@ from app import errors
 from app.auth import authorize
 from app.pii import (
     CATEGORIES,
+    DEFAULT_STRING_INDEX_TYPE,
     MODEL_VERSION,
     POLICY_KINDS,
     REDACTION_CHARACTERS,
+    STRING_INDEX_TYPES,
     RedactionPolicy,
     canonical_category,
     detect,
+    entity_payloads,
     redact,
 )
 from app.state import AppState
@@ -143,6 +146,25 @@ async def analyze_text(request: Request) -> Response:
                     f"Unsupported piiCategories value '{item}'. The simulator detects {', '.join(CATEGORIES)}."
                 )
             categories.add(canonical)
+    string_index_type = parameters.get("stringIndexType", DEFAULT_STRING_INDEX_TYPE)
+    if not isinstance(string_index_type, str) or string_index_type not in STRING_INDEX_TYPES:
+        return _invalid(
+            f"Unsupported stringIndexType {string_index_type!r}. Use one of {', '.join(STRING_INDEX_TYPES)}."
+        )
+    excluded = parameters.get("excludePiiCategories")
+    if excluded is not None:
+        if not isinstance(excluded, list) or not all(isinstance(item, str) for item in excluded):
+            return _invalid("'excludePiiCategories' must be a list of strings.")
+        removed: set[str] = set()
+        for item in excluded:
+            canonical = canonical_category(item.strip())
+            if canonical is None:
+                return _invalid(
+                    f"Unsupported excludePiiCategories value '{item}'. The simulator detects {', '.join(CATEGORIES)}."
+                )
+            removed.add(canonical)
+        # An exclusion wins over an inclusion, and is applied before overlaps are resolved and before redaction.
+        categories = (set(CATEGORIES) if categories is None else categories) - removed
     policies = _parse_policies(parameters.get("redactionPolicies"))
     if isinstance(policies, JSONResponse):
         return policies
@@ -195,7 +217,7 @@ async def analyze_text(request: Request) -> Response:
         redacted = redact(text, entities, policies)
         if redacted is not None:
             result["redactedText"] = redacted
-        result["entities"] = [entity.payload() for entity in entities]
+        result["entities"] = entity_payloads(text, entities, string_index_type)
         result["warnings"] = []
         results.append(result)
 

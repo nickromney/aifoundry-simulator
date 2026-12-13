@@ -12,6 +12,13 @@ turning a ``BlocklistError`` into their own error envelope and wording.
 policies see every change immediately and ``validate_references`` keeps
 working on the config.
 
+``Blocklists`` is also the one place both surfaces change items, so it calls
+``on_change`` after every item write that took effect. The app passes the
+semantic cache's flush: a cached answer was filtered under the old items, and
+a request in flight while the items change must not store its answer either
+(see ``SemanticCache.begin``). A refused write raises before anything changes
+and calls nothing, so valid cache hits survive it.
+
 Limits are opt-in per call. Microsoft documents them for the data plane, which
 passes ``AZURE_LIMITS``; the config file and the management API pass none
 (see docs/CONTENT-SAFETY.md).
@@ -21,6 +28,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -76,9 +84,14 @@ class ItemDraft:
 
 
 class Blocklists:
-    def __init__(self, config: FoundryConfig) -> None:
+    def __init__(self, config: FoundryConfig, *, on_change: Callable[[], object] | None = None) -> None:
         self._config = config
         self._lists = config.blocklists
+        self._on_change = on_change
+
+    def _changed(self) -> None:
+        if self._on_change is not None:
+            self._on_change()
 
     # Reads.
 
@@ -150,19 +163,17 @@ class Blocklists:
                 seen_ids.add(draft.item_id)
             if limits is not None and len(draft.description) > limits.description_length:
                 raise BlocklistError(DESCRIPTION_TOO_LONG, name=name, detail=limits.description_length)
-            if draft.is_regex:
-                try:
-                    re.compile(draft.text)
-                except re.error as exc:
-                    raise BlocklistError(INVALID_REGEX, name=name, detail=str(exc)) from exc
-            items.append(
-                BlocklistItem(
+            try:
+                # Compiles a regex item's search pattern, once, before anything is stored.
+                item = BlocklistItem(
                     item_id=draft.item_id or uuid.uuid4().hex,
                     text=draft.text,
                     is_regex=draft.is_regex,
                     description=draft.description,
                 )
-            )
+            except re.error as exc:
+                raise BlocklistError(INVALID_REGEX, name=name, detail=str(exc)) from exc
+            items.append(item)
         stored: list[tuple[BlocklistItem, bool]] = []
         for item in items:
             index = _index_of(blocklist, item.item_id)
@@ -171,13 +182,18 @@ class Blocklists:
             else:
                 blocklist.items[index] = item
             stored.append((item, index is None))
+        self._changed()
         return stored
 
     def remove_items(self, name: str, item_ids: list[str]) -> None:
         """Remove the listed items; ids the blocklist does not hold are ignored."""
         blocklist = self.get(name)
         doomed = set(item_ids)
-        blocklist.items = [item for item in blocklist.items if item.item_id not in doomed]
+        kept = [item for item in blocklist.items if item.item_id not in doomed]
+        if len(kept) == len(blocklist.items):
+            return
+        blocklist.items = kept
+        self._changed()
 
     def delete_item(self, name: str, item_id: str) -> None:
         """Remove one item, which must exist."""

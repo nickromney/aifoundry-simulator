@@ -122,3 +122,107 @@ def test_removing_items(store):
     assert store.get("birds").items == []
     assert refusal(store.remove_items, "missing", []).reason == reasons.NOT_FOUND
     assert refusal(store.get_item, "missing", "a").reason == reasons.NOT_FOUND
+
+
+# Item writes tell the app (review C2): the app flushes the semantic cache.
+
+
+def test_on_change_runs_after_each_item_write_that_took_effect(tmp_path):
+    path = tmp_path / "foundry.json"
+    path.write_text(json.dumps(base_config()), encoding="utf-8")
+    calls: list[str] = []
+    store = Blocklists(load_config(path), on_change=lambda: calls.append("changed"))
+
+    store.put("birds", "")
+    store.put("birds", "description only")
+    assert calls == []
+    store.put_items("birds", [ItemDraft(text="a", item_id="a"), ItemDraft(text="b", item_id="b")])
+    assert calls == ["changed"]
+    store.remove_items("birds", ["never-existed"])
+    assert calls == ["changed"]
+    store.remove_items("birds", ["a"])
+    store.delete_item("birds", "b")
+    assert calls == ["changed"] * 3
+
+    refusal(store.put_items, "birds", [ItemDraft(text="fine"), ItemDraft(text="(", is_regex=True)])
+    refusal(store.put_items, "missing", [ItemDraft(text="fine")])
+    refusal(store.delete_item, "birds", "a")
+    refusal(store.remove_items, "missing", ["a"])
+    assert calls == ["changed"] * 3
+
+
+# Compiled search patterns (review P2). Every regex item keeps the
+# case-insensitive pattern it is searched with, built once when it is loaded
+# or written, so matching never compiles.
+
+
+def _compile_counter(monkeypatch) -> list[str]:
+    import re
+
+    compiled: list[str] = []
+    real = vars(re)["_compile"]  # CPython's private compile-or-cache step behind re.search
+
+    def counting(pattern, flags):
+        compiled.append(pattern if isinstance(pattern, str) else pattern.pattern)
+        return real(pattern, flags)
+
+    monkeypatch.setattr(re, "_compile", counting)
+    return compiled
+
+
+def test_loaded_and_written_regex_items_carry_their_search_pattern(store):
+    import re
+
+    [literal, loaded] = store.get("demo-blocklist").items
+    assert literal.pattern is None
+    assert loaded.pattern is not None and loaded.pattern.pattern == loaded.text
+    assert loaded.pattern.flags & re.IGNORECASE
+
+    store.put("birds", "")
+    [(written, _)] = store.put_items("birds", [ItemDraft(text="Fal[ck]on", is_regex=True, item_id="f")])
+    assert written.pattern.pattern == "Fal[ck]on" and written.pattern.flags & re.IGNORECASE
+    # Replacement rebuilds it, and a literal replacement drops it.
+    [(replaced, _)] = store.put_items("birds", [ItemDraft(text="kes.rel", is_regex=True, item_id="f")])
+    assert store.get_item("birds", "f").pattern is replaced.pattern
+    assert replaced.pattern.pattern == "kes.rel"
+    [(literal_now, _)] = store.put_items("birds", [ItemDraft(text="kes.rel", item_id="f")])
+    assert literal_now.pattern is None
+
+
+def test_the_pattern_is_not_part_of_item_identity_or_repr(store):
+    import dataclasses
+
+    from app.config import BlocklistItem
+
+    one = BlocklistItem(item_id="x", text="a+", is_regex=True)
+    assert one == BlocklistItem(item_id="x", text="a+", is_regex=True)
+    assert "pattern" not in repr(one)
+    rebuilt = dataclasses.replace(one, text="b+").pattern
+    assert rebuilt is not None and rebuilt.pattern == "b+"
+    assert dataclasses.replace(one, is_regex=False).pattern is None
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        one.text = "c+"  # ty: ignore[invalid-assignment]
+
+
+def test_matching_beyond_the_re_cache_compiles_nothing(store, monkeypatch):
+    """At 520 regex items CPython's 512-slot cache thrashed: every scan recompiled every item."""
+    from app.content_safety import match_blocklists
+
+    store.put("many", "")
+    store.put_items("many", [ItemDraft(text=f"term{i:04}", is_regex=True, item_id=str(i)) for i in range(1000)])
+    blocklist = store.get("many")
+    compiled = _compile_counter(monkeypatch)
+    for _ in range(3):
+        assert match_blocklists("abc", [blocklist]) == []
+    hits = match_blocklists("xx TERM0519 and term0999", [blocklist])
+    assert compiled == []
+    assert [match.item_id for match in hits] == ["519", "999"]
+
+
+def test_a_refused_batch_keeps_the_installed_patterns(store):
+    store.put("birds", "")
+    store.put_items("birds", [ItemDraft(text="fal.on", is_regex=True, item_id="f")])
+    before = store.get_item("birds", "f").pattern
+    batch = [ItemDraft(text="kes.rel", is_regex=True, item_id="f"), ItemDraft(text="(", is_regex=True)]
+    assert refusal(store.put_items, "birds", batch).reason == reasons.INVALID_REGEX
+    assert store.get_item("birds", "f").pattern is before

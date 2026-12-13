@@ -11,8 +11,12 @@ call is produced only when the request makes one certain:
 
 Arguments are the trigger's JSON when it gives any, else the smallest value
 that fits the function's ``parameters`` schema. Structured output
-(``json_schema``) is built from its schema the same way. Both are shapes for
-a client to parse, not answers.
+(``json_schema``) is built from its schema the same way, its properties in
+the schema's order. Both are shapes for a client to parse, not answers.
+
+Every schema a request carries is checked first (``check_schema``): its
+members must have the types JSON Schema gives them, at any depth, and a
+``strict`` one must keep to Microsoft's structured output subset.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -60,6 +65,195 @@ def _resolve_ref(schema: dict[str, Any], root: dict[str, Any]) -> dict[str, Any]
     return node if isinstance(node, dict) else {}
 
 
+# How deep the request-boundary check walks a schema before refusing it; a
+# bound, so no request can make it recurse without limit.
+MAX_SCHEMA_WALK_DEPTH = 64
+# Microsoft's structured output limits for a strict schema.
+STRICT_MAX_OBJECT_DEPTH = 5
+STRICT_MAX_PROPERTIES = 100
+STRICT_TYPES = ("string", "number", "boolean", "integer", "object", "array", "null")
+# Keywords a strict schema may not use: Microsoft's table of unsupported
+# type-specific keywords, and the combinators other than anyOf.
+STRICT_UNSUPPORTED = (
+    "minLength",
+    "maxLength",
+    "pattern",
+    "format",
+    "minimum",
+    "maximum",
+    "multipleOf",
+    "patternProperties",
+    "unevaluatedProperties",
+    "propertyNames",
+    "minProperties",
+    "maxProperties",
+    "unevaluatedItems",
+    "contains",
+    "minContains",
+    "maxContains",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "allOf",
+    "oneOf",
+    "not",
+    "if",
+    "then",
+    "else",
+    "dependentRequired",
+    "dependentSchemas",
+)
+
+
+class SchemaProblem(ValueError):
+    """Why a request's JSON Schema cannot be used; ``str()`` is the sentence after "Invalid schema for ...: "."""
+
+    def __init__(self, path: tuple[str | int, ...], complaint: str) -> None:
+        super().__init__(f"In context={path!r}, {complaint}")
+
+
+def _local(ref: Any) -> bool:
+    """True for a reference into the request's own schema: ``#`` or a ``#/`` pointer."""
+    return isinstance(ref, str) and (ref == "#" or ref.startswith("#/"))
+
+
+def _pointer(ref: str, root: Any) -> Any:
+    """What a local reference (``#`` or ``#/a/b``) names in ``root``; None when it names nothing."""
+    node = root
+    for part in ref[2:].split("/") if ref != "#" else ():
+        part = part.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, dict):
+            node = node.get(part)
+        elif isinstance(node, list) and part.isdecimal() and int(part) < len(node):
+            node = node[int(part)]
+        else:
+            return None
+    return node
+
+
+class _SchemaCheck:
+    """One walk over a request's schema: member types everywhere, and Microsoft's strict subset when asked.
+
+    References are resolved but not followed, so a recursive schema is walked
+    once; every keyword's members sit under the schema that holds them.
+    """
+
+    def __init__(self, root: dict[str, Any], *, strict: bool) -> None:
+        self.root = root
+        self.strict = strict
+        self.properties = 0
+
+    def schema(self, node: Any, path: tuple[str | int, ...], objects: int) -> None:
+        if isinstance(node, bool) and not self.strict:
+            return  # true and false are schemas too: anything, and nothing
+        if not isinstance(node, dict):
+            raise SchemaProblem(path, "a schema must be a JSON Schema object.")
+        if len(path) > MAX_SCHEMA_WALK_DEPTH:
+            raise SchemaProblem(path, f"the schema is nested more than {MAX_SCHEMA_WALK_DEPTH} levels deep.")
+        kind = node.get("type")
+        types = [kind] if isinstance(kind, str) else kind
+        if "type" in node and not (isinstance(types, list) and all(isinstance(name, str) for name in types)):
+            raise SchemaProblem(path, "'type' must be a string or an array of strings.")
+        required = node.get("required")
+        if "required" in node and not (isinstance(required, list) and all(isinstance(n, str) for n in required)):
+            raise SchemaProblem(path, "'required' must be an array of strings.")
+        if "$ref" in node:
+            self.reference(node["$ref"], path)
+        if not isinstance(node.get("properties", {}), dict):
+            raise SchemaProblem(path, "'properties' must be an object of schemas.")
+        if self.strict:
+            objects = self.strict_subset(node, types or [], path, objects)
+        for steps, member in self.members(node, path):
+            # A definition is its own schema, so its objects count from the top again.
+            self.schema(member, (*path, *steps), 0 if steps[0] in ("$defs", "definitions") else objects)
+
+    def members(self, node: dict[str, Any], path: tuple[str | int, ...]) -> Iterator[tuple[tuple[str | int, ...], Any]]:
+        """Each schema ``node`` holds, with the context steps that lead to it."""
+        for keyword in ("properties", "$defs", "definitions"):
+            if keyword in node:
+                if not isinstance(node[keyword], dict):
+                    raise SchemaProblem(path, f"'{keyword}' must be an object of schemas.")
+                for name, member in node[keyword].items():
+                    yield (keyword, name), member
+        for keyword in ("anyOf", "oneOf", "allOf"):
+            if keyword in node:
+                if not isinstance(node[keyword], list):
+                    raise SchemaProblem(path, f"'{keyword}' must be an array of schemas.")
+                for index, option in enumerate(node[keyword]):
+                    yield (keyword, index), option
+        items = node.get("items")
+        if isinstance(items, list) and not self.strict:
+            for index, item in enumerate(items):  # the older tuple form
+                yield ("items", index), item
+        elif "items" in node:
+            yield ("items",), items
+        for keyword in ("additionalProperties", "not"):
+            if keyword in node and not isinstance(node[keyword], bool):
+                yield (keyword,), node[keyword]
+
+    def reference(self, ref: Any, path: tuple[str | int, ...]) -> None:
+        if not isinstance(ref, str):
+            raise SchemaProblem(path, "'$ref' must be a string.")
+        if not _local(ref):
+            if self.strict:
+                raise SchemaProblem(path, f"'$ref' {ref!r} is not supported; only local references ('#...') are.")
+            return
+        seen = {ref}
+        target = _pointer(ref, self.root)
+        while isinstance(target, dict) and _local(target.get("$ref")):
+            if target["$ref"] in seen:
+                raise SchemaProblem(path, f"'$ref' {ref!r} is circular: it never reaches a schema.")
+            seen.add(target["$ref"])
+            target = _pointer(target["$ref"], self.root)
+        if not isinstance(target, dict) and not (isinstance(target, bool) and not self.strict):
+            raise SchemaProblem(path, f"'$ref' {ref!r} does not resolve to a schema.")
+
+    def strict_subset(self, node: dict[str, Any], types: list[str], path: tuple[str | int, ...], objects: int) -> int:
+        """Refuse what Microsoft's strict structured outputs cannot represent; return the object depth here."""
+        for keyword in STRICT_UNSUPPORTED:
+            if keyword in node:
+                raise SchemaProblem(path, f"'{keyword}' is not permitted in a strict schema.")
+        for name in types:
+            if name not in STRICT_TYPES:
+                raise SchemaProblem(path, f"type '{name}' is not supported in a strict schema.")
+        if not path and (node.get("type") != "object" or "anyOf" in node):
+            raise SchemaProblem(path, "the root schema must be an object ('type': 'object'), not anyOf.")
+        if "object" not in types and "properties" not in node:
+            return objects
+        objects += 1
+        if objects > STRICT_MAX_OBJECT_DEPTH:
+            raise SchemaProblem(path, f"objects are nested more than {STRICT_MAX_OBJECT_DEPTH} levels deep.")
+        if node.get("additionalProperties") is not False:
+            raise SchemaProblem(path, "'additionalProperties' is required to be supplied and to be false.")
+        properties = node.get("properties", {})
+        self.properties += len(properties)
+        if self.properties > STRICT_MAX_PROPERTIES:
+            raise SchemaProblem(path, f"the schema has more than {STRICT_MAX_PROPERTIES} object properties.")
+        required = node.get("required", [])
+        missing = [name for name in properties if name not in required]
+        if missing:
+            raise SchemaProblem(
+                path,
+                "'required' is required to be supplied and to be an array including every key in properties. "
+                f"Missing {missing[0]!r}.",
+            )
+        return objects
+
+
+def check_schema(schema: dict[str, Any], *, strict: bool) -> None:
+    """Raise SchemaProblem for a schema a request may not carry.
+
+    Every schema has its members checked, at any depth: ``required`` a list
+    of strings, ``properties`` and definitions objects of schemas, ``items``
+    and combinators schemas, and local references resolving to one. A strict
+    one must also keep to Microsoft's structured output subset: a closed
+    object at the root, every object closed with every property required,
+    no unsupported keyword, at most five levels of objects and 100
+    properties.
+    """
+    _SchemaCheck(schema, strict=strict).schema(schema, (), 0)
+
+
 def schema_instance(schema: Any, root: Any = None, depth: int = 0) -> Any:  # noqa: C901 - one branch per JSON Schema keyword
     """The smallest JSON value that fits ``schema``, for the keywords clients commonly send."""
     if not isinstance(schema, dict) or depth > _MAX_SCHEMA_DEPTH:
@@ -82,7 +276,8 @@ def schema_instance(schema: Any, root: Any = None, depth: int = 0) -> Any:  # no
         properties = schema.get("properties")
         properties = properties if isinstance(properties, dict) else {}
         required = schema.get("required")
-        names = [name for name in required if name in properties] if isinstance(required, list) else list(properties)
+        # Properties come in the schema's order, which strict structured output keeps; `required` only selects.
+        names = [name for name in properties if name in required] if isinstance(required, list) else list(properties)
         return {name: schema_instance(properties[name], root, depth + 1) for name in names}
     if kind == "array":
         count = schema.get("minItems")

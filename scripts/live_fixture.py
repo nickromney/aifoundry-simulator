@@ -4,9 +4,19 @@
     python scripts/live_fixture.py OUT_V1_DIR tests/fixtures/live_v1.json    # from live_capture_v1.sh
     python scripts/live_fixture.py GUARDRAIL_DIR tests/fixtures/live_guardrails.json  # Resource Manager GETs
 
+    python scripts/live_fixture.py --stable-ids --framing OUT_DIR fixture.json  # for new captures
+
 Ids, request ids, encrypted reasoning and padding are replaced, timestamps
 are zeroed, and only the headers named here are kept: the others identify the
 tenant, the gateway or the cluster. Read the result before committing it.
+
+By default every id of one kind becomes the same value (``resp_id``), which is
+how the committed fixtures were made and still reproduce. ``--stable-ids``
+gives each distinct id its own pseudonym instead (``resp_1``, ``resp_2``, in
+order of appearance across the whole capture), so a test can check which
+response, item or call an id points at. ``--framing`` keeps, for each stream,
+every event's ``event:`` label and how many ``[DONE]`` lines it had, which the
+default parse drops; neither holds anything that identifies the caller.
 """
 
 from __future__ import annotations
@@ -37,18 +47,49 @@ REPLACED = {
 }
 
 
-def clean(value: Any) -> Any:
+class Pseudonyms:
+    """One stable pseudonym per distinct id, numbered per kind in order of appearance."""
+
+    def __init__(self) -> None:
+        self.seen: dict[str, str] = {}
+        self.counts: dict[str, int] = {}
+
+    def __call__(self, match: re.Match[str]) -> str:
+        found = match.group(0)
+        if found not in self.seen:
+            kind = match.group(1) if match.re is ID else "chatcmpl"
+            self.counts[kind] = self.counts.get(kind, 0) + 1
+            self.seen[found] = f"{kind}{'-' if kind == 'chatcmpl' else '_'}{self.counts[kind]}"
+        return self.seen[found]
+
+
+def clean(value: Any, ids: Pseudonyms | None = None) -> Any:
+    """``value`` with identifying strings replaced; ``ids`` gives each id its own pseudonym instead of one per kind."""
     if isinstance(value, dict):
-        return {k: REPLACED[k] if k in REPLACED and v is not None else clean(v) for k, v in value.items()}
+        return {k: REPLACED[k] if k in REPLACED and v is not None else clean(v, ids) for k, v in value.items()}
     if isinstance(value, list):
-        return [clean(item) for item in value]
+        return [clean(item, ids) for item in value]
     if isinstance(value, str):
-        value = PRINCIPAL.sub("principal `principal-id`", CHAT_ID.sub("chatcmpl-id", ID.sub(r"\1_id", value)))
+        if ids is None:
+            value = CHAT_ID.sub("chatcmpl-id", ID.sub(r"\1_id", value))
+        else:
+            value = CHAT_ID.sub(ids, ID.sub(ids, value))
+        value = PRINCIPAL.sub("principal `principal-id`", value)
         return REGION.sub("in region", REQUEST_ID.sub("request-id", value))
     return value
 
 
-def capture(folder: Path, name: str) -> dict[str, Any]:
+def framing(text: str) -> dict[str, Any]:
+    """A stream's framing without its content: each event's label (null if unlabelled) and its [DONE] count."""
+    labels: list[str | None] = []
+    for block in text.split("\n\n"):
+        lines = block.splitlines()
+        if any(line.startswith("data: {") for line in lines):
+            labels.append(next((line[7:] for line in lines if line.startswith("event: ")), None))
+    return {"labels": labels, "done": sum(line == "data: [DONE]" for line in text.splitlines())}
+
+
+def capture(folder: Path, name: str, ids: Pseudonyms | None = None, *, keep_framing: bool = False) -> dict[str, Any]:
     lines = (folder / f"{name}.headers").read_text().splitlines()
     headers = dict(line.split(": ", 1) for line in lines if ": " in line)
     text = (folder / f"{name}.body").read_text()
@@ -59,9 +100,11 @@ def capture(folder: Path, name: str) -> dict[str, Any]:
         "headers": {k.lower(): v for k, v in headers.items() if KEPT_HEADERS.fullmatch(k.lower())},
     }
     if found["headers"].get("content-type", "").startswith("text/event-stream"):
-        found["events"] = [clean(json.loads(line[6:])) for line in text.splitlines() if line.startswith("data: {")]
+        found["events"] = [clean(json.loads(line[6:]), ids) for line in text.splitlines() if line.startswith("data: {")]
+        if keep_framing:
+            found["framing"] = framing(text)
     else:
-        found["body"] = clean(json.loads(text))
+        found["body"] = clean(json.loads(text), ids)
     return found
 
 
@@ -99,11 +142,17 @@ def arm_fixture(folder: Path, target: Path) -> int:
 
 
 def main() -> int:
-    folder, target = Path(sys.argv[1]), Path(sys.argv[2])
+    flags = {arg for arg in sys.argv[1:] if arg.startswith("--")}
+    unknown = flags - {"--stable-ids", "--framing"}
+    if unknown:
+        raise SystemExit(f"unknown options: {sorted(unknown)}")
+    positional = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
+    folder, target = Path(positional[0]), Path(positional[1])
     if (folder / "guardrail.get.json").exists():
         return arm_fixture(folder, target)
     names = sorted(path.name.removesuffix(".request.json") for path in folder.glob("*.request.json"))
-    captures = {name: capture(folder, name) for name in names}
+    ids = Pseudonyms() if "--stable-ids" in flags else None
+    captures = {name: capture(folder, name, ids, keep_framing="--framing" in flags) for name in names}
     # A burst is many copies of one request: keep the refusals' shape once, as "burst" or "chat-burst".
     bursts = {n: n.rsplit("-", 1)[0] for n in names if re.fullmatch(r"(.+-)?burst-\d+", n)}
     kept = {n: c for n, c in captures.items() if n not in bursts}

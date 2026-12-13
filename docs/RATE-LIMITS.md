@@ -55,7 +55,7 @@ validation, carries the headers for the limits it declares:
 | Header | Value |
 | --- | --- |
 | `x-ratelimit-limit-requests` | Requests that can be owed at once: `requests_per_minute`, unless the window is shorter than a minute |
-| `x-ratelimit-remaining-requests` | Requests that can be sent now; `-1` on a 429 from the request limit |
+| `x-ratelimit-remaining-requests` | Requests that can be sent now; `-1` on a 429 from the request limit, lower after a lowered limit (below) |
 | `x-ratelimit-limit-tokens` | `tokens_per_minute` |
 | `x-ratelimit-remaining-tokens` | Tokens left in the window; `0` on a 429 from the token limit |
 | `x-ratelimit-reset-requests` | Seconds until every request has been given back, when `requests_per_minute` is set |
@@ -127,6 +127,11 @@ A deployment with no limits sends none of these headers.
   fewer than the limit are owed: `requests_per_minute`, or its share of
   `request_window_seconds`. So 10 RPM answers ten at once and then one every 6
   seconds. A limit changed by a deployment write applies to what is already owed.
+  Lowered below what is owed, it refuses every request until one more fits at
+  the new rate, and the debt is kept, not cut to the new limit: 3 owed at 3 RPM
+  and then a limit of 1 wait 180 seconds. Such a 429 reports the limit less
+  what is owed and the refused request, unclamped (`-3` remaining, a reset of
+  240), as the reset already counts both; live was only recorded at `-1`.
 - **What counts.** A request counts when it is admitted: after authentication
   and deployment resolution, so a 401 or `DeploymentNotFound` is not counted,
   and a refused request is not counted either, though its headers report it. An

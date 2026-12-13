@@ -31,11 +31,13 @@ from app.state import AppState
 class WireFormat(Protocol):
     """What one wire format contributes to a generation."""
 
-    def build(self, deployment: Deployment, messages: list[Any], prompt_text: str) -> dict[str, Any]:
+    def build(self, deployment: Deployment, messages: list[Any], prompt_text: str | None) -> dict[str, Any]:
         """Run the engine and return this format's response payload.
 
         ``prompt_text`` is the flattened ``messages``, which ``generate`` has
         already built for the filter and the cache, so no format builds it again.
+        It is None only when the caller gave ``generate`` the prompt's token
+        count and neither the filter nor the cache needed the text.
         """
 
     def completion(self, payload: dict[str, Any]) -> str:
@@ -85,18 +87,29 @@ async def generate(
     wire: WireFormat,
     *,
     cache_options: str | None = None,
+    prompt_tokens: int | None = None,
 ) -> Generation:
     """Run one filtered generation for ``deployment``.
 
     ``cache_options`` opts the request into the deployment's semantic cache
     and separates entries by the request options that change the answer;
     ``None`` bypasses the cache whatever the deployment's settings.
+    ``prompt_tokens``, when the caller counted the prompt exactly without
+    flattening it, spares flattening ``messages`` unless the filter or the
+    cache reads the text.
     """
-    prompt_text = engine.prompt_text_from_messages(messages)
     policy = state.config.filter_policy_for(deployment)
+    cache = state.config.cache_settings_for(deployment)
+    cached = cache_options is not None and cache.enabled and cache.embeddings_deployment is not None
+    prompt_text = (
+        None
+        if prompt_tokens is not None and policy is None and not cached
+        else engine.prompt_text_from_messages(messages)
+    )
 
     prompt_outcome: FilterOutcome | None = None
     if policy is not None:
+        assert prompt_text is not None
         prompt_outcome = apply_filter_policy(prompt_text, policy, state.config)
         state.safety_stats.record_prompt_check(deployment.name, prompt_outcome)
         if prompt_outcome.blocked:
@@ -106,8 +119,8 @@ async def generate(
 
     cache_status: str | None = None
     ticket: CacheTicket | None = None
-    cache = state.config.cache_settings_for(deployment)
-    if cache_options is not None and cache.enabled and cache.embeddings_deployment is not None:
+    if cached:
+        assert prompt_text is not None and cache.embeddings_deployment is not None
         embeddings_deployment = state.config.deployments[cache.embeddings_deployment]
         found = state.semantic_cache.begin(
             deployment.name,

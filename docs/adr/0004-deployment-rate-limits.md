@@ -70,5 +70,10 @@ testers rely on most.
 - The Terraform provider's deployment resource does not know the two new
   fields. A deployment it writes has no limits, and limits set another way
   are removed by its next apply.
+  **Amended 2026-12-12:** this is out of date. `terraform-provider-foundrysim/internal/provider/resources.go`
+  now has `tokens_per_minute`, `requests_per_minute` and `request_window_seconds`
+  on `foundrysim_deployment`, along with `sku`, `model_version` and
+  `version_upgrade_option`. The status above is still proposed: whether to
+  accept this ADR needs a maintainer decision.
 - The shipped example configs stay unlimited, so existing smoke and
   benchmark runs are unaffected.

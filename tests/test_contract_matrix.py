@@ -1,8 +1,10 @@
 """Contract coverage gate.
 
 Keeps contracts/contract_matrix.yml and the pytest ``contract`` markers in
-lockstep: every matrix entry must be owned by at least one real test, and
-every marker used in a test must exist in the matrix. The same discipline as
+lockstep: every matrix entry must be owned by at least one real test, every
+marker used in a test must exist in the matrix, and every test a matrix entry
+lists as an owner must carry that entry's id. A test may carry ids for entries
+that do not list it: extra coverage is allowed, a stale owner list is not. The same discipline as
 the sibling APIM simulator's contract gate.
 """
 
@@ -55,6 +57,61 @@ def test_matrix_and_markers_stay_in_lockstep():
 
     unknown = marker_ids - matrix_ids
     assert not unknown, f"test markers missing from the contract matrix: {sorted(unknown)}"
+
+
+def _collect_marked_triples() -> set[tuple[str, str, str]]:
+    """Every (file, function, id) triple that a ``contract`` marker declares."""
+    triples: set[tuple[str, str, str]] = set()
+    for test_file in sorted((REPO_ROOT / "tests").glob("test_*.py")):
+        tree = ast.parse(test_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            for decorator in node.decorator_list:
+                if (
+                    isinstance(decorator, ast.Call)
+                    and isinstance(decorator.func, ast.Attribute)
+                    and decorator.func.attr == "contract"
+                ):
+                    for argument in decorator.args:
+                        if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+                            triples.add((f"tests/{test_file.name}", node.name, argument.value))
+    return triples
+
+
+def _owner_triples(contracts: list[dict]) -> set[tuple[str, str, str]]:
+    triples = set()
+    for contract in contracts:
+        for owner in contract.get("owner_tests", []):
+            file_part, _, function_part = owner.partition("::")
+            triples.add((file_part, function_part, contract["id"]))
+    return triples
+
+
+def _owners_without_their_marker(owners: set[tuple[str, str, str]], marked: set[tuple[str, str, str]]) -> list:
+    return sorted(owners - marked)
+
+
+def test_every_listed_owner_carries_the_contract_id():
+    missing = _owners_without_their_marker(_owner_triples(_load_matrix()), _collect_marked_triples())
+    assert not missing, (
+        "owner tests listed in the contract matrix without that id in their contract marker: "
+        + ", ".join(f"{file}::{function} ({contract_id})" for file, function, contract_id in missing)
+    )
+
+
+def test_an_owner_marked_with_another_id_is_caught():
+    # Positive control for the check above: the mismatch the 12 December
+    # review found (an owner listed for one id but marked with another)
+    # must be reported, while extra marked tests stay allowed.
+    owners = {("tests/test_config.py", "test_x", "CONFIG-VALIDATION")}
+    marked = {
+        ("tests/test_config.py", "test_x", "CONFIG-ZERO-RESOURCES"),
+        ("tests/test_config.py", "test_extra", "CONFIG-VALIDATION"),
+    }
+    assert _owners_without_their_marker(owners, marked) == [("tests/test_config.py", "test_x", "CONFIG-VALIDATION")]
+    marked.add(("tests/test_config.py", "test_x", "CONFIG-VALIDATION"))
+    assert _owners_without_their_marker(owners, marked) == []
 
 
 def test_owner_tests_reference_real_functions():

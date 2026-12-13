@@ -173,7 +173,7 @@ def test_valid_token_without_role_is_permission_denied(entra_client, keys):
     assert response.status_code == 401
     error = response.json()["error"]
     assert error["code"] == "PermissionDenied"
-    assert response.headers["x-ms-error-code"] == "PermissionDenied"
+    assert "x-ms-error-code" not in response.headers
     assert "`system-assigned`" in error["message"]
     assert "Microsoft.CognitiveServices/accounts/OpenAI/deployments/chat/completions/action" in error["message"]
     assert "POST /openai/deployments/gpt-demo/chat/completions" in error["message"]

@@ -8,16 +8,16 @@ same service here.
 | --- | --- | --- |
 | AI Foundry resource (`*.services.ai.azure.com` / `*.openai.azure.com` / `*.cognitiveservices.azure.com`) | the one container on `localhost:8020` | Azure splits these hostnames by service; locally one origin serves all three route families |
 | Project / hub | not modelled | one config file plays the whole resource; the project endpoint `/api/projects/{project}/openai/v1` serves the v1 API for any project name |
-| Deployment type (SKU), model version, version update policy | `sku`, `model_version`, `version_upgrade_option` on a deployment | metadata the management API reports; nothing a caller sees changes |
+| Deployment type (SKU), model version, version update policy | `sku`, `model_version`, `version_upgrade_option` on a deployment | `sku` and the upgrade option are metadata the management API reports. `model_version` also sets `x-ms-served-model` on a 200 |
 | Model router (`model: "auto"`) | the first chat deployment answers | its name is the response's `model` |
 | Conversations | `/openai/v1/conversations` | in memory; a Responses request with `conversation` reads and appends |
 | Model deployment | `deployments[]` entry in the config | name is the routing key for both URL path and v1 `model` body field |
-| Deployed model (gpt-4o-mini etc.) | `model` field in management metadata | inference routes and response payloads use the deployment name, matching Azure's deployment-based routing |
+| Deployed model (gpt-4o-mini etc.) | `model` field in management metadata | routing and the response `model` use the deployment name. The model selects rules (`app/model_rules.py`) and, with its version, `x-ms-served-model` |
 | API key (resource key) | `auth.api_keys[]`, sent as `api-key` header | demo values ship in the repo, local use only |
 | Entra ID bearer token | `Authorization: Bearer <jwt>` validated against `auth.entra` when enabled; otherwise the bearer value is checked as a key | RS256 only, issuer keys from JWKS or a PEM file — see [Keyless auth](#keyless-auth-managed-identity) |
 | Azure RBAC data-plane role assignment | `auth.entra.role_assignments` (principal `oid`/`sub` → role names) | flat per-resource map; no scope inheritance, groups or deny assignments |
 | `disableLocalAuth` resource property | `auth.disable_local_auth: true` | rejects `api-key`, `Ocp-Apim-Subscription-Key` and key-as-bearer; requires `auth.entra.enabled` |
-| `api-version` query parameter | enforced on deployment-scoped, `/models`, and `/contentsafety` routes | `/models` implements `2025-04-01` plus the legacy `2024-05-01-preview`; absence returns Azure's `MissingApiVersionParameter` error |
+| `api-version` query parameter | enforced on deployment-scoped, `/models`, and `/contentsafety` routes | deployment-scoped and Content Safety routes check presence only; `/models` implements `2025-04-01` plus the legacy `2024-05-01-preview`; absence returns Azure's `MissingApiVersionParameter` error |
 | Azure OpenAI data-plane (`/openai/deployments/...`) | `app/routes/inference.py` azure_router | chat completions + embeddings |
 | Foundry v1 API (`/openai/v1/...`) | v1_router | model in body routes to a deployment; no api-version required |
 | Azure AI Model Inference (`/models/...`) | models_router | the route non-OpenAI models use in Foundry |
@@ -33,7 +33,7 @@ same service here.
 | Model Inference `extra-parameters` | request header on `/models` routes | `error` and `drop` are implemented; pass-through is explicitly unsupported because there is no remote model adapter |
 | APIM `azure-openai-semantic-cache-lookup` / `-store` | `semantic_cache` config on this side of the wire | same `score-threshold` distance semantics; see docs/SEMANTIC-CACHE.md |
 | Azure Managed Redis vector store | in-process store | restart clears it |
-| Token usage / billing meters | `usage` block with ~4 chars/token estimate | feeds the sibling APIM simulator's `llm-token-limit` correctly |
+| Token usage / billing meters | `usage` block, estimated at about 4 chars/token (`estimate_tokens`) | feeds the sibling APIM simulator's `llm-token-limit` correctly |
 | Azure Monitor / App Insights | `/foundry/management/*` stats + events | admin-key gated |
 | `x-ms-region` response header | always `local-simulator` | handy for spotting simulator traffic in captures |
 

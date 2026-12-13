@@ -15,7 +15,7 @@ simulator for content safety, embeddings and PII detection.
 </picture>
 
 Development and testing only. No model runs here and no agents are hosted:
-completions are deterministic echoes with real `usage` numbers, embeddings are
+completions are deterministic echoes with estimated `usage` numbers (about 4 characters a token), embeddings are
 deterministic feature-hash vectors, and content-safety verdicts are
 transparent simulation. Every "adapted" behaviour is labelled in
 [docs/SCOPE.md](docs/SCOPE.md) and enforced by the
@@ -137,7 +137,7 @@ features it implements, while keeping the local model deterministic:
 - Chat completions support text messages, stop sequences, token limits, SSE,
   and streamed usage. Embeddings support text input plus `float` and `base64`
   encoding.
-- Deployment names are the inference `model` value and response `model` value.
+- Deployment names are the inference `model` value and response `model` value. The underlying model selects rules and, with its version, `x-ms-served-model`; it never routes.
   The configured underlying model name is management metadata, not a second
   routing identity.
 - Responses supports synchronous and text-only streaming, stored response

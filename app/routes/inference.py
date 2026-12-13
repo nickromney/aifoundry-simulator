@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
@@ -23,8 +24,9 @@ from fastapi.responses import JSONResponse
 from app import errors, model_rules, pipeline, responses, wire
 from app.auth import authorize
 from app.config import Deployment
+from app.query import parse_limit
 from app.request_log import outcome_for
-from app.response_store import StoredResponse
+from app.response_store import Page, StoredResponse
 from app.state import AppState
 
 azure_router = APIRouter()
@@ -115,7 +117,12 @@ async def _model_from_body(
         return body
     if not isinstance(body.get("model"), str) or not body["model"]:
         if not required:
-            return None
+            if body.get("model") in (None, ""):
+                return None
+            # Only Model Inference makes the model optional; one that is sent still has to be a name.
+            return errors.model_inference_error(
+                422, "invalid_parameter", "The model parameter must be a string.", location=["model"]
+            )
         if model_inference:
             return errors.model_inference_error(
                 422,
@@ -261,6 +268,8 @@ async def _v1_dispatch(
     if deployment is None:
         if model_inference:
             return _model_not_found(model)
+        if runner is responses.run_responses and errors.from_project(request):
+            return errors.project_deployment_not_found()
         return errors.v1_deployment_not_found(embeddings=kind == "embeddings")
     wrong_kind = _wrong_kind(deployment, kind)
     if wrong_kind is not None:
@@ -295,8 +304,18 @@ async def v1_response_input_items(response_id: str, request: Request) -> Respons
     gate = await _v1_gates(request)
     if gate is not None:
         return gate
-    record = _stored_response(request, response_id)
-    return record if isinstance(record, JSONResponse) else _item_list(record.input_items)
+    responses_store = _state(request).responses
+    query = request.query_params
+    options = _list_options(query)
+    if isinstance(options, JSONResponse):
+        return options if responses_store.has(response_id) else errors.response_not_found(response_id)
+    order, limit = options
+    page = responses_store.input_items(
+        response_id, limit=limit, order=order, after=query.get("after"), before=query.get("before")
+    )
+    if page is None:
+        return errors.response_not_found(response_id)
+    return _page_response(page, query, "this response's input items")
 
 
 @v1_router.post("/responses/{response_id}/cancel", response_model=None)
@@ -366,6 +385,24 @@ def _conversation_entries(body: dict[str, Any], *, required: bool) -> list[respo
     return responses.response_input_entries(items, "items") if items else []
 
 
+def _list_options(query: Mapping[str, str]) -> tuple[str, int] | JSONResponse:
+    """A list route's ``order`` (default newest first) and ``limit`` (default 20, at most 100), checked in that order."""
+    order = query.get("order", "desc")
+    if order not in ("asc", "desc"):
+        return errors.openai_error(400, "'order' must be 'asc' or 'desc'.", param="order")
+    limit = parse_limit(query.get("limit", "20"), 100)
+    if limit is None:
+        return errors.openai_error(400, "'limit' must be between 1 and 100.", param="limit")
+    return order, limit
+
+
+def _page_response(page: Page, query: Mapping[str, str], where: str) -> JSONResponse:
+    if page.missing is not None:
+        cursor = query[page.missing]
+        return errors.openai_error(400, f"No item with id '{cursor}' in {where}.", param=page.missing)
+    return _item_list(page.data, has_more=page.has_more)
+
+
 def _item_list(items: list[dict[str, Any]], *, has_more: bool = False) -> JSONResponse:
     return JSONResponse(
         content={
@@ -428,25 +465,17 @@ async def v1_list_conversation_items(conversation_id: str, request: Request) -> 
     gate = await _v1_gates(request)
     if gate is not None:
         return gate
-    items = _state(request).conversations.items(conversation_id)
-    if items is None:
-        return errors.conversation_not_found(conversation_id)
+    conversations = _state(request).conversations
     query = request.query_params
-    order = query.get("order", "desc")
-    limit = query.get("limit", "20")
-    if order not in ("asc", "desc"):
-        return errors.openai_error(400, "'order' must be 'asc' or 'desc'.", param="order")
-    if not limit.isdigit() or not 1 <= int(limit) <= 100:
-        return errors.openai_error(400, "'limit' must be between 1 and 100.", param="limit")
-    if order == "desc":
-        items.reverse()
-    after = query.get("after")
-    if after is not None:
-        position = next((index for index, item in enumerate(items) if item["id"] == after), None)
-        if position is None:
-            return errors.openai_error(400, f"No item with id '{after}' in this conversation.", param="after")
-        items = items[position + 1 :]
-    return _item_list(items[: int(limit)], has_more=len(items) > int(limit))
+    options = _list_options(query)
+    # A missing conversation outranks a malformed query.
+    if isinstance(options, JSONResponse):
+        return errors.conversation_not_found(conversation_id) if conversations.get(conversation_id) is None else options
+    order, limit = options
+    page = conversations.page(conversation_id, limit=limit, order=order, after=query.get("after"))
+    if page is None:
+        return errors.conversation_not_found(conversation_id)
+    return _page_response(page, query, "this conversation")
 
 
 @v1_router.post("/conversations/{conversation_id}/items", response_model=None)
@@ -467,13 +496,13 @@ async def v1_get_conversation_item(conversation_id: str, item_id: str, request: 
     gate = await _v1_gates(request)
     if gate is not None:
         return gate
-    items = _state(request).conversations.items(conversation_id)
-    if items is None:
+    conversations = _state(request).conversations
+    item = conversations.item(conversation_id, item_id)
+    if item is not None:
+        return JSONResponse(content=item)
+    if conversations.get(conversation_id) is None:
         return errors.conversation_not_found(conversation_id)
-    item = next((found for found in items if found["id"] == item_id), None)
-    if item is None:
-        return errors.openai_error(404, f"Item with id '{item_id}' not found.", code="item_not_found")
-    return JSONResponse(content=item)
+    return errors.openai_error(404, f"Item with id '{item_id}' not found.", code="item_not_found")
 
 
 @v1_router.delete("/conversations/{conversation_id}/items/{item_id}", response_model=None)

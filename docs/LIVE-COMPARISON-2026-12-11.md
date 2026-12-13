@@ -18,8 +18,10 @@ name was in use, fill in part of the Responses contract
 Later the same day, about 45 small calls were made to `gpt-6.1-terra` through an
 existing gateway route ([LIVE-CAPTURE.md](LIVE-CAPTURE.md)).
 
-**Not covered.** Chat completions, embeddings and role failures have not been
-recorded. The portal account had no data-plane role, so the playground could be
+**Not covered.** *Superseded: chat completions, embeddings and v1 errors were
+recorded later the same day ([second recording](#second-recording-chat-completions-embeddings-and-auth)).*
+When this page was first written, chat completions, embeddings and role
+failures had not been recorded. The portal account had no data-plane role, so the playground could be
 seen but not used, and agent pages were locked.
 
 ## Console against portal
@@ -145,7 +147,7 @@ every question, so the default spends its tokens (128 for `medium`) when the las
 user message contains a `?` and no tool is called. A real model decides for
 itself, and an effort the request names is still always spent: live spent
 nothing on "Return pong." even at `max`, where the simulator spends the cap.
-With that rule the tests replay every recorded request as it was sent, where
+With that rule the tests replay each recorded Responses request as it was sent, where
 they used to add the effort the live model had chosen.
 
 Still different:
@@ -214,8 +216,10 @@ Still different:
 
 Effort `max` stays accepted on purpose. The simulator serves
 `/api/projects/{project}/openai/v1/...` by rewriting the path to `/openai/v1/...`
-before routing (`app/main.py`), so both paths run the account endpoint's code and
-nothing after the rewrite knows which was called. Refusing `max` for the project
+before routing (`app/main.py`), so both paths run the account endpoint's code.
+(Superseded 12 December 2026: the rewrite now records that a project prefix was
+used, and only the three recorded project errors are mapped from it; see
+docs/MODEL-SERVING.md.) Refusing `max` for the project
 path alone would mean carrying that through to the Responses checks for one
 case, where the project's reply contradicts its own list of supported values.
 
