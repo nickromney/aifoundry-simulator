@@ -32,8 +32,8 @@ from typing import Any, Literal
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
-from fastapi import Request
 from jwt.algorithms import RSAAlgorithm
+from starlette.requests import Request
 
 from app import http_client
 from app.config import SURFACE_ROLES, EntraSettings, FoundryConfig, TrustedIssuer

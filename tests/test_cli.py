@@ -4,7 +4,7 @@ import json
 from email.message import Message
 
 import pytest
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 
 import app.cli as cli
 from app import http_client

@@ -4,9 +4,9 @@ version = "0.1.0"
 description = "Config-driven Azure AI Foundry simulator for local Docker-first testing: model deployments, semantic cache, and content safety"
 requires-python = ">=3.13"
 dependencies = [
-    "fastapi>=0.115.0",
     "httptools>=0.6.4",
     "pyjwt[crypto]>=2.10.1",
+    "starlette>=1.10.0",
     "uvicorn>=0.34.0",
     "uvloop>=0.21.0 ; sys_platform != 'win32'",
 ]

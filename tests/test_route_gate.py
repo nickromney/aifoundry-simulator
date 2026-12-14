@@ -10,30 +10,26 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from fastapi import APIRouter, FastAPI
-from fastapi.testclient import TestClient
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Mount, Route
+from starlette.testclient import TestClient
 
+from app.routing import RouteTable
 from tests import conftest
 
 
-def _app_with_planted_routes() -> FastAPI:
-    application = FastAPI()
-    router = APIRouter(prefix="/planted")
+async def _answer(request: Request) -> Response:
+    return JSONResponse({})
 
-    @router.get("/in-router")
-    def in_router() -> dict:
-        return {}
 
-    @router.put("/hidden", include_in_schema=False)
-    def hidden() -> dict:
-        return {}
-
-    @application.post("/top-level")
-    def top_level() -> dict:
-        return {}
-
-    application.include_router(router)
-    return application
+def _app_with_planted_routes() -> Starlette:
+    router = RouteTable(prefix="/planted")
+    router.get("/in-router")(_answer)
+    hidden = Route("/planted/hidden", _answer, methods=["PUT"], include_in_schema=False)
+    top_level = Route("/top-level", _answer, methods=["POST"])
+    return Starlette(routes=[*router.routes, hidden, top_level])
 
 
 def test_routes_declared_on_a_router_are_served_routes():
@@ -67,19 +63,9 @@ def test_a_route_only_answered_with_errors_is_reported(monkeypatch):
 
 def test_a_prefixed_include_and_a_path_converter_can_be_owned(monkeypatch):
     """The served template and the requested template agree for both shapes."""
-    application = FastAPI()
-    outer, inner = APIRouter(prefix="/own"), APIRouter()
-
-    @outer.get("/files/{name:path}", include_in_schema=False)
-    def files(name: str) -> dict:
-        return {}
-
-    @inner.get("/deep/{item_id}")
-    def deep(item_id: str) -> dict:
-        return {}
-
-    outer.include_router(inner, prefix="/in")
-    application.include_router(outer, prefix="/api")
+    inner = Mount("/in", routes=[Route("/deep/{item_id}", _answer)])
+    outer = Mount("/own", routes=[Route("/files/{name:path}", _answer, include_in_schema=False), inner])
+    application = Starlette(routes=[Mount("/api", routes=[outer])])
     expected = {("GET", "/api/own/files/{name}"), ("GET", "/api/own/in/deep/{item_id}")}
     assert conftest.served_routes(application) == expected
 

@@ -13,8 +13,8 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import Any
 
-from fastapi import Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from app import engine, errors, model_rules, tools, wire
 from app.config import Deployment

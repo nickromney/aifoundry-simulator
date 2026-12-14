@@ -22,9 +22,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-from fastapi.testclient import TestClient
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+from starlette.testclient import TestClient
 
 from app import errors
 from app.main import ProjectEndpointAlias
@@ -620,12 +622,11 @@ def test_only_the_recorded_project_errors_are_mapped(client):
 
 @pytest.mark.contract("V1-PROJECT-ENDPOINT")
 def test_the_alias_marks_project_requests_before_dropping_the_prefix():
-    app = FastAPI()
-    app.add_middleware(ProjectEndpointAlias)
+    async def echo(request: Request) -> Response:
+        return JSONResponse({"path": request.url.path, "project": errors.from_project(request)})
 
-    @app.get("/{path:path}")
-    async def echo(path: str, request: Request) -> dict[str, Any]:
-        return {"path": request.url.path, "project": errors.from_project(request)}
+    app = Starlette(routes=[Route("/{path:path}", echo)])
+    app.add_middleware(ProjectEndpointAlias)
 
     client = TestClient(app)
     assert client.get("/api/projects/p/openai/v1/responses").json() == {"path": "/openai/v1/responses", "project": True}

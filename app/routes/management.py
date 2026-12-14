@@ -15,8 +15,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import APIRouter, Request, Response
-from fastapi.responses import JSONResponse
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 from app import SERVICE_NAME, SERVICE_VERSION
 from app import management_resources as resources
@@ -25,9 +25,10 @@ from app.config import ConfigError
 from app.faults import FaultError, parse_rule_set
 from app.management_resources import Kind, ManagementError
 from app.query import parse_limit
+from app.routing import RouteTable
 from app.state import AppState
 
-router = APIRouter(prefix="/foundry")
+router = RouteTable(prefix="/foundry")
 
 
 def _state(request: Request) -> AppState:
@@ -81,22 +82,24 @@ async def _managed_put(request: Request, action: Callable[[AppState, Any], Any])
 
 
 @router.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok", "service": SERVICE_NAME, "version": SERVICE_VERSION}
+async def health(request: Request) -> Response:
+    return JSONResponse({"status": "ok", "service": SERVICE_NAME, "version": SERVICE_VERSION})
 
 
 @router.get("/startup")
-async def startup(request: Request) -> dict[str, object]:
+async def startup(request: Request) -> Response:
     state = _state(request)
-    return {
-        "status": "ready",
-        "resource": state.config.name,
-        "deployments": len(state.config.deployments),
-        "uptime_seconds": round(time.time() - state.started_at, 3),
-    }
+    return JSONResponse(
+        {
+            "status": "ready",
+            "resource": state.config.name,
+            "deployments": len(state.config.deployments),
+            "uptime_seconds": round(time.time() - state.started_at, 3),
+        }
+    )
 
 
-@router.get("/management/status", response_model=None)
+@router.get("/management/status")
 async def status(request: Request) -> Response:
     def read(state: AppState) -> dict[str, Any]:
         return {
@@ -113,7 +116,7 @@ async def status(request: Request) -> Response:
     return await _managed(request, read)
 
 
-@router.get("/management/deployments", response_model=None)
+@router.get("/management/deployments")
 async def deployments(request: Request) -> Response:
     def read(state: AppState) -> dict[str, Any]:
         payload = []
@@ -138,27 +141,27 @@ async def deployments(request: Request) -> Response:
     return await _managed(request, read)
 
 
-@router.get("/management/semantic-cache", response_model=None)
+@router.get("/management/semantic-cache")
 async def semantic_cache_stats(request: Request) -> Response:
     return await _managed(request, lambda state: state.semantic_cache.snapshot())
 
 
-@router.delete("/management/semantic-cache", response_model=None)
+@router.delete("/management/semantic-cache")
 async def semantic_cache_flush(request: Request) -> Response:
     return await _managed(request, lambda state: {"flushed": True, "cleared_entries": state.semantic_cache.flush()})
 
 
-@router.get("/management/semantic-cache/events", response_model=None)
+@router.get("/management/semantic-cache/events")
 async def semantic_cache_events(request: Request) -> Response:
     return await _managed(request, lambda state: {"events": state.semantic_cache.events()})
 
 
-@router.get("/management/content-safety", response_model=None)
+@router.get("/management/content-safety")
 async def content_safety_stats(request: Request) -> Response:
     return await _managed(request, lambda state: state.safety_stats.snapshot())
 
 
-@router.get("/management/rate-limits", response_model=None)
+@router.get("/management/rate-limits")
 async def rate_limits(request: Request) -> Response:
     return await _managed(request, lambda state: state.rate_limits.snapshot(state.config.deployments))
 
@@ -166,7 +169,7 @@ async def rate_limits(request: Request) -> Response:
 # The request log (app/request_log.py): what the console's Monitor pages read.
 
 
-@router.get("/management/requests", response_model=None)
+@router.get("/management/requests")
 async def requests_read(request: Request) -> Response:
     def read(state: AppState) -> dict[str, Any]:
         limit = parse_limit(request.query_params.get("limit", "100"), state.requests.capacity)
@@ -179,7 +182,7 @@ async def requests_read(request: Request) -> Response:
     return await _managed(request, read)
 
 
-@router.delete("/management/requests", response_model=None)
+@router.delete("/management/requests")
 async def requests_clear(request: Request) -> Response:
     return await _managed(request, lambda state: {"cleared": True, "cleared_requests": state.requests.clear()})
 
@@ -187,12 +190,12 @@ async def requests_clear(request: Request) -> Response:
 # Fault rules: one runtime resource, replaced whole by PUT (app/faults.py).
 
 
-@router.get("/management/faults", response_model=None)
+@router.get("/management/faults")
 async def faults_read(request: Request) -> Response:
     return await _managed(request, lambda state: state.faults.snapshot())
 
 
-@router.put("/management/faults", response_model=None)
+@router.put("/management/faults")
 async def faults_replace(request: Request) -> Response:
     def replace(state: AppState, body: Any) -> dict[str, Any]:
         try:
@@ -208,12 +211,12 @@ async def faults_replace(request: Request) -> Response:
     return await _managed_put(request, replace)
 
 
-@router.delete("/management/faults", response_model=None)
+@router.delete("/management/faults")
 async def faults_clear(request: Request) -> Response:
     return await _managed(request, lambda state: {"cleared": True, "cleared_rules": state.faults.clear()})
 
 
-@router.post("/management/reset", response_model=None)
+@router.post("/management/reset")
 async def reset(request: Request) -> Response:
     """Return to the config file's starting state, dropping everything written or counted since."""
 
@@ -263,7 +266,7 @@ def _register(kind: Kind) -> None:
         return await _managed(request, lambda state: resources.delete(state, kind, ids(request)))
 
     for method, handler in (("GET", read), ("PUT", write), ("DELETE", remove)):
-        router.add_api_route(path, handler, methods=[method], response_model=None, name=f"{method.lower()}_{kind.name}")
+        router.route(method, path, name=f"{method.lower()}_{kind.name}")(handler)
 
 
 for _kind in resources.KINDS:

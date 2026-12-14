@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request, Response
-from fastapi.responses import JSONResponse
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 from app import blocklists, errors
 from app.auth import authorize
@@ -24,9 +24,10 @@ from app.content_safety import (
     match_blocklists,
     to_four_level,
 )
+from app.routing import RouteTable
 from app.state import AppState
 
-router = APIRouter(prefix="/contentsafety")
+router = RouteTable(prefix="/contentsafety")
 
 # The only way to get a detection: there is no corpus of protected text here.
 PROTECTED_MATERIAL_TRIGGER = "[simulate:protected-material]"
@@ -69,7 +70,7 @@ async def _json_body(request: Request) -> dict[str, Any] | JSONResponse:
     return body
 
 
-@router.post("/text:analyze", response_model=None)
+@router.post("/text:analyze")
 async def analyze(request: Request) -> Response:
     if (gate := await _gates(request)) is not None:
         return gate
@@ -130,7 +131,7 @@ async def analyze(request: Request) -> Response:
     return JSONResponse(content={"blocklistsMatch": blocklists_match, "categoriesAnalysis": categories_analysis})
 
 
-@router.post("/text:shieldPrompt", response_model=None)
+@router.post("/text:shieldPrompt")
 async def shield_prompt(request: Request) -> Response:
     if (gate := await _gates(request)) is not None:
         return gate
@@ -155,7 +156,7 @@ async def shield_prompt(request: Request) -> Response:
     return JSONResponse(content=payload)
 
 
-@router.post("/text:detectProtectedMaterial", response_model=None)
+@router.post("/text:detectProtectedMaterial")
 async def detect_protected_material(request: Request) -> Response:
     if (gate := await _gates(request)) is not None:
         return gate
@@ -237,8 +238,9 @@ def _item_draft(item_raw: Any) -> ItemDraft | JSONResponse:
     return ItemDraft(text=text, is_regex=is_regex, description=description, item_id=item_id)
 
 
-@router.post("/text/blocklists/{name}:addOrUpdateBlocklistItems", response_model=None)
-async def add_or_update_blocklist_items(name: str, request: Request) -> Response:
+@router.post("/text/blocklists/{name}:addOrUpdateBlocklistItems")
+async def add_or_update_blocklist_items(request: Request) -> Response:
+    name = request.path_params["name"]
     if (gate := await _gates(request)) is not None:
         return gate
     store = _state(request).blocklists
@@ -263,8 +265,9 @@ async def add_or_update_blocklist_items(name: str, request: Request) -> Response
     return JSONResponse(content={"blocklistItems": [_item_payload(item) for item, _created in stored]})
 
 
-@router.post("/text/blocklists/{name}:removeBlocklistItems", response_model=None)
-async def remove_blocklist_items(name: str, request: Request) -> Response:
+@router.post("/text/blocklists/{name}:removeBlocklistItems")
+async def remove_blocklist_items(request: Request) -> Response:
+    name = request.path_params["name"]
     if (gate := await _gates(request)) is not None:
         return gate
     store = _state(request).blocklists
@@ -280,8 +283,9 @@ async def remove_blocklist_items(name: str, request: Request) -> Response:
     return Response(status_code=204)
 
 
-@router.get("/text/blocklists/{name}/blocklistItems", response_model=None)
-async def list_blocklist_items(name: str, request: Request) -> Response:
+@router.get("/text/blocklists/{name}/blocklistItems")
+async def list_blocklist_items(request: Request) -> Response:
+    name = request.path_params["name"]
     if (gate := await _gates(request)) is not None:
         return gate
     try:
@@ -291,7 +295,7 @@ async def list_blocklist_items(name: str, request: Request) -> Response:
     return JSONResponse(content={"value": [_item_payload(item) for item in blocklist.items]})
 
 
-@router.get("/text/blocklists", response_model=None)
+@router.get("/text/blocklists")
 async def list_blocklists(request: Request) -> Response:
     if (gate := await _gates(request)) is not None:
         return gate
@@ -299,8 +303,9 @@ async def list_blocklists(request: Request) -> Response:
     return JSONResponse(content={"value": [_blocklist_summary(blocklist) for blocklist in store.all()]})
 
 
-@router.get("/text/blocklists/{name}", response_model=None)
-async def get_blocklist(name: str, request: Request) -> Response:
+@router.get("/text/blocklists/{name}")
+async def get_blocklist(request: Request) -> Response:
+    name = request.path_params["name"]
     if (gate := await _gates(request)) is not None:
         return gate
     try:
@@ -310,8 +315,9 @@ async def get_blocklist(name: str, request: Request) -> Response:
     return JSONResponse(content=_blocklist_summary(blocklist))
 
 
-@router.patch("/text/blocklists/{name}", response_model=None)
-async def create_or_update_blocklist(name: str, request: Request) -> Response:
+@router.patch("/text/blocklists/{name}")
+async def create_or_update_blocklist(request: Request) -> Response:
+    name = request.path_params["name"]
     if (gate := await _gates(request)) is not None:
         return gate
     body = await _json_body(request)
@@ -327,8 +333,9 @@ async def create_or_update_blocklist(name: str, request: Request) -> Response:
     return JSONResponse(status_code=201 if created else 200, content=_blocklist_summary(blocklist))
 
 
-@router.delete("/text/blocklists/{name}", response_model=None)
-async def delete_blocklist(name: str, request: Request) -> Response:
+@router.delete("/text/blocklists/{name}")
+async def delete_blocklist(request: Request) -> Response:
+    name = request.path_params["name"]
     if (gate := await _gates(request)) is not None:
         return gate
     try:
