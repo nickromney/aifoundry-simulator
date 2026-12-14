@@ -115,8 +115,7 @@ def _document_error(document_id: str, message: str) -> dict[str, Any]:
 
 @router.post("/:analyze-text", response_model=None)
 async def analyze_text(request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+    if (gate := await _gates(request)) is not None:
         return gate
     try:
         body = await request.json()

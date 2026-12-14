@@ -14,7 +14,8 @@ import httpx
 import pytest
 
 from app.main import create_app
-from tests.conftest import API_HEADERS, CHAT_PATH, CS_VERSION, base_config, chat_body
+from tests.conftest import API_HEADERS, CHAT_PATH, CS_VERSION, base_config, chat, chat_body
+from tests.conftest import sse_data_events as events
 
 V1 = "/openai/v1"
 WEATHER = {
@@ -35,16 +36,8 @@ CHAT_TOOLS = [{"type": "function", "function": WEATHER}, {"type": "function", "f
 RESPONSE_TOOLS = [{"type": "function", **WEATHER}]
 
 
-def chat(client, prompt="hello", **extra):
-    return client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body(prompt, **extra))
-
-
 def respond(client, **body):
     return client.post(f"{V1}/responses", headers=API_HEADERS, json={"model": "gpt-demo", **body})
-
-
-def events(response) -> list[dict]:
-    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
 
 
 @pytest.mark.contract("AOAI-CHAT-TOOLS")

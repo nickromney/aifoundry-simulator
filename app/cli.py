@@ -78,21 +78,6 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 0 if complete else 1
 
 
-def cmd_status(args: argparse.Namespace) -> int:
-    with _client(args) as client:
-        return _show(client.get("/foundry/management/status", headers=_admin_headers(args)))
-
-
-def cmd_deployments(args: argparse.Namespace) -> int:
-    with _client(args) as client:
-        return _show(client.get("/foundry/management/deployments", headers=_admin_headers(args)))
-
-
-def cmd_models(args: argparse.Namespace) -> int:
-    with _client(args) as client:
-        return _show(client.get("/openai/v1/models", headers=_api_headers(args)))
-
-
 def cmd_chat(args: argparse.Namespace) -> int:
     body = {"messages": [{"role": "user", "content": args.prompt}]}
     path = f"/openai/deployments/{args.deployment}/chat/completions"
@@ -155,52 +140,12 @@ def cmd_shield(args: argparse.Namespace) -> int:
     return _show(response)
 
 
-def cmd_cache_stats(args: argparse.Namespace) -> int:
-    with _client(args) as client:
-        return _show(client.get("/foundry/management/semantic-cache", headers=_admin_headers(args)))
-
-
-def cmd_cache_events(args: argparse.Namespace) -> int:
-    with _client(args) as client:
-        return _show(client.get("/foundry/management/semantic-cache/events", headers=_admin_headers(args)))
-
-
-def cmd_cache_flush(args: argparse.Namespace) -> int:
-    with _client(args) as client:
-        return _show(client.delete("/foundry/management/semantic-cache", headers=_admin_headers(args)))
-
-
-def cmd_safety_stats(args: argparse.Namespace) -> int:
-    with _client(args) as client:
-        return _show(client.get("/foundry/management/content-safety", headers=_admin_headers(args)))
-
-
-def cmd_rate_limits(args: argparse.Namespace) -> int:
-    with _client(args) as client:
-        return _show(client.get("/foundry/management/rate-limits", headers=_admin_headers(args)))
-
-
-def cmd_faults(args: argparse.Namespace) -> int:
-    with _client(args) as client:
-        return _show(client.get("/foundry/management/faults", headers=_admin_headers(args)))
-
-
 def cmd_faults_set(args: argparse.Namespace) -> int:
     """Replace the fault rule set with the JSON document in a file ('-' reads stdin)."""
     document = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
     headers = {**_admin_headers(args), "content-type": "application/json"}
     with _client(args) as client:
         return _show(client.put("/foundry/management/faults", headers=headers, content=document))
-
-
-def cmd_faults_clear(args: argparse.Namespace) -> int:
-    with _client(args) as client:
-        return _show(client.delete("/foundry/management/faults", headers=_admin_headers(args)))
-
-
-def cmd_reset(args: argparse.Namespace) -> int:
-    with _client(args) as client:
-        return _show(client.post("/foundry/management/reset", headers=_admin_headers(args)))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -227,12 +172,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    def simple(name: str, help: str, path: str, method: str = "GET", headers=_admin_headers) -> None:
+        """Register a subcommand that makes one bodiless request and shows the response."""
+
+        def run(args: argparse.Namespace) -> int:
+            with _client(args) as client:
+                return _show(client.request(method, path, headers=headers(args)))
+
+        subparsers.add_parser(name, help=help).set_defaults(func=run)
+
     subparsers.add_parser("inspect", help="Collect read-only system evidence as one JSON document").set_defaults(
         func=cmd_inspect
     )
-    subparsers.add_parser("status", help="Management status summary").set_defaults(func=cmd_status)
-    subparsers.add_parser("deployments", help="List configured deployments").set_defaults(func=cmd_deployments)
-    subparsers.add_parser("models", help="List models via /openai/v1/models").set_defaults(func=cmd_models)
+    simple("status", "Management status summary", "/foundry/management/status")
+    simple("deployments", "List configured deployments", "/foundry/management/deployments")
+    simple("models", "List models via /openai/v1/models", "/openai/v1/models", headers=_api_headers)
 
     chat = subparsers.add_parser("chat", help="Send one chat completion")
     chat.add_argument("prompt")
@@ -257,19 +211,17 @@ def build_parser() -> argparse.ArgumentParser:
     shield.add_argument("--document", action="append", default=[], help="Document text (repeatable)")
     shield.set_defaults(func=cmd_shield)
 
-    subparsers.add_parser("cache-stats", help="Semantic cache counters").set_defaults(func=cmd_cache_stats)
-    subparsers.add_parser("cache-events", help="Recent semantic cache events").set_defaults(func=cmd_cache_events)
-    subparsers.add_parser("cache-flush", help="Flush the semantic cache").set_defaults(func=cmd_cache_flush)
-    subparsers.add_parser("safety-stats", help="Content safety counters").set_defaults(func=cmd_safety_stats)
-    subparsers.add_parser("rate-limits", help="Deployment rate limits and current use").set_defaults(
-        func=cmd_rate_limits
-    )
-    subparsers.add_parser("faults", help="Show the fault rules and their fire counts").set_defaults(func=cmd_faults)
+    simple("cache-stats", "Semantic cache counters", "/foundry/management/semantic-cache")
+    simple("cache-events", "Recent semantic cache events", "/foundry/management/semantic-cache/events")
+    simple("cache-flush", "Flush the semantic cache", "/foundry/management/semantic-cache", method="DELETE")
+    simple("safety-stats", "Content safety counters", "/foundry/management/content-safety")
+    simple("rate-limits", "Deployment rate limits and current use", "/foundry/management/rate-limits")
+    simple("faults", "Show the fault rules and their fire counts", "/foundry/management/faults")
     faults_set = subparsers.add_parser("faults-set", help="Replace the fault rules from a JSON file")
     faults_set.add_argument("file", help="Path to a JSON rule set, or '-' for stdin")
     faults_set.set_defaults(func=cmd_faults_set)
-    subparsers.add_parser("faults-clear", help="Remove every fault rule").set_defaults(func=cmd_faults_clear)
-    subparsers.add_parser("reset", help="Return to the config file's starting state").set_defaults(func=cmd_reset)
+    simple("faults-clear", "Remove every fault rule", "/foundry/management/faults", method="DELETE")
+    simple("reset", "Return to the config file's starting state", "/foundry/management/reset", method="POST")
     return parser
 
 

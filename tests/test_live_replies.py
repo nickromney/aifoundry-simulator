@@ -31,7 +31,7 @@ from app.main import ProjectEndpointAlias
 from app.responses import _validate_responses_body, response_input_entries
 from scripts import live_fixture
 from scripts.live_fixture import KEPT_HEADERS, clean
-from tests.conftest import ADMIN_HEADERS, API_HEADERS, base_config, reasoning_config
+from tests.conftest import ADMIN_HEADERS, API_HEADERS, base_config, reasoning_config, sse_data_events
 
 LIVE: dict[str, Any] = json.loads((Path(__file__).parent / "fixtures" / "live_responses.json").read_text())
 
@@ -412,7 +412,7 @@ def test_the_listed_gaps_are_real(client):
     for name in COMPARED + STREAMED:
         answer = ask(client, name)
         if name in STREAMED:
-            ours |= fields([json.loads(line[6:]) for line in answer.text.splitlines() if line.startswith("data: {")])
+            ours |= fields(sse_data_events(answer))
         else:
             ours |= fields(answer.json())
     assert {gap for gap in NOT_SIMULATED if not without(recorded, {gap}) < recorded} == set(), "never recorded"

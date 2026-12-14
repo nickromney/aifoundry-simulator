@@ -56,8 +56,7 @@ async def _managed(request: Request, action: Callable[[AppState], Any]) -> Respo
 
     ``action`` returns a payload (200), a (status, payload) pair, or None (204).
     """
-    gate = _admin_gate(request)
-    if gate is not None:
+    if (gate := _admin_gate(request)) is not None:
         return gate
     try:
         outcome = action(_state(request))
@@ -72,8 +71,7 @@ async def _managed(request: Request, action: Callable[[AppState], Any]) -> Respo
 
 
 async def _managed_put(request: Request, action: Callable[[AppState, Any], Any]) -> Response:
-    gate = _admin_gate(request)
-    if gate is not None:
+    if (gate := _admin_gate(request)) is not None:
         return gate
     try:
         body = await _body(request)
@@ -100,12 +98,8 @@ async def startup(request: Request) -> dict[str, object]:
 
 @router.get("/management/status", response_model=None)
 async def status(request: Request) -> Response:
-    gate = _admin_gate(request)
-    if gate is not None:
-        return gate
-    state = _state(request)
-    return JSONResponse(
-        content={
+    def read(state: AppState) -> dict[str, Any]:
+        return {
             "service": SERVICE_NAME,
             "version": SERVICE_VERSION,
             "resource": state.config.name,
@@ -115,66 +109,53 @@ async def status(request: Request) -> Response:
             "semantic_cache_defaults": resources.cache_payload(state.config.semantic_cache),
             "simulation_triggers": state.config.simulation_triggers,
         }
-    )
+
+    return await _managed(request, read)
 
 
 @router.get("/management/deployments", response_model=None)
 async def deployments(request: Request) -> Response:
-    gate = _admin_gate(request)
-    if gate is not None:
-        return gate
-    state = _state(request)
-    payload = []
-    for deployment in state.config.deployments.values():
-        cache = state.config.cache_settings_for(deployment)
-        payload.append(
-            {
-                # Every field the deployment resource has, then the two this
-                # list reports as they take effect rather than as written.
-                **resources.deployment_payload(deployment),
-                "dimensions": deployment.dimensions if deployment.kind == "embeddings" else None,
-                "semantic_cache": {
-                    "enabled": cache.enabled and deployment.kind == "chat",
-                    "score_threshold": cache.score_threshold,
-                    "ttl_seconds": cache.ttl_seconds,
-                    "embeddings_deployment": cache.embeddings_deployment,
-                },
-            }
-        )
-    return JSONResponse(content={"deployments": payload})
+    def read(state: AppState) -> dict[str, Any]:
+        payload = []
+        for deployment in state.config.deployments.values():
+            cache = state.config.cache_settings_for(deployment)
+            payload.append(
+                {
+                    # Every field the deployment resource has, then the two this
+                    # list reports as they take effect rather than as written.
+                    **resources.deployment_payload(deployment),
+                    "dimensions": deployment.dimensions if deployment.kind == "embeddings" else None,
+                    "semantic_cache": {
+                        "enabled": cache.enabled and deployment.kind == "chat",
+                        "score_threshold": cache.score_threshold,
+                        "ttl_seconds": cache.ttl_seconds,
+                        "embeddings_deployment": cache.embeddings_deployment,
+                    },
+                }
+            )
+        return {"deployments": payload}
+
+    return await _managed(request, read)
 
 
 @router.get("/management/semantic-cache", response_model=None)
 async def semantic_cache_stats(request: Request) -> Response:
-    gate = _admin_gate(request)
-    if gate is not None:
-        return gate
-    return JSONResponse(content=_state(request).semantic_cache.snapshot())
+    return await _managed(request, lambda state: state.semantic_cache.snapshot())
 
 
 @router.delete("/management/semantic-cache", response_model=None)
 async def semantic_cache_flush(request: Request) -> Response:
-    gate = _admin_gate(request)
-    if gate is not None:
-        return gate
-    cleared = _state(request).semantic_cache.flush()
-    return JSONResponse(content={"flushed": True, "cleared_entries": cleared})
+    return await _managed(request, lambda state: {"flushed": True, "cleared_entries": state.semantic_cache.flush()})
 
 
 @router.get("/management/semantic-cache/events", response_model=None)
 async def semantic_cache_events(request: Request) -> Response:
-    gate = _admin_gate(request)
-    if gate is not None:
-        return gate
-    return JSONResponse(content={"events": _state(request).semantic_cache.events()})
+    return await _managed(request, lambda state: {"events": state.semantic_cache.events()})
 
 
 @router.get("/management/content-safety", response_model=None)
 async def content_safety_stats(request: Request) -> Response:
-    gate = _admin_gate(request)
-    if gate is not None:
-        return gate
-    return JSONResponse(content=_state(request).safety_stats.snapshot())
+    return await _managed(request, lambda state: state.safety_stats.snapshot())
 
 
 @router.get("/management/rate-limits", response_model=None)

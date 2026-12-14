@@ -237,8 +237,7 @@ async def _v1_dispatch(
     *,
     model_inference: bool = False,
 ) -> Response:
-    gate = await (_auth_or_error(request) if model_inference else _v1_gates(request))
-    if gate is not None:
+    if (gate := await (_auth_or_error(request) if model_inference else _v1_gates(request))) is not None:
         return gate
     model = await _model_from_body(
         request,
@@ -301,8 +300,7 @@ def _stored_response(request: Request, response_id: str) -> StoredResponse | JSO
 
 @v1_router.get("/responses/{response_id}/input_items", response_model=None)
 async def v1_response_input_items(response_id: str, request: Request) -> Response:
-    gate = await _v1_gates(request)
-    if gate is not None:
+    if (gate := await _v1_gates(request)) is not None:
         return gate
     responses_store = _state(request).responses
     query = request.query_params
@@ -320,8 +318,7 @@ async def v1_response_input_items(response_id: str, request: Request) -> Respons
 
 @v1_router.post("/responses/{response_id}/cancel", response_model=None)
 async def v1_cancel_response(response_id: str, request: Request) -> Response:
-    gate = await _v1_gates(request)
-    if gate is not None:
+    if (gate := await _v1_gates(request)) is not None:
         return gate
     record = _stored_response(request, response_id)
     if isinstance(record, JSONResponse):
@@ -335,8 +332,7 @@ async def v1_cancel_response(response_id: str, request: Request) -> Response:
 
 @v1_router.delete("/responses/{response_id}", response_model=None)
 async def v1_delete_response(response_id: str, request: Request) -> Response:
-    gate = await _v1_gates(request)
-    if gate is not None:
+    if (gate := await _v1_gates(request)) is not None:
         return gate
     state = _state(request)
     if not state.responses.delete(response_id):
@@ -346,8 +342,7 @@ async def v1_delete_response(response_id: str, request: Request) -> Response:
 
 @v1_router.get("/responses/{response_id}", response_model=None)
 async def v1_get_response(response_id: str, request: Request) -> Response:
-    gate = await _v1_gates(request)
-    if gate is not None:
+    if (gate := await _v1_gates(request)) is not None:
         return gate
     record = _stored_response(request, response_id)
     return record if isinstance(record, JSONResponse) else JSONResponse(content=record.payload)
@@ -431,8 +426,7 @@ async def v1_create_conversation(request: Request) -> Response:
 
 @v1_router.get("/conversations/{conversation_id}", response_model=None)
 async def v1_get_conversation(conversation_id: str, request: Request) -> Response:
-    gate = await _v1_gates(request)
-    if gate is not None:
+    if (gate := await _v1_gates(request)) is not None:
         return gate
     resource = _state(request).conversations.get(conversation_id)
     return errors.conversation_not_found(conversation_id) if resource is None else JSONResponse(content=resource)
@@ -452,8 +446,7 @@ async def v1_update_conversation(conversation_id: str, request: Request) -> Resp
 
 @v1_router.delete("/conversations/{conversation_id}", response_model=None)
 async def v1_delete_conversation(conversation_id: str, request: Request) -> Response:
-    gate = await _v1_gates(request)
-    if gate is not None:
+    if (gate := await _v1_gates(request)) is not None:
         return gate
     if not _state(request).conversations.delete(conversation_id):
         return errors.conversation_not_found(conversation_id)
@@ -462,8 +455,7 @@ async def v1_delete_conversation(conversation_id: str, request: Request) -> Resp
 
 @v1_router.get("/conversations/{conversation_id}/items", response_model=None)
 async def v1_list_conversation_items(conversation_id: str, request: Request) -> Response:
-    gate = await _v1_gates(request)
-    if gate is not None:
+    if (gate := await _v1_gates(request)) is not None:
         return gate
     conversations = _state(request).conversations
     query = request.query_params
@@ -493,8 +485,7 @@ async def v1_create_conversation_items(conversation_id: str, request: Request) -
 
 @v1_router.get("/conversations/{conversation_id}/items/{item_id}", response_model=None)
 async def v1_get_conversation_item(conversation_id: str, item_id: str, request: Request) -> Response:
-    gate = await _v1_gates(request)
-    if gate is not None:
+    if (gate := await _v1_gates(request)) is not None:
         return gate
     conversations = _state(request).conversations
     item = conversations.item(conversation_id, item_id)
@@ -507,8 +498,7 @@ async def v1_get_conversation_item(conversation_id: str, item_id: str, request: 
 
 @v1_router.delete("/conversations/{conversation_id}/items/{item_id}", response_model=None)
 async def v1_delete_conversation_item(conversation_id: str, item_id: str, request: Request) -> Response:
-    gate = await _v1_gates(request)
-    if gate is not None:
+    if (gate := await _v1_gates(request)) is not None:
         return gate
     conversations = _state(request).conversations
     if conversations.get(conversation_id) is None:
@@ -530,8 +520,7 @@ def _model_payload(state: AppState, deployment: Deployment) -> dict[str, Any]:
 
 @v1_router.get("/models", response_model=None)
 async def v1_list_models(request: Request) -> Response:
-    gate = await _v1_gates(request)
-    if gate is not None:
+    if (gate := await _v1_gates(request)) is not None:
         return gate
     state = _state(request)
     data = [_model_payload(state, deployment) for deployment in state.config.deployments.values()]
@@ -540,8 +529,7 @@ async def v1_list_models(request: Request) -> Response:
 
 @v1_router.get("/models/{model_id}", response_model=None)
 async def v1_get_model(model_id: str, request: Request) -> Response:
-    gate = await _v1_gates(request)
-    if gate is not None:
+    if (gate := await _v1_gates(request)) is not None:
         return gate
     state = _state(request)
     deployment = state.config.deployment(model_id)
@@ -555,15 +543,13 @@ async def v1_get_model(model_id: str, request: Request) -> Response:
 
 @models_router.post("/chat/completions", response_model=None)
 async def models_chat_completions(request: Request) -> Response:
-    gate = _model_inference_api_version_or_error(request)
-    if gate is not None:
+    if (gate := _model_inference_api_version_or_error(request)) is not None:
         return gate
     return await _v1_dispatch(request, "chat", pipeline.run_chat_completion, model_inference=True)
 
 
 @models_router.post("/embeddings", response_model=None)
 async def models_embeddings(request: Request) -> Response:
-    gate = _model_inference_api_version_or_error(request)
-    if gate is not None:
+    if (gate := _model_inference_api_version_or_error(request)) is not None:
         return gate
     return await _v1_dispatch(request, "embeddings", pipeline.run_embeddings, model_inference=True)

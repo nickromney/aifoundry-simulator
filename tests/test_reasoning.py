@@ -6,11 +6,10 @@ counted towards the output limit, so a low limit leaves no answer at all.
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
-from tests.conftest import API_HEADERS, CHAT_PATH, chat_body, reasoning_config
+from tests.conftest import API_HEADERS, chat, chat_body, reasoning_config
+from tests.conftest import sse_data_events as events
 
 V1 = "/openai/v1"
 WEATHER = {"type": "function", "name": "get_weather", "parameters": {"type": "object"}}
@@ -19,14 +18,6 @@ CALL_WEATHER = {"tools": [WEATHER], "tool_choice": "required"}
 
 def respond(client, **body):
     return client.post(f"{V1}/responses", headers=API_HEADERS, json={"model": "gpt-demo", "input": "hello", **body})
-
-
-def chat(client, prompt="hello", **extra):
-    return client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body(prompt, **extra))
-
-
-def events(response) -> list[dict]:
-    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
 
 
 def types(payload) -> list[str]:

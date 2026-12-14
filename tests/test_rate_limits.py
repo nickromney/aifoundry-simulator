@@ -6,7 +6,7 @@ import pytest
 
 from app.config import ConfigError, SemanticCacheSettings, parse_deployment
 from app.rate_limits import Admission, RateLimiter
-from tests.conftest import ADMIN_HEADERS, API_HEADERS, CHAT_PATH, EMBEDDINGS_PATH, base_config, chat_body
+from tests.conftest import ADMIN_HEADERS, API_HEADERS, CHAT_PATH, EMBEDDINGS_PATH, base_config, chat, chat_body
 
 LIMITS = "/foundry/management/rate-limits"
 FAULTS = "/foundry/management/faults"
@@ -30,10 +30,6 @@ def limited_client(make_client, *, chat: dict | None = None, embeddings: dict | 
     clock = Clock()
     client.app.state.foundry.rate_limits.clock = clock
     return client, clock
-
-
-def chat(client, prompt="hello", **extra):
-    return client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body(prompt, **extra))
 
 
 @pytest.mark.contract("RATE-LIMIT-REQUESTS")

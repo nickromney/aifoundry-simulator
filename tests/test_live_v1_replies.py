@@ -22,6 +22,7 @@ import httpx
 import pytest
 
 from tests.conftest import API_HEADERS, base_config, reasoning_config
+from tests.conftest import sse_data_events as chunks
 from tests.test_entra_auth import JwksServer, Keypair, bearer, entra_config
 from tests.test_live_replies import LIVE as PROJECT_LIVE
 from tests.test_live_replies import (
@@ -93,10 +94,6 @@ def ask(client, name: str):
     response = client.post(f"/openai/v1{recorded['path']}", headers=API_HEADERS, json=request)
     assert response.status_code == recorded["status"], response.text
     return response
-
-
-def chunks(response) -> list[dict[str, Any]]:
-    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
 
 
 def kind(chunk: dict[str, Any]) -> str:

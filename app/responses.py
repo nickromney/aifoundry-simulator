@@ -73,7 +73,7 @@ def _input_entry(raw_item: Any, field: str) -> Entry | JSONResponse:  # noqa: C9
             "arguments": arguments,
             "status": "completed",
         }
-        call = {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
+        call = ToolCall(call_id, name, arguments).chat_message_call()
         return item, {"role": "assistant", "content": None, "tool_calls": [call]}
     if kind == "function_call_output":
         call_id, output = raw_item.get("call_id"), raw_item.get("output")
@@ -137,13 +137,14 @@ def _output_entry(item: dict[str, Any]) -> Entry:
     if item["type"] == "reasoning":
         return item, None
     if item["type"] == "function_call":
-        call = {
-            "id": item["call_id"],
-            "type": "function",
-            "function": {"name": item["name"], "arguments": item["arguments"]},
-        }
+        call = ToolCall(item["call_id"], item["name"], item["arguments"]).chat_message_call()
         return item, {"role": "assistant", "content": None, "tool_calls": [call]}
     return item, {"role": "assistant", "content": item["content"][0]["text"]}
+
+
+def _filter_entry(source_type: str, blocked: bool, results: dict[str, Any]) -> dict[str, Any]:
+    """One entry of Azure's ``content_filters`` extension to the Responses object."""
+    return {"source_type": source_type, "blocked": blocked, "content_filter_results": results}
 
 
 @dataclass(frozen=True)
@@ -354,11 +355,7 @@ class _ResponsesWire:
         engine.refuse_response(payload)
         payload["store"] = False  # nothing about a blocked turn is kept
         payload["content_filters"] = [
-            {
-                "source_type": "prompt",
-                "blocked": True,
-                "content_filter_results": prompt.content_filter_result(include_jailbreak=True),
-            }
+            _filter_entry("prompt", True, prompt.content_filter_result(include_jailbreak=True))
         ]
         return payload
 
@@ -367,19 +364,11 @@ class _ResponsesWire:
         # The documented example carries these three fields; the offsets and
         # ``task_adherence`` in Azure's schema are left out.
         payload["content_filters"] = [
-            {
-                "source_type": "prompt",
-                "blocked": False,
-                "content_filter_results": prompt.content_filter_result(include_jailbreak=True),
-            }
+            _filter_entry("prompt", False, prompt.content_filter_result(include_jailbreak=True))
         ]
         if output is not None:
             payload["content_filters"].append(
-                {
-                    "source_type": "completion",
-                    "blocked": output.blocked,
-                    "content_filter_results": output.content_filter_result(include_jailbreak=False),
-                }
+                _filter_entry("completion", output.blocked, output.content_filter_result(include_jailbreak=False))
             )
         # A filtered answer is an incomplete response.
         if output is not None and output.blocked:

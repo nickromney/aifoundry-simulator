@@ -443,6 +443,12 @@ def embeddings_payload(
     }
 
 
+def _pieces(text: str, n: int) -> list[str]:
+    """``text`` cut into slices of len(text) // n characters (at least one), as a stream sends it; none when empty."""
+    size = max(1, len(text) // n)
+    return [text[i : i + size] for i in range(0, len(text), size)]
+
+
 def sse_chunks(payload: dict[str, Any], *, include_usage: bool) -> list[str]:
     """Replay a full chat completion payload as OpenAI-shaped SSE chunks.
 
@@ -467,17 +473,12 @@ def sse_chunks(payload: dict[str, Any], *, include_usage: bool) -> list[str]:
     if message.get("tool_calls"):
         call = message["tool_calls"][0]
         arguments = call["function"]["arguments"]
-        half = max(1, len(arguments) // 2)
+        halves = _pieces(arguments, 2)
         named = {**call, "index": 0, "function": {"name": call["function"]["name"], "arguments": ""}}
         opening = {**opening, "content": None, "tool_calls": [named]}
-        deltas = [
-            {"tool_calls": [{"index": 0, "function": {"arguments": arguments[i : i + half]}}]}
-            for i in range(0, len(arguments), half)
-        ]
+        deltas = [{"tool_calls": [{"index": 0, "function": {"arguments": piece}}]} for piece in halves]
     else:
-        completion = message["content"]
-        thirds = max(1, len(completion) // 3)
-        deltas = [{"content": completion[i : i + thirds]} for i in range(0, len(completion), thirds)]
+        deltas = [{"content": piece} for piece in _pieces(message["content"], 3)]
     finish_reason = payload["choices"][0].get("finish_reason", "stop")
 
     def chunk(delta: dict[str, Any], finish: str | None = None) -> dict[str, Any]:
@@ -522,17 +523,14 @@ def _response_event(event_type: str, sequence_number: int, **payload: Any) -> st
 def _function_call_events(item: dict[str, Any], index: int) -> list[tuple[str, dict[str, Any]]]:
     """A function call: the item, its arguments in pieces, the item again."""
     arguments = item["arguments"]
-    half = max(1, len(arguments) // 2)
+    halves = _pieces(arguments, 2)
     place = {"item_id": item["id"], "output_index": index}
     return [
         (
             "response.output_item.added",
             {"output_index": index, "item": {**item, "arguments": "", "status": "in_progress"}},
         ),
-        *(
-            ("response.function_call_arguments.delta", {**place, "delta": arguments[i : i + half]})
-            for i in range(0, len(arguments), half)
-        ),
+        *(("response.function_call_arguments.delta", {**place, "delta": piece}) for piece in halves),
         ("response.function_call_arguments.done", {**place, "name": item["name"], "arguments": arguments}),
         ("response.output_item.done", {"output_index": index, "item": item}),
     ]
@@ -542,7 +540,7 @@ def _message_events(item: dict[str, Any], index: int) -> list[tuple[str, dict[st
     """A text message: the item, its one content part, the text in pieces, then each again when done."""
     part = item["content"][0]
     text = part["text"]
-    third = max(1, len(text) // 3)
+    thirds = _pieces(text, 3)
     place = {"output_index": index, "content_index": 0, "item_id": item["id"]}
     return [
         (
@@ -550,10 +548,7 @@ def _message_events(item: dict[str, Any], index: int) -> list[tuple[str, dict[st
             {"output_index": index, "item": {**item, "status": "in_progress", "content": []}},
         ),
         ("response.content_part.added", {**place, "part": {**part, "text": ""}}),
-        *(
-            ("response.output_text.delta", {**place, "delta": text[i : i + third], "logprobs": []})
-            for i in range(0, len(text), third)
-        ),
+        *(("response.output_text.delta", {**place, "delta": piece, "logprobs": []}) for piece in thirds),
         ("response.output_text.done", {**place, "text": text, "logprobs": []}),
         ("response.content_part.done", {**place, "part": part}),
         ("response.output_item.done", {"output_index": index, "item": item}),

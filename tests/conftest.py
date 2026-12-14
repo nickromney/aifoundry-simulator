@@ -129,6 +129,14 @@ def chat_body(prompt: str, **extra: Any) -> dict[str, Any]:
     return {"messages": [{"role": "user", "content": prompt}], **extra}
 
 
+def chat(client, prompt="hello", path=CHAT_PATH, **extra):
+    return client.post(path, headers=API_HEADERS, json=chat_body(prompt, **extra))
+
+
+def sse_data_events(response) -> list[dict]:
+    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
+
+
 # Generation guard: the engine, the semantic cache and the safety counters are
 # steps of app.generation.generate. Any test whose request reaches one of them
 # from app code with no ``generate`` call on the stack fails, so a route that
