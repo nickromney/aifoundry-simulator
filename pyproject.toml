@@ -24,6 +24,10 @@ dev = [
     "yamllint>=1.35.0",
     # Test-only: drives the simulator through the official client (tests/test_openai_sdk.py).
     "openai>=3.61.0",
+]
+# Kept out of dev: mutmut brings a terminal UI stack (textual, rich, libcst and more)
+# that the everyday lint and test run has no use for. The mutation targets add it.
+mutation = [
     "mutmut>=3.2.0",
 ]
 
