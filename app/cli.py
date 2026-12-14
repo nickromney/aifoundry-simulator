@@ -13,8 +13,9 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
-import httpx
+from app import http_client
 
 DEFAULT_BASE_URL = "http://localhost:8020"
 DEFAULT_API_VERSION = "2024-10-21"
@@ -25,8 +26,52 @@ def _print(payload: Any) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True))
 
 
-def _client(args: argparse.Namespace) -> httpx.Client:
-    return httpx.Client(base_url=args.base_url, timeout=30.0)
+def _encode(payload: Any) -> bytes:
+    return json.dumps(payload).encode("utf-8")
+
+
+class _Client:
+    """The few calls the commands make, against one base URL."""
+
+    def __init__(self, base_url: str, timeout: float) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+
+    def __enter__(self) -> _Client:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        return None
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
+        json: Any = None,
+        content: str | None = None,
+    ) -> http_client.HttpResponse:
+        url = self.base_url + path + (f"?{urlencode(params)}" if params else "")
+        body = content.encode("utf-8") if content is not None else None
+        if json is not None:
+            body = _encode(json)
+            headers = {"content-type": "application/json", **(headers or {})}
+        return http_client.send(method, url, headers=headers, content=body, timeout=self.timeout)
+
+    def get(self, path: str, **kwargs: Any) -> http_client.HttpResponse:
+        return self.request("GET", path, **kwargs)
+
+    def post(self, path: str, **kwargs: Any) -> http_client.HttpResponse:
+        return self.request("POST", path, **kwargs)
+
+    def put(self, path: str, **kwargs: Any) -> http_client.HttpResponse:
+        return self.request("PUT", path, **kwargs)
+
+
+def _client(args: argparse.Namespace) -> _Client:
+    return _Client(args.base_url, timeout=30.0)
 
 
 def _api_headers(args: argparse.Namespace) -> dict[str, str]:
@@ -37,7 +82,7 @@ def _admin_headers(args: argparse.Namespace) -> dict[str, str]:
     return {"X-Foundry-Admin-Key": args.admin_key}
 
 
-def _show(response: httpx.Response, *, headers: tuple[str, ...] = ()) -> int:
+def _show(response: http_client.HttpResponse, *, headers: tuple[str, ...] = ()) -> int:
     shown = {name: response.headers[name] for name in headers if name in response.headers}
     if shown:
         _print({"headers": shown})
@@ -70,7 +115,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
                     body = response.text
                 observations[name] = {"path": path, "status_code": response.status_code, "body": body}
                 complete = complete and response.is_success
-            except httpx.HTTPError:
+            except http_client.TransportError:
                 # Transport exception strings can contain credential-bearing URLs.
                 observations[name] = {"path": path, "error": "transport_error"}
                 complete = False
@@ -229,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except httpx.HTTPError as exc:
+    except http_client.TransportError as exc:
         print(f"request failed: {exc}", file=sys.stderr)
         return 1
 

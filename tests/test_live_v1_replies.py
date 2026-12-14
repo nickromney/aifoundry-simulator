@@ -18,7 +18,6 @@ import struct
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 
 from tests.conftest import API_HEADERS, base_config, reasoning_config
@@ -492,7 +491,7 @@ def test_a_blocked_responses_prompt_is_refused_as_the_account_endpoint_refused_i
 def no_role_client(make_client, keys: Keypair):
     """Keyless auth with one synthetic principal that holds no role, named as the capture names every principal."""
     client = make_client(entra_config(roles={"someone-else": ["Cognitive Services OpenAI User"]}))
-    client.app.state.foundry.jwks.transport = httpx.MockTransport(JwksServer(keys))
+    client.app.state.foundry.jwks.send = JwksServer(keys)
     return client
 
 

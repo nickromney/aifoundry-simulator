@@ -11,6 +11,7 @@ import hmac
 import json
 import re
 import time
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 
+from app import http_client
 from app.auth import INVALID_TOKEN_MESSAGE
 from app.config import ConfigError, load_config
 from tests.conftest import (
@@ -84,19 +86,21 @@ def keys() -> Keypair:
 
 
 class JwksServer:
-    """httpx.MockTransport handler that counts JWKS fetches."""
+    """Stands in for ``http_client.send`` and counts JWKS fetches."""
 
     def __init__(self, *keypairs: Keypair) -> None:
         self.keypairs = list(keypairs)
         self.requests = 0
         self.fail = False
+        self.status = 200
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, method: str, url: str, *, timeout: float) -> http_client.HttpResponse:
         self.requests += 1
-        assert str(request.url) == JWKS_URI
+        assert (method, url) == ("GET", JWKS_URI)
         if self.fail:
-            raise httpx.ConnectError("connection refused", request=request)
-        return httpx.Response(200, json={"keys": [pair.jwk() for pair in self.keypairs]})
+            raise http_client.TransportError("connection refused")
+        body = json.dumps({"keys": [pair.jwk() for pair in self.keypairs]}).encode()
+        return http_client.HttpResponse(self.status, Message(), body)
 
 
 def entra_config(
@@ -120,7 +124,7 @@ def entra_config(
 def entra_client(make_client, keys):
     def _make(server: JwksServer | None = None, **kwargs: Any):
         client = make_client(entra_config(**kwargs))
-        client.app.state.foundry.jwks.transport = httpx.MockTransport(server or JwksServer(keys))
+        client.app.state.foundry.jwks.send = server or JwksServer(keys)
         return client
 
     return _make
@@ -315,6 +319,15 @@ def test_unknown_kid_refetches_once_then_fails_closed(entra_client, keys):
 def test_jwks_network_error_fails_closed_with_401(entra_client, keys):
     server = JwksServer(keys)
     server.fail = True
+    client = entra_client(server)
+    assert_invalid_token(client.post(CHAT_PATH, headers=bearer(keys.token()), json=chat_body("hello")))
+
+
+@pytest.mark.contract("AOAI-ENTRA-AUTH")
+@pytest.mark.parametrize("status", [302, 404, 503])
+def test_jwks_answer_that_is_not_a_success_fails_closed_with_401(entra_client, keys, status):
+    server = JwksServer(keys)
+    server.status = status
     client = entra_client(server)
     assert_invalid_token(client.post(CHAT_PATH, headers=bearer(keys.token()), json=chat_body("hello")))
 
