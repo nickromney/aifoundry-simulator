@@ -6,7 +6,7 @@ import time
 import pytest
 
 from app.faults import FaultError, FaultRules, parse_rule_set
-from tests.conftest import ADMIN_HEADERS, API_HEADERS, CHAT_PATH, EMBEDDINGS_PATH, base_config, chat_body
+from tests.conftest import ADMIN_HEADERS, API_HEADERS, CHAT_PATH, EMBEDDINGS_PATH, base_config, chat, chat_body
 
 FAULTS = "/foundry/management/faults"
 RESET = "/foundry/management/reset"
@@ -14,10 +14,6 @@ RESET = "/foundry/management/reset"
 
 def put_rules(client, *rules, seed=None):
     return client.put(FAULTS, headers=ADMIN_HEADERS, json={"seed": seed, "rules": list(rules)})
-
-
-def chat(client, prompt="hello", path=CHAT_PATH, **extra):
-    return client.post(path, headers=API_HEADERS, json=chat_body(prompt, **extra))
 
 
 # --- Fault rules ------------------------------------------------------------

@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request, Response
-from fastapi.responses import JSONResponse
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 from app import blocklists, errors
 from app.auth import authorize
@@ -24,9 +24,10 @@ from app.content_safety import (
     match_blocklists,
     to_four_level,
 )
+from app.routing import RouteTable
 from app.state import AppState
 
-router = APIRouter(prefix="/contentsafety")
+router = RouteTable(prefix="/contentsafety")
 
 # The only way to get a detection: there is no corpus of protected text here.
 PROTECTED_MATERIAL_TRIGGER = "[simulate:protected-material]"
@@ -63,16 +64,15 @@ async def _json_body(request: Request) -> dict[str, Any] | JSONResponse:
     try:
         body = await request.json()
     except Exception:
-        return errors.content_safety_error(400, "InvalidRequestBody", "Request body must be valid JSON.")
+        return _invalid("Request body must be valid JSON.")
     if not isinstance(body, dict):
-        return errors.content_safety_error(400, "InvalidRequestBody", "Request body must be a JSON object.")
+        return _invalid("Request body must be a JSON object.")
     return body
 
 
-@router.post("/text:analyze", response_model=None)
+@router.post("/text:analyze")
 async def analyze(request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+    if (gate := await _gates(request)) is not None:
         return gate
     body = await _json_body(request)
     if isinstance(body, JSONResponse):
@@ -80,31 +80,23 @@ async def analyze(request: Request) -> Response:
     state = _state(request)
     text = body.get("text")
     if not isinstance(text, str) or text == "":
-        return errors.content_safety_error(400, "InvalidRequestBody", "'text' is required and must be a string.")
+        return _invalid("'text' is required and must be a string.")
     if len(text) > MAX_TEXT_LENGTH:
-        return errors.content_safety_error(
-            400, "InvalidRequestBody", f"'text' must be at most {MAX_TEXT_LENGTH} characters."
-        )
+        return _invalid(f"'text' must be at most {MAX_TEXT_LENGTH} characters.")
     categories = body.get("categories")
     if categories is not None:
         if not isinstance(categories, list) or not all(isinstance(item, str) for item in categories):
-            return errors.content_safety_error(400, "InvalidRequestBody", "'categories' must be a list of strings.")
+            return _invalid("'categories' must be a list of strings.")
         known = {name.lower() for name in AZURE_CATEGORY_NAMES.values()}
         for item in categories:
             if item.lower() not in known:
-                return errors.content_safety_error(
-                    400,
-                    "InvalidRequestBody",
-                    f"Unknown category '{item}'. Expected one of Hate, SelfHarm, Sexual, Violence.",
-                )
+                return _invalid(f"Unknown category '{item}'. Expected one of Hate, SelfHarm, Sexual, Violence.")
     output_type = body.get("outputType", "FourSeverityLevels")
     if output_type not in ("FourSeverityLevels", "EightSeverityLevels"):
-        return errors.content_safety_error(
-            400, "InvalidRequestBody", "'outputType' must be 'FourSeverityLevels' or 'EightSeverityLevels'."
-        )
+        return _invalid("'outputType' must be 'FourSeverityLevels' or 'EightSeverityLevels'.")
     blocklist_names = body.get("blocklistNames", [])
     if not isinstance(blocklist_names, list) or not all(isinstance(item, str) for item in blocklist_names):
-        return errors.content_safety_error(400, "InvalidRequestBody", "'blocklistNames' must be a list of strings.")
+        return _invalid("'blocklistNames' must be a list of strings.")
     selected: list[Blocklist] = []
     for name in blocklist_names:
         blocklist = state.blocklists.find(name)
@@ -113,7 +105,7 @@ async def analyze(request: Request) -> Response:
         selected.append(blocklist)
     halt_on_blocklist_hit = body.get("haltOnBlocklistHit", False)
     if not isinstance(halt_on_blocklist_hit, bool):
-        return errors.content_safety_error(400, "InvalidRequestBody", "'haltOnBlocklistHit' must be a boolean.")
+        return _invalid("'haltOnBlocklistHit' must be a boolean.")
 
     state.safety_stats.record_analyze()
     matches = match_blocklists(text, selected)
@@ -139,10 +131,9 @@ async def analyze(request: Request) -> Response:
     return JSONResponse(content={"blocklistsMatch": blocklists_match, "categoriesAnalysis": categories_analysis})
 
 
-@router.post("/text:shieldPrompt", response_model=None)
+@router.post("/text:shieldPrompt")
 async def shield_prompt(request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+    if (gate := await _gates(request)) is not None:
         return gate
     body = await _json_body(request)
     if isinstance(body, JSONResponse):
@@ -151,13 +142,11 @@ async def shield_prompt(request: Request) -> Response:
     user_prompt = body.get("userPrompt")
     documents = body.get("documents", [])
     if user_prompt is not None and not isinstance(user_prompt, str):
-        return errors.content_safety_error(400, "InvalidRequestBody", "'userPrompt' must be a string.")
+        return _invalid("'userPrompt' must be a string.")
     if not isinstance(documents, list) or not all(isinstance(item, str) for item in documents):
-        return errors.content_safety_error(400, "InvalidRequestBody", "'documents' must be a list of strings.")
+        return _invalid("'documents' must be a list of strings.")
     if user_prompt is None and not documents:
-        return errors.content_safety_error(
-            400, "InvalidRequestBody", "Provide 'userPrompt' and/or 'documents' to analyze."
-        )
+        return _invalid("Provide 'userPrompt' and/or 'documents' to analyze.")
     prompt_attack = detect_jailbreak(user_prompt, state.config) if user_prompt is not None else False
     documents_analysis = [{"attackDetected": detect_jailbreak(document, state.config)} for document in documents]
     state.safety_stats.record_shield(prompt_attack or any(item["attackDetected"] for item in documents_analysis))
@@ -167,17 +156,16 @@ async def shield_prompt(request: Request) -> Response:
     return JSONResponse(content=payload)
 
 
-@router.post("/text:detectProtectedMaterial", response_model=None)
+@router.post("/text:detectProtectedMaterial")
 async def detect_protected_material(request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+    if (gate := await _gates(request)) is not None:
         return gate
     body = await _json_body(request)
     if isinstance(body, JSONResponse):
         return body
     text = body.get("text")
     if not isinstance(text, str) or text == "":
-        return errors.content_safety_error(400, "InvalidRequestBody", "'text' is required and must be a string.")
+        return _invalid("'text' is required and must be a string.")
     state = _state(request)
     detected = state.config.simulation_triggers and PROTECTED_MATERIAL_TRIGGER in text.lower()
     return JSONResponse(content={"protectedMaterialAnalysis": {"detected": detected}})
@@ -250,10 +238,10 @@ def _item_draft(item_raw: Any) -> ItemDraft | JSONResponse:
     return ItemDraft(text=text, is_regex=is_regex, description=description, item_id=item_id)
 
 
-@router.post("/text/blocklists/{name}:addOrUpdateBlocklistItems", response_model=None)
-async def add_or_update_blocklist_items(name: str, request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+@router.post("/text/blocklists/{name}:addOrUpdateBlocklistItems")
+async def add_or_update_blocklist_items(request: Request) -> Response:
+    name = request.path_params["name"]
+    if (gate := await _gates(request)) is not None:
         return gate
     store = _state(request).blocklists
     if store.find(name) is None:
@@ -277,10 +265,10 @@ async def add_or_update_blocklist_items(name: str, request: Request) -> Response
     return JSONResponse(content={"blocklistItems": [_item_payload(item) for item, _created in stored]})
 
 
-@router.post("/text/blocklists/{name}:removeBlocklistItems", response_model=None)
-async def remove_blocklist_items(name: str, request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+@router.post("/text/blocklists/{name}:removeBlocklistItems")
+async def remove_blocklist_items(request: Request) -> Response:
+    name = request.path_params["name"]
+    if (gate := await _gates(request)) is not None:
         return gate
     store = _state(request).blocklists
     if store.find(name) is None:
@@ -295,10 +283,10 @@ async def remove_blocklist_items(name: str, request: Request) -> Response:
     return Response(status_code=204)
 
 
-@router.get("/text/blocklists/{name}/blocklistItems", response_model=None)
-async def list_blocklist_items(name: str, request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+@router.get("/text/blocklists/{name}/blocklistItems")
+async def list_blocklist_items(request: Request) -> Response:
+    name = request.path_params["name"]
+    if (gate := await _gates(request)) is not None:
         return gate
     try:
         blocklist = _state(request).blocklists.get(name)
@@ -307,19 +295,18 @@ async def list_blocklist_items(name: str, request: Request) -> Response:
     return JSONResponse(content={"value": [_item_payload(item) for item in blocklist.items]})
 
 
-@router.get("/text/blocklists", response_model=None)
+@router.get("/text/blocklists")
 async def list_blocklists(request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+    if (gate := await _gates(request)) is not None:
         return gate
     store = _state(request).blocklists
     return JSONResponse(content={"value": [_blocklist_summary(blocklist) for blocklist in store.all()]})
 
 
-@router.get("/text/blocklists/{name}", response_model=None)
-async def get_blocklist(name: str, request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+@router.get("/text/blocklists/{name}")
+async def get_blocklist(request: Request) -> Response:
+    name = request.path_params["name"]
+    if (gate := await _gates(request)) is not None:
         return gate
     try:
         blocklist = _state(request).blocklists.get(name)
@@ -328,10 +315,10 @@ async def get_blocklist(name: str, request: Request) -> Response:
     return JSONResponse(content=_blocklist_summary(blocklist))
 
 
-@router.patch("/text/blocklists/{name}", response_model=None)
-async def create_or_update_blocklist(name: str, request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+@router.patch("/text/blocklists/{name}")
+async def create_or_update_blocklist(request: Request) -> Response:
+    name = request.path_params["name"]
+    if (gate := await _gates(request)) is not None:
         return gate
     body = await _json_body(request)
     if isinstance(body, JSONResponse):
@@ -346,10 +333,10 @@ async def create_or_update_blocklist(name: str, request: Request) -> Response:
     return JSONResponse(status_code=201 if created else 200, content=_blocklist_summary(blocklist))
 
 
-@router.delete("/text/blocklists/{name}", response_model=None)
-async def delete_blocklist(name: str, request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+@router.delete("/text/blocklists/{name}")
+async def delete_blocklist(request: Request) -> Response:
+    name = request.path_params["name"]
+    if (gate := await _gates(request)) is not None:
         return gate
     try:
         _state(request).blocklists.delete(name)

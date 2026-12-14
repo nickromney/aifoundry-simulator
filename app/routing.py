@@ -1,0 +1,50 @@
+"""The route list each route module builds, for app/main.py to serve on Starlette.
+
+A module declares its routes with the decorators below, in the order they are
+to be matched, and ``create_app`` adds each list to the app in turn. Handlers
+take the request and read path parameters from ``request.path_params``.
+
+A route answers only the methods it names. Starlette adds HEAD to every GET
+route; the simulator never answered HEAD on its API, so it is taken off again.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
+
+Endpoint = Callable[[Request], Awaitable[Response]]
+
+
+class RouteTable:
+    def __init__(self, prefix: str = "") -> None:
+        self.prefix = prefix
+        self.routes: list[Route] = []
+
+    def route(self, method: str, path: str, *, name: str | None = None) -> Callable[[Endpoint], Endpoint]:
+        def register(endpoint: Endpoint) -> Endpoint:
+            route = Route(self.prefix + path, endpoint, methods=[method], name=name)
+            assert route.methods is not None, "Route sets methods when it is given them"
+            route.methods.discard("HEAD")
+            self.routes.append(route)
+            return endpoint
+
+        return register
+
+    def get(self, path: str) -> Callable[[Endpoint], Endpoint]:
+        return self.route("GET", path)
+
+    def post(self, path: str) -> Callable[[Endpoint], Endpoint]:
+        return self.route("POST", path)
+
+    def put(self, path: str) -> Callable[[Endpoint], Endpoint]:
+        return self.route("PUT", path)
+
+    def patch(self, path: str) -> Callable[[Endpoint], Endpoint]:
+        return self.route("PATCH", path)
+
+    def delete(self, path: str) -> Callable[[Endpoint], Endpoint]:
+        return self.route("DELETE", path)

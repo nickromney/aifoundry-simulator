@@ -22,16 +22,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-from fastapi.testclient import TestClient
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+from starlette.testclient import TestClient
 
 from app import errors
 from app.main import ProjectEndpointAlias
 from app.responses import _validate_responses_body, response_input_entries
 from scripts import live_fixture
 from scripts.live_fixture import KEPT_HEADERS, clean
-from tests.conftest import ADMIN_HEADERS, API_HEADERS, base_config, reasoning_config
+from tests.conftest import ADMIN_HEADERS, API_HEADERS, base_config, reasoning_config, sse_data_events
 
 LIVE: dict[str, Any] = json.loads((Path(__file__).parent / "fixtures" / "live_responses.json").read_text())
 
@@ -412,7 +414,7 @@ def test_the_listed_gaps_are_real(client):
     for name in COMPARED + STREAMED:
         answer = ask(client, name)
         if name in STREAMED:
-            ours |= fields([json.loads(line[6:]) for line in answer.text.splitlines() if line.startswith("data: {")])
+            ours |= fields(sse_data_events(answer))
         else:
             ours |= fields(answer.json())
     assert {gap for gap in NOT_SIMULATED if not without(recorded, {gap}) < recorded} == set(), "never recorded"
@@ -620,12 +622,11 @@ def test_only_the_recorded_project_errors_are_mapped(client):
 
 @pytest.mark.contract("V1-PROJECT-ENDPOINT")
 def test_the_alias_marks_project_requests_before_dropping_the_prefix():
-    app = FastAPI()
-    app.add_middleware(ProjectEndpointAlias)
+    async def echo(request: Request) -> Response:
+        return JSONResponse({"path": request.url.path, "project": errors.from_project(request)})
 
-    @app.get("/{path:path}")
-    async def echo(path: str, request: Request) -> dict[str, Any]:
-        return {"path": request.url.path, "project": errors.from_project(request)}
+    app = Starlette(routes=[Route("/{path:path}", echo)])
+    app.add_middleware(ProjectEndpointAlias)
 
     client = TestClient(app)
     assert client.get("/api/projects/p/openai/v1/responses").json() == {"path": "/openai/v1/responses", "project": True}

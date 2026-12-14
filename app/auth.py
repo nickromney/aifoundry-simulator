@@ -24,17 +24,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
-from fastapi import Request
 from jwt.algorithms import RSAAlgorithm
+from starlette.requests import Request
 
+from app import http_client
 from app.config import SURFACE_ROLES, EntraSettings, FoundryConfig, TrustedIssuer
 
 logger = logging.getLogger(__name__)
@@ -80,22 +81,22 @@ class JwksUnavailableError(Exception):
 class JwksCache:
     """Per-app cache of issuer verification keys.
 
-    JWKS documents are fetched over HTTP with a TTL. ``transport`` lets tests
-    swap in ``httpx.MockTransport`` without network access.
+    JWKS documents are fetched over HTTP with a TTL. ``send`` lets tests
+    answer the fetch without network access.
     """
 
-    transport: httpx.AsyncBaseTransport | None = None
+    send: Callable[..., http_client.HttpResponse] = http_client.send
     _jwks: dict[str, tuple[float, dict[str, Any]]] = field(default_factory=dict)
     _pem: dict[str, Any] = field(default_factory=dict)
     _locks: dict[str, asyncio.Lock] = field(default_factory=dict)
 
     async def _fetch(self, uri: str) -> dict[str, Any]:
         try:
-            async with httpx.AsyncClient(transport=self.transport, timeout=JWKS_FETCH_TIMEOUT_SECONDS) as client:
-                response = await client.get(uri)
-            response.raise_for_status()
+            response = await asyncio.to_thread(self.send, "GET", uri, timeout=JWKS_FETCH_TIMEOUT_SECONDS)
+            if not response.is_success:
+                raise http_client.TransportError(f"status {response.status_code}")
             document = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
+        except (http_client.TransportError, ValueError) as exc:
             raise JwksUnavailableError(f"cannot fetch JWKS from {uri}: {exc}") from exc
         if not isinstance(document, dict) or not isinstance(document.get("keys"), list):
             raise JwksUnavailableError(f"JWKS from {uri} has no 'keys' list")

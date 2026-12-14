@@ -9,14 +9,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
-from fastapi.routing import APIRoute
-from fastapi.testclient import TestClient
+from starlette.applications import Starlette
+from starlette.routing import Mount, Route
+from starlette.testclient import TestClient
 
 import app
 from app import engine
 from app.content_safety import SafetyStats
-from app.main import create_app
+from app.main import create_app, openapi_document, serve_openapi
 from app.semantic_cache import SemanticCache
 
 API_KEY = "local-foundry-key-alpha"
@@ -129,6 +129,14 @@ def chat_body(prompt: str, **extra: Any) -> dict[str, Any]:
     return {"messages": [{"role": "user", "content": prompt}], **extra}
 
 
+def chat(client, prompt="hello", path=CHAT_PATH, **extra):
+    return client.post(path, headers=API_HEADERS, json=chat_body(prompt, **extra))
+
+
+def sse_data_events(response) -> list[dict]:
+    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
+
+
 # Generation guard: the engine, the semantic cache and the safety counters are
 # steps of app.generation.generate. Any test whose request reaches one of them
 # from app code with no ``generate`` call on the stack fails, so a route that
@@ -199,14 +207,14 @@ def _generation_steps_run_inside_generate(monkeypatch):
     assert not violations, violations
 
 
-# Route ownership gate: every FastAPI route the app serves must get a
+# Route ownership gate: every route the app serves must get a
 # non-error answer in some test that carries a ``contract`` marker. A new wire
 # surface therefore fails the full suite until a contract test exercises it.
 # The gate does not check which contract id that test carries, or what it
 # asserts: tests/test_contract_matrix.py ties ids to tests, and review ties
-# the test to the route. Mounted apps, websockets and plain Starlette routes
-# are outside it; of those the app serves only FastAPI's /openapi.json, which
-# has its own contract (FDY-OPENAPI). Checked only when
+# the test to the route. Mounted apps (the console's static files), websockets
+# and the schema route /openapi.json are outside it; /openapi.json has its own
+# contract (FDY-OPENAPI). Checked only when
 # every test file was collected, nothing was deselected, and the run passed.
 
 # Routes whose only possible answer is an error, with the reason.
@@ -227,10 +235,10 @@ def _template(path: str) -> str:
     return re.sub(r"\{(\w+):\w+\}", r"{\1}", path)
 
 
-def requested_template(route: APIRoute, request_path: str) -> str:
-    """The full template a request matched: the include prefix it arrived under, then the route's own path.
+def requested_template(route: Route, request_path: str) -> str:
+    """The full template a request matched: the mount prefix it arrived under, then the route's own path.
 
-    A route inside ``include_router(prefix=...)`` only knows its own path, so
+    A route inside ``Mount(prefix, routes=...)`` only knows its own path, so
     the prefix is whatever precedes the part of the URL the route matched.
     """
     starts = [0] + [index for index, character in enumerate(request_path) if character == "/"]
@@ -240,7 +248,7 @@ def requested_template(route: APIRoute, request_path: str) -> str:
 
 def record_route_hits(monkeypatch) -> None:
     """Until ``monkeypatch`` is undone, note each route a request reaches and whether it answered without an error."""
-    original = APIRoute.handle
+    original = Route.handle
 
     async def handle(self, scope, receive, send):
         key = (scope["method"], requested_template(self, scope["path"]))
@@ -253,7 +261,7 @@ def record_route_hits(monkeypatch) -> None:
 
         await original(self, scope, receive, recording_send)
 
-    monkeypatch.setattr(APIRoute, "handle", handle)
+    monkeypatch.setattr(Route, "handle", handle)
 
 
 @pytest.fixture(autouse=True)
@@ -262,23 +270,21 @@ def _record_routes_hit_by_contract_tests(request, monkeypatch):
         record_route_hits(monkeypatch)
 
 
-def _api_routes(routes, prefix: str = "") -> Iterator[tuple[APIRoute, str]]:
-    """Every APIRoute with its full path template, including those inside included routers."""
+def _api_routes(routes, prefix: str = "") -> Iterator[tuple[Route, str]]:
+    """Every Route but the schema route, with its full path template, including those inside mounts."""
     for route in routes:
-        if isinstance(route, APIRoute):
-            yield route, prefix + _template(route.path)
-            continue
-        nested = getattr(getattr(route, "original_router", route), "routes", None)
-        if nested:
-            included_under = getattr(getattr(route, "include_context", None), "prefix", "") or ""
-            yield from _api_routes(nested, prefix + included_under)
+        if isinstance(route, Route):
+            if route.endpoint is not serve_openapi:
+                yield route, prefix + _template(route.path)
+        elif isinstance(route, Mount):
+            yield from _api_routes(route.routes, prefix + route.path)
 
 
-def served_routes(application: FastAPI) -> set[tuple[str, str]]:
-    """(method, path template) for every FastAPI route: the schema, plus routes hidden from it."""
+def served_routes(application: Starlette) -> set[tuple[str, str]]:
+    """(method, path template) for every route: the schema, plus routes hidden from it."""
     served = {
         (method.upper(), path)
-        for path, operations in application.openapi()["paths"].items()
+        for path, operations in openapi_document(application)["paths"].items()
         for method in operations
         if method.upper() in METHODS
     }
@@ -287,7 +293,7 @@ def served_routes(application: FastAPI) -> set[tuple[str, str]]:
     return served
 
 
-def unowned_routes(application: FastAPI | None = None) -> list[str]:
+def unowned_routes(application: Starlette | None = None) -> list[str]:
     served = served_routes(application or create_app(EXAMPLE_CONFIG))
     problems = [f"{method} {path} (never requested)" for method, path in served - _ROUTES_HIT]
     problems += [

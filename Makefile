@@ -15,7 +15,7 @@ BENCHMARK_ENTRIES ?= 128
 
 # `make help` is generated from the ## comments, under the ##@ headings. Keep targets
 # sorted within each heading, and the verification skill last: its targets are in the include.
-.PHONY: benchmark build compose-config diagrams down fmt golden-check help hooks lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc restart smoke smoke-cache smoke-foundry smoke-safety test up up-keyless
+.PHONY: benchmark build compose-config diagrams down fmt golden-check help hooks lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc restart scan smoke smoke-cache smoke-foundry smoke-safety test up up-keyless
 
 ##@ Stack lifecycle
 
@@ -30,6 +30,10 @@ logs: ## Follow simulator logs
 
 restart: ## Recreate the simulator container
 	$(COMPOSE) up --detach --force-recreate
+
+scan: ## Build the image and scan it with Trivy; fails on a fixable HIGH or CRITICAL finding
+	$(COMPOSE) build --pull
+	./scripts/scan_image.sh aifoundry-simulator:latest
 
 up: ## Build and start the simulator on FOUNDRY_PORT (default 8020)
 	$(COMPOSE) up --build --detach --wait
@@ -85,7 +89,8 @@ hooks: ## Install lefthook git hooks
 
 lint: lint-check lint-shell lint-yaml ## Run every lint gate
 
-lint-check: ## ruff format --check, ruff check and ty check
+lint-check: ## uv.lock is current, ruff format --check, ruff check and ty check
+	uv lock --check
 	$(UV_RUN) --extra dev ruff format --check .
 	$(UV_RUN) --extra dev ruff check .
 	$(UV_RUN) --extra dev ty check app tests scripts
@@ -109,17 +114,17 @@ local-ci: ## gitleaks, lint, test, compose-config, provider-check, verify-test (
 
 mutation: ## Mutation-test one module (MODULE=app.tools)
 	@[ -n "$(MODULE)" ] || { echo "MODULE is required, e.g. make mutation MODULE=app.tools"; exit 1; }
-	$(UV_RUN) --extra dev python scripts/mutation_test.py --module $(MODULE) --no-fail
+	$(UV_RUN) --extra dev --extra mutation python scripts/mutation_test.py --module $(MODULE) --no-fail
 
 mutation-clean: ## Delete mutation-testing output
 	rm -rf mutants .run/mutation
 
 mutation-gate: ## Mutation-test the curated modules; fail if a mutant survives
-	$(UV_RUN) --extra dev python scripts/mutation_test.py
+	$(UV_RUN) --extra dev --extra mutation python scripts/mutation_test.py
 
 mutation-show: ## Show one mutant (MUTANT=app.tools.x_served_tier__mutmut_1)
 	@[ -n "$(MUTANT)" ] || { echo "MUTANT is required, e.g. make mutation-show MUTANT=app.tools.x_served_tier__mutmut_1"; exit 1; }
-	$(UV_RUN) --extra dev mutmut show $(MUTANT)
+	$(UV_RUN) --extra dev --extra mutation mutmut show $(MUTANT)
 
 prereqs: ## Check that the tools you need are installed
 	@./scripts/prereqs.sh

@@ -233,7 +233,7 @@ def test_cli_inspect_with_zero_deployments(tmp_path, monkeypatch):
     import io
     from contextlib import redirect_stdout
 
-    from fastapi.testclient import TestClient
+    from starlette.testclient import TestClient
 
     import app.cli as cli
     from app.main import create_app

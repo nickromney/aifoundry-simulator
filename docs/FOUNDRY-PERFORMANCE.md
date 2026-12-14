@@ -160,7 +160,7 @@ back through the thread pool.
 
 A health check costs about as much as an unfiltered chat completion, so
 most of each request is spent in uvicorn's HTTP parser, the event loop and
-FastAPI routing. `httptools` and `uvloop` are therefore runtime
+Starlette routing. `httptools` and `uvloop` are therefore runtime
 dependencies: uvicorn selects both automatically when they import, and
 `tests/test_transport.py` fails if it stops doing so. In the same runs they
 brought an unfiltered chat completion from 165–190 µs to 94–111 µs and

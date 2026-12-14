@@ -11,9 +11,9 @@ reported as NOT SCORED and fails the run: on macOS a share of mutmut's forked
 children can die before reporting, and dropping those would turn a
 half-measured module into a flattering score.
 
-    uv run --extra dev python scripts/mutation_test.py            # the curated list, fail on survivors
-    uv run --extra dev python scripts/mutation_test.py --no-fail  # measure a baseline
-    uv run --extra dev python scripts/mutation_test.py --module app.tools
+    uv run --extra dev --extra mutation python scripts/mutation_test.py            # the curated list, fail on survivors
+    uv run --extra dev --extra mutation python scripts/mutation_test.py --no-fail  # measure a baseline
+    uv run --extra dev --extra mutation python scripts/mutation_test.py --module app.tools
 """
 
 from __future__ import annotations

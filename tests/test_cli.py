@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+from email.message import Message
 
-import httpx
 import pytest
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 
 import app.cli as cli
+from app import http_client
 from app.main import create_app
 
 
@@ -20,7 +21,7 @@ def cli_runner(tmp_path, monkeypatch):
     application = create_app(config_path)
 
     def fake_client(args) -> TestClient:
-        # TestClient has the httpx.Client interface, wired to the app
+        # TestClient takes the calls the CLI's own client takes, wired to the app
         # in-process, so the CLI makes the same calls it makes against a real
         # simulator. (With httpx2 installed, as the openai dev dependency
         # brings, Starlette builds TestClient on httpx2 rather than httpx.)
@@ -115,14 +116,12 @@ def test_cli_inspect_is_read_only_and_reports_partial_failure(cli_runner):
 
 @pytest.mark.contract("CLI-CLIENT")
 def test_cli_inspect_preserves_transport_and_non_json_failures(monkeypatch, capsys):
-    def respond(request):
-        if request.url.path == "/foundry/health":
-            raise httpx.ConnectError("secret-url", request=request)
-        return httpx.Response(503, text="unavailable")
+    def respond(method, url, **kwargs):
+        if url == "http://localhost/foundry/health":
+            raise http_client.TransportError("secret-url")
+        return http_client.HttpResponse(503, Message(), b"unavailable")
 
-    monkeypatch.setattr(
-        cli, "_client", lambda args: httpx.Client(base_url=args.base_url, transport=httpx.MockTransport(respond))
-    )
+    monkeypatch.setattr(http_client, "send", respond)
     assert cli.main(["--base-url", "http://localhost", "inspect"]) == 1
     output = capsys.readouterr().out
     payload = json.loads(output)

@@ -4,16 +4,17 @@ version = "0.1.0"
 description = "Config-driven Azure AI Foundry simulator for local Docker-first testing: model deployments, semantic cache, and content safety"
 requires-python = ">=3.13"
 dependencies = [
-    "fastapi>=0.115.0",
     "httptools>=0.6.4",
-    "httpx>=0.28.1",
     "pyjwt[crypto]>=2.10.1",
+    "starlette>=1.10.0",
     "uvicorn>=0.34.0",
     "uvloop>=0.21.0 ; sys_platform != 'win32'",
 ]
 
 [project.optional-dependencies]
 dev = [
+    # Starlette's TestClient, the smoke scripts and the tests are built on it; the app is not.
+    "httpx>=0.28.1",
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
     "coverage[toml]>=7.6.0",
@@ -23,6 +24,10 @@ dev = [
     "yamllint>=1.35.0",
     # Test-only: drives the simulator through the official client (tests/test_openai_sdk.py).
     "openai>=3.61.0",
+]
+# Kept out of dev: mutmut brings a terminal UI stack (textual, rich, libcst and more)
+# that the everyday lint and test run has no use for. The mutation targets add it.
+mutation = [
     "mutmut>=3.2.0",
 ]
 

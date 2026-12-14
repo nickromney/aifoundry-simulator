@@ -12,14 +12,18 @@ import re
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
-from starlette.responses import Response
+from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app import SERVICE_NAME, SERVICE_VERSION, errors
 from app.config import load_config
 from app.routes import content_safety_api, inference, language_api, management
+from app.routing import RouteTable
 from app.state import AppState
 
 CONSOLE_DIR = Path(__file__).resolve().parent / "console"
@@ -65,9 +69,47 @@ class _ConsoleFiles(StaticFiles):
         return response
 
 
-def create_app(config_path: str | Path | None = None) -> FastAPI:
+OPENAPI_INFO = {"title": "Azure AI Foundry Simulator", "version": SERVICE_VERSION}
+
+
+def openapi_document(application: Starlette) -> dict[str, Any]:
+    """The route list served at /openapi.json: every route's path, methods and path parameters.
+
+    It is read from the app's route table, so it lists what is served and nothing else.
+    Bodies and answers are not described: the handlers check requests themselves.
+    """
+    paths: dict[str, dict[str, Any]] = {}
+    for route in application.routes:
+        if not isinstance(route, Route) or not route.include_in_schema:
+            continue
+        operation: dict[str, Any] = {}
+        if route.param_convertors:
+            operation["parameters"] = [
+                {"name": name, "in": "path", "required": True, "schema": {"type": "string"}}
+                for name in route.param_convertors
+            ]
+        operation["responses"] = {
+            "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}}
+        }
+        for method in sorted(route.methods or ()):
+            paths.setdefault(route.path_format, {})[method.lower()] = operation
+    return {"openapi": "3.1.0", "info": dict(OPENAPI_INFO), "paths": paths}
+
+
+async def serve_openapi(request: Request) -> Response:
+    return JSONResponse(openapi_document(request.app))
+
+
+async def _http_error(request: Request, exc: Exception) -> Response:
+    """No route for the URL (404) or the method (405, with Allow): answered in JSON, as FastAPI did."""
+    assert isinstance(exc, HTTPException)
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+
+
+def create_app(config_path: str | Path | None = None) -> Starlette:
     config = load_config(config_path)
-    application = FastAPI(title="Azure AI Foundry Simulator", version=SERVICE_VERSION, docs_url=None, redoc_url=None)
+    application = Starlette(routes=[Route("/openapi.json", serve_openapi, include_in_schema=False, name="openapi")])
+    application.add_exception_handler(HTTPException, _http_error)
     application.state.foundry = AppState(config=config)
 
     def reset() -> AppState:
@@ -86,51 +128,60 @@ def create_app(config_path: str | Path | None = None) -> FastAPI:
     application.state.reset = reset
     application.add_middleware(ProjectEndpointAlias)
 
-    application.include_router(inference.azure_router)
-    application.include_router(inference.v1_router)
-    application.include_router(inference.models_router)
-    application.include_router(content_safety_api.router)
-    application.include_router(language_api.router)
-    application.include_router(management.router)
+    # Matched in this order: the first route whose path and method fit answers.
+    for table in (
+        inference.azure_router,
+        inference.v1_router,
+        inference.models_router,
+        content_safety_api.router,
+        language_api.router,
+        management.router,
+    ):
+        application.router.routes.extend(table.routes)
     # The operator console: static files, no build step, same origin as the
     # management API it reads. It holds no secret; the page asks for the admin key.
     application.mount("/foundry/console", _ConsoleFiles(directory=CONSOLE_DIR, html=True), name="console")
 
-    @application.get("/")
-    async def root_hint() -> dict[str, object]:
-        return {
-            "service": SERVICE_NAME,
-            "version": SERVICE_VERSION,
-            "resource": application.state.foundry.config.name,
-            "entrypoints": {
-                "azure_openai_chat": "/openai/deployments/{deployment}/chat/completions?api-version=2024-10-21",
-                "azure_openai_embeddings": "/openai/deployments/{deployment}/embeddings?api-version=2024-10-21",
-                "foundry_v1_chat": "/openai/v1/chat/completions",
-                "foundry_v1_embeddings": "/openai/v1/embeddings",
-                "foundry_v1_responses": "/openai/v1/responses",
-                "foundry_v1_response_retrieve": "/openai/v1/responses/{id}",
-                "foundry_v1_response_input_items": "/openai/v1/responses/{id}/input_items",
-                "foundry_v1_response_delete": "/openai/v1/responses/{id}",
-                "foundry_v1_models": "/openai/v1/models",
-                "foundry_project_v1": "/api/projects/{project}/openai/v1/...",
-                "content_safety_protected_material": (
-                    "/contentsafety/text:detectProtectedMaterial?api-version=2024-09-01"
-                ),
-                "model_inference_chat": "/models/chat/completions?api-version=2025-04-01",
-                "model_inference_embeddings": "/models/embeddings?api-version=2025-04-01",
-                "content_safety_analyze": "/contentsafety/text:analyze?api-version=2024-09-01",
-                "content_safety_shield_prompt": "/contentsafety/text:shieldPrompt?api-version=2024-09-01",
-                "content_safety_blocklists": "/contentsafety/text/blocklists?api-version=2024-09-01",
-                "language_pii": "/language/:analyze-text?api-version=2026-05-01",
-                "health": "/foundry/health",
-                "console": "/foundry/console/",
-                "management_status": "/foundry/management/status",
-                "management_requests": "/foundry/management/requests",
-                "management_faults": "/foundry/management/faults",
-                "management_reset": "/foundry/management/reset",
-            },
-        }
+    top = RouteTable()
 
+    @top.get("/")
+    async def root_hint(request: Request) -> Response:
+        return JSONResponse(
+            {
+                "service": SERVICE_NAME,
+                "version": SERVICE_VERSION,
+                "resource": application.state.foundry.config.name,
+                "entrypoints": {
+                    "azure_openai_chat": "/openai/deployments/{deployment}/chat/completions?api-version=2024-10-21",
+                    "azure_openai_embeddings": "/openai/deployments/{deployment}/embeddings?api-version=2024-10-21",
+                    "foundry_v1_chat": "/openai/v1/chat/completions",
+                    "foundry_v1_embeddings": "/openai/v1/embeddings",
+                    "foundry_v1_responses": "/openai/v1/responses",
+                    "foundry_v1_response_retrieve": "/openai/v1/responses/{id}",
+                    "foundry_v1_response_input_items": "/openai/v1/responses/{id}/input_items",
+                    "foundry_v1_response_delete": "/openai/v1/responses/{id}",
+                    "foundry_v1_models": "/openai/v1/models",
+                    "foundry_project_v1": "/api/projects/{project}/openai/v1/...",
+                    "content_safety_protected_material": (
+                        "/contentsafety/text:detectProtectedMaterial?api-version=2024-09-01"
+                    ),
+                    "model_inference_chat": "/models/chat/completions?api-version=2025-04-01",
+                    "model_inference_embeddings": "/models/embeddings?api-version=2025-04-01",
+                    "content_safety_analyze": "/contentsafety/text:analyze?api-version=2024-09-01",
+                    "content_safety_shield_prompt": "/contentsafety/text:shieldPrompt?api-version=2024-09-01",
+                    "content_safety_blocklists": "/contentsafety/text/blocklists?api-version=2024-09-01",
+                    "language_pii": "/language/:analyze-text?api-version=2026-05-01",
+                    "health": "/foundry/health",
+                    "console": "/foundry/console/",
+                    "management_status": "/foundry/management/status",
+                    "management_requests": "/foundry/management/requests",
+                    "management_faults": "/foundry/management/faults",
+                    "management_reset": "/foundry/management/reset",
+                },
+            }
+        )
+
+    application.router.routes.extend(top.routes)
     return application
 
 

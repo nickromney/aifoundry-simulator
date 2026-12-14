@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request, Response
-from fastapi.responses import JSONResponse
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 from app import errors
 from app.auth import authorize
@@ -30,9 +30,10 @@ from app.pii import (
     entity_payloads,
     redact,
 )
+from app.routing import RouteTable
 from app.state import AppState
 
-router = APIRouter(prefix="/language")
+router = RouteTable(prefix="/language")
 
 LANGUAGE_API_VERSIONS = frozenset({"2026-05-01", "2025-11-15-preview"})
 # Microsoft's Language data limits for synchronous preconfigured features.
@@ -113,10 +114,9 @@ def _document_error(document_id: str, message: str) -> dict[str, Any]:
     }
 
 
-@router.post("/:analyze-text", response_model=None)
+@router.post("/:analyze-text")
 async def analyze_text(request: Request) -> Response:
-    gate = await _gates(request)
-    if gate is not None:
+    if (gate := await _gates(request)) is not None:
         return gate
     try:
         body = await request.json()

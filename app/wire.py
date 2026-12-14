@@ -13,8 +13,8 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import Request, Response
-from fastapi.responses import JSONResponse
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 from app import engine, errors, tools
 from app.content_safety import FilterOutcome

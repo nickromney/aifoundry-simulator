@@ -10,8 +10,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import Request
-from fastapi.responses import JSONResponse
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 
 def openai_error(
@@ -230,11 +230,7 @@ def content_filter_error(content_filter_result: dict[str, Any], *, model_inferen
 
 def content_safety_error(status_code: int, code: str, message: str) -> JSONResponse:
     """Azure AI Content Safety error envelope."""
-    return JSONResponse(
-        status_code=status_code,
-        content={"error": {"code": code, "message": message}},
-        headers={"x-ms-error-code": code},
-    )
+    return azure_resource_error(status_code, code, message)
 
 
 def language_error(status_code: int, code: str, message: str, *, inner_code: str | None = None) -> JSONResponse:
@@ -317,6 +313,7 @@ def rate_limit_exceeded(admission: Any, *, surface: str | None = None, model: st
     """
     kind = "token" if admission.exceeded == "tokens" else "request"
     retry_after = admission.retry_after_seconds
+    retry = {"Retry-After": str(retry_after), "retry-after-ms": str(retry_after * 1000), **admission.headers()}
     if surface == "v1_chat":
         return JSONResponse(
             status_code=429,
@@ -328,11 +325,7 @@ def rate_limit_exceeded(admission: Any, *, surface: str | None = None, model: st
                     "code": "rate_limit_exceeded",
                 }
             },
-            headers={
-                "Retry-After": str(retry_after),
-                "retry-after-ms": str(retry_after * 1000),
-                **admission.headers(),
-            },
+            headers=retry,
         )
     if surface == "responses":
         return JSONResponse(
@@ -348,11 +341,7 @@ def rate_limit_exceeded(admission: Any, *, surface: str | None = None, model: st
                     "additionalInfo": {"rate_limit_source": "rapi"},
                 }
             },
-            headers={
-                "Retry-After": str(retry_after),
-                "retry-after-ms": str(retry_after * 1000),
-                **admission.headers(),
-            },
+            headers=retry,
         )
     return JSONResponse(
         status_code=429,
@@ -365,10 +354,5 @@ def rate_limit_exceeded(admission: Any, *, surface: str | None = None, model: st
                 ),
             }
         },
-        headers={
-            "x-ms-error-code": "429",
-            "Retry-After": str(retry_after),
-            "retry-after-ms": str(retry_after * 1000),
-            **admission.headers(),
-        },
+        headers={"x-ms-error-code": "429", **retry},
     )

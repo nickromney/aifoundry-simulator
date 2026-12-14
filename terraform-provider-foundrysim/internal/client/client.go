@@ -126,8 +126,8 @@ func (c *Client) do(ctx context.Context, method, path string, body Object) (Obje
 }
 
 // detail pulls the human-readable message out of an error body. The
-// management API sends {"error": {"code", "message"}}; FastAPI's own errors
-// send "detail".
+// management API sends {"error": {"code", "message"}}; the app's 404 and 405
+// for an unknown path or method send "detail".
 func detail(raw []byte) string {
 	var body struct {
 		Error struct {

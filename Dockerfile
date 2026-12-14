@@ -1,19 +1,27 @@
 # syntax=docker/dockerfile:1.7
 ARG PYTHON_BUILD_IMAGE=dhi.io/python:3.13-debian13-dev
 ARG PYTHON_RUNTIME_IMAGE=dhi.io/python:3.13-debian13
+# uv is pinned by digest: it runs with the build's network access and writes the
+# environment that ships. The Python images stay on tags so that a rebuild picks
+# up Docker's security rebuilds; `make scan` reports what a build contains.
+FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
+
 FROM ${PYTHON_BUILD_IMAGE} AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never
 
 WORKDIR /app
 
-COPY --from=ghcr.io/astral-sh/uv:0.11.28 /uv /usr/local/bin/uv
-
-COPY pyproject.toml uv.lock ./
-
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --no-install-project
+# --locked fails the build when uv.lock does not match pyproject.toml, where
+# --frozen would install from a stale lock without saying so.
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,target=/root/.cache/uv \
+    --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
+    --mount=type=bind,source=uv.lock,target=uv.lock \
+    uv sync --locked --no-dev --no-install-project
 
 FROM ${PYTHON_RUNTIME_IMAGE}
 
@@ -36,5 +44,8 @@ COPY --chown=${APP_UID}:${APP_GID} examples/foundry.keyless.json ./examples/foun
 EXPOSE 8000
 
 USER ${APP_UID}:${APP_GID}
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=10 \
+    CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/foundry/health', timeout=2).close()"]
 
 CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
