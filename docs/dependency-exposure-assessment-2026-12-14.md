@@ -1,9 +1,9 @@
 # Dependency exposure assessment: 2026-12-14
 
 **Status: the Python lock has no known advisories and 11 fewer runtime
-packages. The Go provider has four reachable advisories in the Go 1.27.4
-standard library, fixed in Go 1.27.5, which this assessment records and does
-not apply.** It follows the
+packages. The Go provider had four reachable advisories; moving to Go 1.27.5
+cleared three, and one in `golang.org/x/net` waits for a release that is not
+yet seven days old.** It follows the
 [2026-12-07 assessment](dependency-exposure-assessment-2026-12-07.md) and, for
 the first time, covers the container image.
 
@@ -13,41 +13,46 @@ the first time, covers the container image.
 - Python: CPython 3.13.18, uv 0.13.7, pip-audit 2.10.1 against OSV on
   2026-12-14.
 - Go: govulncheck 1.11.0 against the Go vulnerability database as updated on
-  2026-12-11, with Go 1.27.4 for darwin/arm64.
+  2026-12-11, for darwin/arm64, with Go 1.27.4 before the update below and
+  1.27.5 after it.
 - Image: Trivy 0.76.2 on `aifoundry-simulator:latest`, built on 2026-12-14
   from `dhi.io/python:3.13-debian13` (Debian 13.8), through `make scan`.
-- No package version changed since the last assessment. Packages were only
-  removed, and two were moved between groups.
+- No Python package version changed since the last assessment. Packages were
+  only removed, and two were moved between groups.
 
 ## Findings
 
 | Target | Result |
 | --- | --- |
 | `uv.lock` | No known vulnerabilities |
-| `terraform-provider-foundrysim/go.mod` | 4 reachable, 2 imported and not called |
+| `terraform-provider-foundrysim/go.mod`, before | 4 reachable, 2 imported and not called |
+| `terraform-provider-foundrysim/go.mod`, after | 1 reachable, 1 imported and not called |
 | Image, Python packages | No findings |
 | Image, Debian packages | 85 findings, none with a fix available: 16 high, 42 medium, 21 low, 6 unrated |
 
 The four reachable Go findings:
 
-| Advisory | Package | Fixed in |
-| --- | --- | --- |
-| GO-2026-7052 | `net/http` (HTTP/2), `golang.org/x/net` 0.63.0 | Go 1.27.5, `x/net` 0.64.0 |
-| GO-2026-7051 | `net/http`, `golang.org/x/net` 0.63.0 | Go 1.27.5, `x/net` 0.64.0 |
-| GO-2026-7049 | `net/http` | Go 1.27.5 |
-| GO-2026-7038 | `encoding/json` | Go 1.27.5 |
+| Advisory | Package | Fixed in | Now |
+| --- | --- | --- | --- |
+| GO-2026-7052 | `net/http` (HTTP/2) and `golang.org/x/net` 0.63.0 | Go 1.27.5 and `x/net` 0.64.0 | Not called; still in `x/net` |
+| GO-2026-7051 | `net/http` and `golang.org/x/net` 0.63.0 | Go 1.27.5 and `x/net` 0.64.0 | Reachable in `x/net` (`idna`) |
+| GO-2026-7049 | `net/http` | Go 1.27.5 | Fixed |
+| GO-2026-7038 | `encoding/json` | Go 1.27.5 | Fixed |
 
-GO-2026-7039 (`mime/multipart`) and GO-2026-7037 (`net/http`) are in packages
-the provider imports, in code it does not call. Go 1.27.5 fixes both.
+GO-2026-7039 (`mime/multipart`) and GO-2026-7037 (`net/http`) were in packages
+the provider imports, in code it does not call. Go 1.27.5 fixed both.
 
 "Reachable" is govulncheck's call-graph result, not a demonstrated exploit.
 The paths run through the provider's HTTP client, which talks to the
 simulator's management API, and through the plugin server that Terraform
 starts locally.
 
-Go 1.27.5 was published on 2026-12-04, more than seven days ago, so it can be
-adopted now by raising the `go` line in `go.mod`. `golang.org/x/net` 0.64.0
-was published on 2026-12-08 and passes the seven-day rule on 2026-12-15.
+Go 1.27.5 was published on 2026-12-04, more than seven days ago, so the `go`
+line in `go.mod` now names it. `go vet` and the provider's tests pass on it.
+Two advisories have a second copy in `golang.org/x/net` 0.63.0, an indirect
+dependency. Its fix, 0.64.0, was published on 2026-12-08 at 21:49 UTC and
+passes the seven-day rule a day after this assessment, so it is left for the
+next update.
 
 `make scan` fails on a high or critical finding only when a fix exists, so the
 Debian findings pass it. They are in the base image, and a rebuild picks up
