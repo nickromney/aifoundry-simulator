@@ -146,6 +146,12 @@ Still open:
   APIM pairing contract depends on (strict xfail).
 - The oldest version each route takes. The simulator uses the first documented
   one; only an absent version and `1999-01-01` were tried.
-- The `/models` route's version errors.
+- The `/models` route's version errors, and whether it takes `2025-04-01`. Only
+  `2024-05-01-preview` was tried.
+- The 404 for a path no surface has, and the 405 for a wrong method. The
+  simulator reuses the 404s recorded for an unserved version and for a project's
+  missing embeddings route.
+- `redactionPolicies` and `excludePiiCategories` at Language `2025-11-01`, and
+  paging of a blocklist's items.
 - `usage.prompt_tokens` is still estimated from characters alone, so it is lower
   than live's for several messages, tools or a schema.

@@ -23,11 +23,23 @@ def _api_routes(application) -> list[Route]:
 
 
 def test_an_unknown_path_is_a_json_404(client):
-    for path in ("/nope", "/foundry/nope", "/openai/v1/nope", "/foundry/console/missing.js"):
+    for path in ("/foundry/nope", "/foundry/console/missing.js"):
         response = client.get(path, headers={**API_HEADERS, **ADMIN_HEADERS})
         assert response.status_code == 404, path
         assert response.headers["content-type"] == JSON, path
         assert response.content == b'{"detail":"Not Found"}', path
+
+
+def test_an_unknown_path_outside_the_simulators_own_is_an_azure_404(client):
+    for path in ("/nope", "/foundryx", "/openai/v1/nope", "/contentsafety/nope", "/aifoundry/openai/v1/models"):
+        response = client.get(path, headers=API_HEADERS)
+        assert response.status_code == 404, path
+        assert response.json() == {"error": {"code": "404", "message": "Resource not found"}}, path
+    for path in ("openai/v1/nope", "deployments", "openai/deployments/gpt-demo/chat/completions"):
+        response = client.get(f"/api/projects/demo/{path}", headers=API_HEADERS)
+        assert response.status_code == 404, path
+        assert response.headers["content-type"].startswith("application/problem+json"), path
+        assert response.json()["title"] == "Not Found", path
 
 
 def test_a_wrong_method_is_a_json_405_that_names_the_method_allowed(client):

@@ -24,8 +24,8 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   Responses retrieval, input-item listing, cancellation, and deletion, and
   `/openai/v1/conversations`
 - Azure AI Model Inference routes: `POST /models/chat/completions`,
-  `/models/embeddings` with the documented `2025-04-01` version (the legacy
-  `2024-05-01-preview` version is accepted too) and
+  `/models/embeddings` with `2024-05-01-preview`, the version a live resource
+  answered, or `2025-04-01`, which has not been tried live, and
   `extra-parameters` request-header handling (`error`/`drop`; unsupported
   pass-through is reported rather than silently ignored). Azure treats this
   surface as legacy: the `azure-ai-inference` SDK is retired and its
@@ -47,7 +47,7 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   1,024-character description, 64-character item id) on the data plane,
   with the violation error code adapted rather than Azure-verified
 - Azure AI Language PII entity recognition: `POST /language/:analyze-text`
-  (`2026-05-01`, `2025-11-15-preview`) with `piiCategories`,
+  (`2026-05-01`, `2025-11-15-preview`, `2025-11-01`) with `piiCategories`,
   `characterMask`/`entityMask`/`noMask` redaction policies, the 5-document
   and 5,120-character limits, and `Ocp-Apim-Subscription-Key` auth (see
   [PII.md](PII.md))

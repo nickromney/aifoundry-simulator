@@ -670,6 +670,7 @@ contracts:
     owner_tests:
       - tests/test_content_safety_service.py::test_blocklist_crud_lifecycle
       - tests/test_content_safety_service.py::test_blocklist_crud_guards
+      - tests/test_content_safety_service.py::test_blocklist_items_are_paged_and_read_one_at_a_time
     assertion_kind: http-json
 
   - id: CS-BLOCKLIST-VALIDATION
@@ -724,6 +725,7 @@ contracts:
     owner_tests:
       - tests/test_language_pii.py::test_pii_response_shape_offsets_and_same_length_redaction
       - tests/test_language_pii.py::test_pii_accepts_preview_version_and_documents_without_entities
+      - tests/test_language_pii.py::test_the_november_version_has_no_redaction_policies_or_exclusions
     assertion_kind: http-json
 
   - id: LANG-PII-DETECTORS

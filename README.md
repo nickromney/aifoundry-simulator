@@ -157,10 +157,15 @@ The complete supported/adapted/deferred boundary is kept in
 
 ## Surfaces
 
+An Azure URL keeps its path and query string here: replace
+`https://<resource>.services.ai.azure.com` (or `.openai.azure.com`,
+`.cognitiveservices.azure.com`) with `http://localhost:8020`. Only `/foundry/...`,
+`/openapi.json` and the index at `/` are the simulator's own.
+
 | Surface | Path | Notes |
 | --- | --- | --- |
 | Azure AI Language PII | `POST /language/:analyze-text?api-version=2026-05-01` | `PiiEntityRecognition` only; accepts `Ocp-Apim-Subscription-Key` |
-| Azure AI Model Inference | `POST /models/chat/completions`, `/embeddings` (+`?api-version=2025-04-01`) | legacy: Azure retired its SDK and points callers to `/openai/v1`. Text-only model serving; `extra-parameters` is an explicit request header |
+| Azure AI Model Inference | `POST /models/chat/completions`, `/embeddings` (+`?api-version=2024-05-01-preview`) | legacy: Azure retired its SDK and points callers to `/openai/v1`. Text-only model serving; `extra-parameters` is an explicit request header |
 | Azure OpenAI deployment-scoped | `POST /openai/deployments/{d}/chat/completions`, `/embeddings` (+`?api-version=`) | SSE streaming supported |
 | Content Safety | `POST /contentsafety/text:analyze`, `text:shieldPrompt`, `text:detectProtectedMaterial`; blocklist CRUD (+`?api-version=`) | 2024-09-01 shapes |
 | Deployment rate limits | `tokens_per_minute`, `requests_per_minute` on a deployment; `GET /foundry/management/rate-limits` | 429 with `Retry-After` and `x-ratelimit-*` headers; off unless set ([docs/RATE-LIMITS.md](docs/RATE-LIMITS.md)) |

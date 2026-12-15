@@ -68,7 +68,7 @@ def _model_inference_api_version_or_error(request: Request) -> JSONResponse | No
         return errors.azure_resource_error(
             400,
             "InvalidApiVersionParameter",
-            "The /models surface supports api-version=2025-04-01 or the legacy 2024-05-01-preview version.",
+            "The /models surface supports api-version=2024-05-01-preview or 2025-04-01.",
         )
     return None
 

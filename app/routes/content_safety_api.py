@@ -24,6 +24,7 @@ from app.content_safety import (
     match_blocklists,
     to_four_level,
 )
+from app.query import parse_limit
 from app.routing import RouteTable
 from app.state import AppState
 
@@ -33,6 +34,8 @@ router = RouteTable(prefix="/contentsafety")
 PROTECTED_MATERIAL_TRIGGER = "[simulate:protected-material]"
 
 MAX_TEXT_LENGTH = 10_000
+# The reference types the item list's paging options as int32.
+MAX_INT32 = 2**31 - 1
 
 
 def _state(request: Request) -> AppState:
@@ -193,6 +196,8 @@ def _blocklist_error(exc: BlocklistError) -> JSONResponse:
     reason, name, detail = exc.reason, exc.name, exc.detail
     if reason == blocklists.NOT_FOUND:
         return errors.content_safety_error(404, "NotFound", f"Blocklist '{name}' was not found.")
+    if reason == blocklists.ITEM_NOT_FOUND:
+        return errors.content_safety_error(404, "NotFound", f"Blocklist item '{name}' was not found.")
     if reason == blocklists.IN_USE:
         return errors.content_safety_error(
             409,
@@ -279,8 +284,25 @@ async def remove_blocklist_items(request: Request) -> Response:
     return Response(status_code=204)
 
 
+def _paging(request: Request) -> dict[str, int] | JSONResponse:
+    """``top``, ``skip`` and ``maxpagesize``, those the caller sent."""
+    found: dict[str, int] = {}
+    for option, minimum in (("top", 0), ("skip", 0), ("maxpagesize", 1)):
+        raw = request.query_params.get(option)
+        if raw is None:
+            continue
+        value = parse_limit(raw, MAX_INT32, minimum=minimum)
+        if value is None:
+            return errors.content_safety_error(
+                400, "InvalidRequestParameter", f"'{option}' must be a whole number from {minimum} to {MAX_INT32}."
+            )
+        found[option] = value
+    return found
+
+
 @router.get("/text/blocklists/{name}/blocklistItems")
 async def list_blocklist_items(request: Request) -> Response:
+    """The items after ``skip``, ``top`` of them in all, with a ``nextLink`` when ``maxpagesize`` splits them."""
     name = request.path_params["name"]
     if (gate := await _gates(request)) is not None:
         return gate
@@ -288,7 +310,30 @@ async def list_blocklist_items(request: Request) -> Response:
         blocklist = _state(request).blocklists.get(name)
     except BlocklistError as exc:
         return _blocklist_error(exc)
-    return JSONResponse(content={"value": [_item_payload(item) for item in blocklist.items]})
+    paging = _paging(request)
+    if isinstance(paging, JSONResponse):
+        return paging
+    skip = paging.get("skip", 0)
+    wanted = blocklist.items[skip:][: paging.get("top")]
+    page = wanted[: paging.get("maxpagesize")]
+    content: dict[str, Any] = {"value": [_item_payload(item) for item in page]}
+    if len(page) < len(wanted):
+        onward = {"skip": skip + len(page)}
+        if "top" in paging:
+            onward["top"] = paging["top"] - len(page)
+        content["nextLink"] = str(request.url.include_query_params(**onward))
+    return JSONResponse(content=content)
+
+
+@router.get("/text/blocklists/{name}/blocklistItems/{item_id}")
+async def get_blocklist_item(request: Request) -> Response:
+    if (gate := await _gates(request)) is not None:
+        return gate
+    try:
+        item = _state(request).blocklists.get_item(request.path_params["name"], request.path_params["item_id"])
+    except BlocklistError as exc:
+        return _blocklist_error(exc)
+    return JSONResponse(content=_item_payload(item))
 
 
 @router.get("/text/blocklists")

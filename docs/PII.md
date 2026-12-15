@@ -69,7 +69,7 @@ with only entity characters replaced by `*`, so it is still valid JSON:
 | Part | Accepted |
 | --- | --- |
 | Path | `POST /language/:analyze-text` |
-| `api-version` | `2026-05-01` or `2025-11-15-preview`; missing → 400 `MissingApiVersionParameter` (the simulator's own; not recorded), other values → 400 `InvalidApiVersionParameter` |
+| `api-version` | `2026-05-01`, `2025-11-15-preview` or `2025-11-01`; missing → 400 `MissingApiVersionParameter` (the simulator's own; not recorded), other values → 400 `InvalidApiVersionParameter` |
 | Auth | `Ocp-Apim-Subscription-Key`, `api-key` or `Authorization: Bearer`, checked against `auth.api_keys`; failure → 401 |
 | `kind` | `PiiEntityRecognition` only; other kinds → 400 |
 | `parameters.modelVersion` | `latest` (default) or `2026-05-01` |
@@ -91,6 +91,11 @@ Redaction policies:
   small fixed set of reserved values (documentation domains and address ranges,
   test card numbers). The entity's text picks one, so the same value is always
   replaced the same way; Azure picks at random.
+
+`redactionPolicies` and `excludePiiCategories` are not in Microsoft's
+[2025-11-01 reference](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2025-11-01).
+With that version each is a 400 here, so that a caller is not given a different
+redaction from the one it asked for. What Azure does with them was not recorded.
 
 ## Detection
 

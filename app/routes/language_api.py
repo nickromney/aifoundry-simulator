@@ -36,7 +36,10 @@ from app.state import AppState
 
 router = RouteTable(prefix="/language")
 
-LANGUAGE_API_VERSIONS = frozenset({"2026-05-01", "2025-11-15-preview"})
+LANGUAGE_API_VERSIONS = frozenset({"2026-05-01", "2025-11-15-preview", "2025-11-01"})
+# Not in the 2025-11-01 reference. What live does with one there is not recorded; it is refused here because
+# ignoring it would redact something other than what the caller asked for.
+LATER_OPTIONS = {"2025-11-01": ("redactionPolicies", "excludePiiCategories")}
 # Microsoft's Language data limits for synchronous preconfigured features.
 MAX_DOCUMENT_TEXT_ELEMENTS = 5_120
 MAX_DOCUMENTS = 5
@@ -135,6 +138,10 @@ async def analyze_text(request: Request) -> Response:
     parameters = body.get("parameters", {})
     if not isinstance(parameters, dict):
         return _invalid("'parameters' must be an object.")
+    version = request.query_params["api-version"]
+    for option in LATER_OPTIONS.get(version, ()):
+        if parameters.get(option) is not None:
+            return _invalid(f"'{option}' is not part of api-version {version}. Use 2026-05-01.")
     model_version = parameters.get("modelVersion", "latest")
     if model_version not in ("latest", MODEL_VERSION):
         return _invalid(f"Unsupported modelVersion '{model_version}'. Use 'latest' or '{MODEL_VERSION}'.")

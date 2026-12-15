@@ -210,6 +210,44 @@ def test_blocklist_crud_lifecycle(client):
     assert deleted.status_code == 204
 
 
+@pytest.mark.contract("CS-BLOCKLIST-CRUD")
+def test_blocklist_items_are_paged_and_read_one_at_a_time(client):
+    base = "/contentsafety/text/blocklists/paged"
+    assert client.patch(f"{base}?{CS_VERSION}", headers=API_HEADERS, json={}).status_code == 201
+    drafts = [{"blocklistItemId": f"i{n}", "text": f"t{n}"} for n in range(5)]
+    added = client.post(
+        f"{base}:addOrUpdateBlocklistItems?{CS_VERSION}", headers=API_HEADERS, json={"blocklistItems": drafts}
+    )
+    assert added.status_code == 200
+
+    def pages(query: str) -> list[list[str]]:
+        url, found = f"{base}/blocklistItems?{CS_VERSION}{query}", []
+        while url:
+            answered = client.get(url, headers=API_HEADERS).json()
+            found.append([item["blocklistItemId"] for item in answered["value"]])
+            url = answered.get("nextLink")
+        return found
+
+    assert pages("") == [["i0", "i1", "i2", "i3", "i4"]]
+    assert pages("&maxpagesize=2") == [["i0", "i1"], ["i2", "i3"], ["i4"]]
+    assert pages("&maxpagesize=5") == [["i0", "i1", "i2", "i3", "i4"]]
+    assert pages("&skip=1&top=3&maxpagesize=2") == [["i1", "i2"], ["i3"]]
+    assert pages("&skip=4&top=3") == [["i4"]]
+    assert pages("&top=0") == pages("&skip=9") == [[]]
+    for query in ("top=-1", "skip=two", "maxpagesize=0", "top=2147483648"):
+        refused = client.get(f"{base}/blocklistItems?{CS_VERSION}&{query}", headers=API_HEADERS)
+        assert refused.status_code == 400, query
+        assert query.split("=")[0] in refused.json()["error"]["message"]
+
+    one = client.get(f"{base}/blocklistItems/i3?{CS_VERSION}", headers=API_HEADERS)
+    assert one.json() == {"blocklistItemId": "i3", "description": "", "text": "t3", "isRegex": False}
+    for path in (f"{base}/blocklistItems/nope", "/contentsafety/text/blocklists/nope/blocklistItems/i3"):
+        missing = client.get(f"{path}?{CS_VERSION}", headers=API_HEADERS)
+        assert (missing.status_code, missing.json()["error"]["code"]) == (404, "NotFound")
+    assert client.get(f"{base}/blocklistItems/i3?{CS_VERSION}").status_code == 401
+    assert client.get(f"{base}/blocklistItems/i3", headers=API_HEADERS).status_code == 404
+
+
 @pytest.mark.contract("CS-BLOCKLIST-CRUD", "CS-BLOCKLIST-VALIDATION")
 def test_blocklist_upsert_validates_types_and_honours_ids(client):
     path = f"/contentsafety/text/blocklists/demo-blocklist:addOrUpdateBlocklistItems?{CS_VERSION}"

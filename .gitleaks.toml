@@ -7,4 +7,6 @@ regexes = [
   '''local-foundry-key-(alpha|beta)''',
   '''local-foundry-admin-key''',
   '''ai-team-(alpha|beta)-key(-secondary)?''',
+  # scripts/live_replay.py: {"alg":"RS256"}.{"sub":"x"}.sig, a token no one issued.
+  '''eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ4In0\.c2ln''',
 ]

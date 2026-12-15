@@ -64,6 +64,20 @@ def test_pii_accepts_preview_version_and_documents_without_entities(client):
     assert document["redactedText"] == "Nothing personal here."
 
 
+@pytest.mark.contract("LANG-PII-ANALYZE")
+def test_the_november_version_has_no_redaction_policies_or_exclusions(client):
+    """Microsoft's 2025-11-01 reference lists neither, so each is refused by name instead of ignored."""
+    path = "/language/:analyze-text?api-version=2025-11-01"
+    text = "mail a@example.com"
+    answered = client.post(path, headers=LANGUAGE_HEADERS, json=pii_body(text, piiCategories=["Email"]))
+    assert answered.status_code == 200
+    assert answered.json()["results"]["documents"][0]["redactedText"] == "mail *************"
+    for option, value in (("redactionPolicies", {"policyKind": "noMask"}), ("excludePiiCategories", ["Email"])):
+        refused = client.post(path, headers=LANGUAGE_HEADERS, json=pii_body(text, **{option: value}))
+        assert refused.status_code == 400, option
+        assert option in refused.text and "2025-11-01" in refused.text
+
+
 @pytest.mark.contract("LANG-PII-DETECTORS")
 @pytest.mark.parametrize(
     ("text", "category", "value"),

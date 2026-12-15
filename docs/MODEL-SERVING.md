@@ -31,7 +31,7 @@ deployment name.
 | --- | --- |
 | Azure OpenAI deployment routes | Text chat completions and text embeddings; `api-version` is required. Without one, or with one before `2022-12-01`, the answer is live's 404 `Resource not found`; later values are not checked. |
 | Foundry v1 | Chat completions, embeddings, text-only Responses, conversations, and model catalog; `api-version` is optional and accepts `v1` or `preview` when supplied. |
-| Azure AI Model Inference | Chat and embeddings at `api-version=2025-04-01` (the legacy `2024-05-01-preview` version is also accepted); request `model` may be omitted only when exactly one compatible deployment exists. |
+| Azure AI Model Inference | Chat and embeddings at `api-version=2024-05-01-preview`, which a live resource answered for embeddings, or `2025-04-01`, which has not been tried live; request `model` may be omitted only when exactly one compatible deployment exists. |
 
 Chat supports text messages, stop sequences, token limits, deterministic
 sampling-field validation, and OpenAI-style SSE. Embeddings support string or
