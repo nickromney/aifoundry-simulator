@@ -101,7 +101,7 @@ def test_conversation_item_limits_are_bounded_decimals(client):
     # A missing conversation outranks a malformed query, and the order is checked before the limit.
     for query in ({"limit": "²"}, {"order": "sideways"}, {"after": "msg_absent"}):
         missing = client.get(f"{V1}/conversations/conv_absent/items", params=query, headers=API_HEADERS)
-        assert missing.status_code == 404 and missing.json()["error"]["message"].startswith("Conversation with id")
+        assert missing.status_code == 404 and missing.json()["error"]["message"] == "Resource not found"
     both = client.get(path, params={"order": "sideways", "limit": "²"}, headers=API_HEADERS)
     assert both.status_code == 400 and both.json()["error"]["param"] == "order"
     cursor = client.get(path, params={"limit": "²", "after": "msg_absent"}, headers=API_HEADERS)
@@ -147,7 +147,7 @@ def test_conversation_items_page_without_gaps_or_repeats(client):
     missing = client.get(f"{path}/{item_id}", headers=API_HEADERS)
     assert missing.status_code == 404 and missing.json()["error"]["code"] == "item_not_found"
     absent = client.get(f"{V1}/conversations/conv_absent/items/{item_id}", headers=API_HEADERS)
-    assert absent.status_code == 404 and absent.json()["error"]["message"].startswith("Conversation with id")
+    assert absent.status_code == 404 and absent.json()["error"]["message"] == "Resource not found"
 
 
 def _response_with_inputs(client, count):

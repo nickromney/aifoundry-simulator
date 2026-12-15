@@ -72,12 +72,12 @@ TARGETS: dict[tuple[str, str], tuple[str, dict[str, str], dict[str, Any]]] = {
         {"text": "hello"},
     ),
     ("POST", "/models/chat/completions"): (
-        "/models/chat/completions?api-version=2025-04-01",
+        "/models/chat/completions?api-version=2024-05-01-preview",
         API_HEADERS,
         {"model": "gpt-demo", **CHAT},
     ),
     ("POST", "/models/embeddings"): (
-        "/models/embeddings?api-version=2025-04-01",
+        "/models/embeddings?api-version=2024-05-01-preview",
         API_HEADERS,
         {"model": "text-embedding-demo", "input": "hello"},
     ),
@@ -169,7 +169,7 @@ REFUSALS: dict[tuple[str, str], set[tuple[int, str | None]]] = {
         (422, "parameter_not_supported"),
         (422, "invalid_parameter"),
         (422, "missing_required_parameter"),
-        (404, "DeploymentNotFound"),
+        (400, None),  # "Missed model deployment", for a model that is not a string
     },
     ("POST", "/models/embeddings"): {
         (422, "parameter_not_supported"),
@@ -366,15 +366,15 @@ def test_every_route_says_how_it_refuses_a_body():
 def test_a_model_inference_model_that_is_not_a_string_is_refused(client):
     # A model may be left out where one deployment can answer, but a model that is sent must be a name.
     chat = client.post(
-        "/models/chat/completions?api-version=2025-04-01", headers=API_HEADERS, json={**CHAT, "model": True}
+        "/models/chat/completions?api-version=2024-05-01-preview", headers=API_HEADERS, json={**CHAT, "model": True}
     )
-    assert (chat.status_code, _error_code(chat)) == (404, "DeploymentNotFound")
+    assert (chat.status_code, chat.json()["error"]["message"]) == (400, "Missed model deployment")
     body = {"input": "hello", "model": True}
-    response = client.post("/models/embeddings?api-version=2025-04-01", headers=API_HEADERS, json=body)
+    response = client.post("/models/embeddings?api-version=2024-05-01-preview", headers=API_HEADERS, json=body)
     assert (response.status_code, _error_code(response)) == (404, "DeploymentNotFound")
     # An empty name is still read as no model, as before: the one embeddings deployment answers.
     blank = client.post(
-        "/models/embeddings?api-version=2025-04-01", headers=API_HEADERS, json={"input": "hello", "model": ""}
+        "/models/embeddings?api-version=2024-05-01-preview", headers=API_HEADERS, json={"input": "hello", "model": ""}
     )
     assert blank.status_code == 200
 

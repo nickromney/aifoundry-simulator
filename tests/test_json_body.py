@@ -25,7 +25,7 @@ def test_a_body_that_could_not_be_sent_back_is_refused_on_every_surface(client, 
     for path, headers, status in (
         (CHAT_PATH, API_HEADERS, 400),
         ("/openai/v1/responses", API_HEADERS, 400),
-        ("/models/chat/completions?api-version=2025-04-01", API_HEADERS, 400),
+        ("/models/chat/completions?api-version=2024-05-01-preview", API_HEADERS, 400),
         ("/contentsafety/text:analyze?api-version=2024-09-01", API_HEADERS, 400),
         ("/language/:analyze-text?api-version=2026-05-01", API_HEADERS, 400),
     ):

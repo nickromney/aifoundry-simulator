@@ -72,8 +72,9 @@ def test_api_version_required(client):
     for version, status in {
         "2024-10-21": 200,
         "2025-04-01-preview": 200,
-        "2022-12-01": 200,
-        "2022-11-30": 404,
+        "2023-05-15": 200,
+        "2022-12-01": 404,
+        "2099-01-01": 404,
         "1999-01-01": 404,
         "v1": 404,
         "2024-10-21-beta": 404,
@@ -151,7 +152,7 @@ def test_token_limit_precedes_later_stop_sequence(client):
     "path,field,status",
     [
         (CHAT_PATH, "messages", 400),
-        ("/models/chat/completions?api-version=2025-04-01", "messages", 422),
+        ("/models/chat/completions?api-version=2024-05-01-preview", "messages", 422),
         ("/openai/v1/responses", "input", 400),
     ],
 )
@@ -379,31 +380,26 @@ def test_v1_responses_reject_agent_state_and_unstored_response(client):
 @pytest.mark.contract("MODELS-API-CHAT")
 def test_model_inference_surface(client):
     response = client.post(
-        "/models/chat/completions?api-version=2025-04-01",
+        "/models/chat/completions?api-version=2024-05-01-preview",
         headers=API_HEADERS,
         json={"model": "gpt-demo", "messages": [{"role": "user", "content": "hello"}]},
     )
     assert response.status_code == 200
     assert response.json()["model"] == "gpt-demo"
-    legacy = client.post(
-        "/models/chat/completions?api-version=2024-05-01-preview",
-        headers=API_HEADERS,
-        json={"model": "gpt-demo", "messages": [{"role": "user", "content": "hello"}]},
-    )
-    assert legacy.status_code == 200
     missing_version = client.post(
         "/models/chat/completions",
         headers=API_HEADERS,
         json={"model": "gpt-demo", "messages": [{"role": "user", "content": "hello"}]},
     )
-    assert missing_version.status_code == 400
-    invalid_version = client.post(
-        "/models/chat/completions?api-version=2025-01-01",
-        headers=API_HEADERS,
-        json={"model": "gpt-demo", "messages": [{"role": "user", "content": "hello"}]},
-    )
-    assert invalid_version.status_code == 400
-    assert invalid_version.json()["error"]["code"] == "InvalidApiVersionParameter"
+    assert missing_version.status_code == 200
+    for version in ("2025-04-01", "2024-05-01", ""):
+        refused = client.post(
+            f"/models/chat/completions?api-version={version}",
+            headers=API_HEADERS,
+            json={"model": "gpt-demo", "messages": [{"role": "user", "content": "hello"}]},
+        )
+        assert refused.status_code == 404, version
+        assert refused.json() == {"error": {"code": "404", "message": "Resource not found"}}, version
 
 
 @pytest.mark.contract("MODELS-API-CHAT", "MODEL-INFERENCE-CONTRACT")
@@ -431,7 +427,7 @@ def test_model_inference_extra_parameters_are_not_silent(client):
     )
     assert body_header.status_code == 422
     openai_only = client.post(
-        "/models/chat/completions?api-version=2025-04-01",
+        "/models/chat/completions?api-version=2024-05-01-preview",
         headers=API_HEADERS,
         json={
             "model": "gpt-demo",

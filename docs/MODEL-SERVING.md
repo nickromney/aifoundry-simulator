@@ -29,9 +29,9 @@ deployment name.
 
 | Surface | Implemented behavior |
 | --- | --- |
-| Azure OpenAI deployment routes | Text chat completions and text embeddings; `api-version` is required. Without one, or with one before `2022-12-01`, the answer is live's 404 `Resource not found`; later values are not checked. |
+| Azure OpenAI deployment routes | Text chat completions and text embeddings; `api-version` is required. Without one, or with one before `2023-03-15` for chat or `2022-12-01` for embeddings, or dated in the future, the answer is live's 404 `Resource not found`; other dates are not checked against a list. |
 | Foundry v1 | Chat completions, embeddings, text-only Responses, conversations, and model catalog; `api-version` is optional and accepts `v1` or `preview` when supplied. |
-| Azure AI Model Inference | Chat and embeddings at `api-version=2024-05-01-preview`, which a live resource answered for embeddings, or `2025-04-01`, which has not been tried live; request `model` may be omitted only when exactly one compatible deployment exists. |
+| Azure AI Model Inference | Chat and embeddings at `api-version=2024-05-01-preview` or with no version; live answered any other, `2025-04-01` included, with 404 `Resource not found`. A reasoning model's chat has the v1 request rules and errors, as live; others keep the documented Model Inference ones. Request `model` may be omitted only when exactly one compatible deployment exists. |
 
 Chat supports text messages, stop sequences, token limits, deterministic
 sampling-field validation, and OpenAI-style SSE. Embeddings support string or
@@ -69,7 +69,17 @@ Through a project endpoint most errors are the account's with a `request_id`.
 Recorded exceptions: effort `max`, an `input` of the wrong type and a malformed
 previous id are 400 `invalid_payload`, a malformed conversation id is
 `bad_request`, an unknown conversation is 400 instead of 404, and embeddings is a
-404 because a project has no such route.
+404 because a project has no such route. Reading an unknown conversation is a 404
+`not_found` through a project, and a malformed id 400 `invalid_parameters`; on the
+account both are the 404 of a path that does not exist. The simulator still
+serves conversations on the account. Whether a live account does was not
+recorded: only ids that name nothing were tried.
+
+An unknown path, or a known one with the wrong method, is 404 `Resource not
+found`, and through a project a 404 with no body. Live also lists: `GET
+/openai/v1/chat/completions` was an empty list, `GET /openai/v1/responses` a 400
+for an Entra token on the account, and a project listed its stored responses.
+None of those is simulated; each is a 404 here.
 
 ## Function calling and structured output
 
@@ -171,17 +181,18 @@ Any deployment takes an effort. A deployment is a reasoning model, with that
 model's own parameter rules, when its `model` is listed in
 `app/model_rules.py`. `gpt-6.1-terra` has the rules a live deployment showed on 11
 December 2026, in the same error shapes. `gpt-5.6-luna`, recorded on 15 December,
-differs in two: its chat takes a `temperature`, and takes function tools with an
-effort.
+differs in one: its chat takes function tools with an effort. The sampling
+settings depend on the effort: both models refused them while reasoning.
 
 | Request | Reply |
 | --- | --- |
-| Responses with `temperature` | 400 `Unsupported parameter`, code `null` |
+| Responses with `temperature` or `top_p`, unless the effort is `none` | 400 `Unsupported parameter`, code `null` |
 | Responses with `max_tokens` | 400 `unknown_parameter` |
 | Responses with effort `minimal` | 400 `unsupported_value`, listing `none` to `max` |
 | Responses with `reasoning.summary: "auto"` | Answered; `reasoning.summary` is reported as `detailed` and the item's summary is empty |
 | Chat with `max_tokens` | 400 `unsupported_parameter`: use `max_completion_tokens` |
-| Chat with a `temperature` other than 1 | 400 `unsupported_value` |
+| Chat with a `temperature` other than 1, unless the effort is `none` | 400 `unsupported_value` |
+| Chat with a `top_p` other than 1, unless the effort is `none` | 400 `unsupported_parameter` |
 | Chat with effort `minimal` or `max` | 400 `unsupported_value`, listing `none` to `xhigh` |
 | Chat with function tools and an effort other than `none`, or no effort | 400, `param: reasoning_effort` |
 | Either, with no effort | Runs at the default, `medium`, which Responses reports |
@@ -193,7 +204,7 @@ the last user message contains a `?` and no tool is called. An effort the
 request names is always spent.
 
 Deployments of any other model, the example config's included, have no such
-rules. The Model Inference route (`/models/chat/completions`) has none either.
+rules. The Model Inference route (`/models/chat/completions`) has the chat rules.
 
 - A Responses answer starts with a `reasoning` item (`summary` and `content`
   empty), so the message is `output[1]`, not `output[0]`. Streaming opens and
@@ -212,8 +223,7 @@ Some things a real reasoning model does are not simulated. It decides for
 itself how long to think, and may spend nothing even at a named effort. A
 deployment of a model that is not listed has no default effort and reasons only
 when asked. Live reasoning items also carry `encrypted_content` and a
-`response_id`, which are left out. Azure documents that most reasoning
-models refuse `top_p`; it was not recorded and is still accepted. A
+`response_id`, which are left out. A
 `reasoning.summary` other than `"auto"` on a listed model is refused, and so are
 `reasoning.context` and `reasoning.mode` unless they have the values every reply
 reports, `all_turns` and `standard`.
@@ -238,11 +248,10 @@ curl -s "http://localhost:8020/openai/v1/responses" \
   value taken, and `tool_choice` is `auto` unless the request names one. A
   reasoning model's deployment reports `temperature: 1` and `top_p: 0.98` when
   they are not sent; any other reports `null`.
-- Every 200 from an Azure OpenAI or v1 route carries `x-ms-served-model`, the
+- Every 200 from a model route carries `x-ms-served-model`, the
   model and its version (`gpt-6.1-terra-2026-10-26`), when the version is known:
   the deployment sets `model_version`, or its model is listed in
-  `app/model_rules.py`. No refusal carries it, and the Model Inference routes
-  were not recorded and do not send it.
+  `app/model_rules.py`. No refusal carries it.
 - `model: "auto"` is Azure's model router. Here the first chat deployment
   answers and its name is the response's `model`.
 - `/api/projects/{project}/openai/v1/...` is the Foundry project endpoint. It

@@ -721,7 +721,7 @@ def test_conversation_lifecycle_and_items(client):
     }
     for method, path in (("GET", ""), ("DELETE", ""), ("GET", "/items"), ("POST", "/items"), ("POST", "")):
         gone = call(method, f"/{conversation_id}{path}", json={"items": [{"role": "user", "content": "x"}]})
-        assert gone.status_code == 404 and gone.json()["error"]["message"].endswith("not found.")
+        assert gone.status_code == 404 and gone.json()["error"]["message"] == "Resource not found"
 
 
 @pytest.mark.contract("V1-CONVERSATIONS")

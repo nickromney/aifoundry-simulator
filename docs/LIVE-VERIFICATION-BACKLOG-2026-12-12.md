@@ -1,7 +1,7 @@
 # Live verification backlog, 12 December 2026
 
 The fixes for the [12 December review](FOUNDRY-REVIEW-2026-12-12.md) were made
-with no access to a live Foundry resource. Sections 3 to 7 were recorded on 15
+with no access to a live Foundry resource. Sections 3 to 8 were recorded on 15
 December. Sections 1 and 2 are still to do: they change a live deployment. Each choice below follows recorded
 evidence where it exists, and Microsoft's documentation or the OpenAI SDK
 where it does not. This page batches what a single approved capture session
@@ -97,7 +97,8 @@ holds the simulator to them.
 | Embeddings through a project | 404: no such route | Answered |
 | Effort `max` with a small budget | Spends it; `incomplete` | Same |
 
-Not recorded: errors on listing a conversation's items, and a negative `limit`.
+Errors on listing a conversation's items, and a negative `limit`, are in
+[section 8](#8-routes-versions-and-what-the-other-sections-left).
 
 ## 5. Embeddings (F3)
 
@@ -126,7 +127,7 @@ emoji and a flag before an email address.
 | Any other value | 400 `InvalidParameterValue` | Same code, own wording |
 | Unknown name in `piiCategories` or `excludePiiCategories` | Ignored | 400 |
 
-Not recorded: the errors for a missing or unknown `api-version`.
+The errors for a missing or unknown `api-version` are in section 8.
 
 ## 7. Identity, headers and versions (F1, F2)
 
@@ -137,21 +138,46 @@ Not recorded: the errors for a missing or unknown `api-version`.
 | Token for the wrong audience | 401 `{"statusCode": 401, "message": ...}`, no `x-ms-error-code` | `{"error": ...}` with the header |
 | Opaque token | 401, the body sent for a bad key | Same body, with the header |
 | `api-version` absent or `1999-01-01` on deployment chat and Content Safety | 404 `Resource not found` | 400 when absent, 200 when old |
-| `gpt-5.6-luna` | Chat takes a `temperature`, and tools with an effort. Otherwise refuses as `gpt-6.1-terra` does | No rules |
+| `gpt-5.6-luna` | Chat takes tools with an effort. Otherwise refuses as `gpt-6.1-terra` does. It was first read as taking a `temperature`; those requests had effort `none`, where both models take one | No rules |
 | What a chat request is charged | The model's count of the prompt: 9, 18 and 40 for one, two and four turns, 108 to 118 more with one tool | A quarter of the characters and 8 |
 
 Still open:
 
 - `system_fingerprint` on chat: live sends null, the simulator a string that the
   APIM pairing contract depends on (strict xfail).
-- The oldest version each route takes. The simulator uses the first documented
-  one; only an absent version and `1999-01-01` were tried.
-- The `/models` route's version errors, and whether it takes `2025-04-01`. Only
-  `2024-05-01-preview` was tried.
-- The 404 for a path no surface has, and the 405 for a wrong method. The
-  simulator reuses the 404s recorded for an unserved version and for a project's
-  missing embeddings route.
-- `redactionPolicies` and `excludePiiCategories` at Language `2025-11-01`, and
-  paging of a blocklist's items.
+- Paging of a blocklist's items. It needs a blocklist, so a change to the
+  resource.
 - `usage.prompt_tokens` is still estimated from characters alone, so it is lower
   than live's for several messages, tools or a schema.
+
+## 8. Routes, versions, and what the other sections left
+
+**Recorded on 15 December 2026.** The replies are in
+`tests/fixtures/live_routes.json`, from `scripts/live_surface_probes.py --rest`,
+and `tests/test_live_surface_replies.py` holds the simulator to them.
+
+| Question | Live | Simulator before |
+| --- | --- | --- |
+| A version no route serves: `2099-01-01`, `banana` | 404 `Resource not found` on deployment chat, Content Safety, Language and `/models` | 200 for a future date; 400 on Language and `/models` |
+| `/models` versions | `2024-05-01-preview` or none. `2025-04-01` is 404 | 400 for none; took `2025-04-01` |
+| Oldest versions | Deployment chat refused `2022-12-01` and took `2023-05-15`; Content Safety refused `2023-04-30-preview` and took `2023-10-01` | One earlier each |
+| Language versions | `2022-05-01`, `2023-04-01`, `2025-11-01`, `2025-11-15-preview`, `2026-05-01` | The last three |
+| A wrong method | 404, as an unknown path | 405 |
+| An unknown path | Account: 404 `Resource not found`. Project: 404, no body | Project: a problem document |
+| `/models` chat on `gpt-6.1-terra` | The v1 request rules and errors | The Model Inference ones |
+| `top_p` and `temperature` on a reasoning model | Refused while reasoning, taken at effort `none` | `top_p` always taken |
+| A follow-up's charge | Earlier turns and answers are charged: 979, where the prompt alone is 3 | 3 |
+| An unknown conversation | Account: 404 `Resource not found`. Project: 404 `not_found`, or 400 `invalid_parameters` for a malformed id | `Conversation with id ... not found` |
+| `redactionPolicies` | A list with exactly one `isDefault: true`. Masks are `[EMAIL-1]`, `[PHONENUMBER-2]`; `noMask` returns the text | An object or a list; `[EMAIL_1]`, a count for each category; no `redactedText` |
+| The same at `2025-11-01` | Checked, then ignored. Exclusions apply | 400 for both |
+
+Still open:
+
+- The list operations: `GET /openai/v1/chat/completions` (an empty list),
+  and `GET /openai/v1/responses` (400 for an Entra token on the account; a
+  project lists its stored responses). Not simulated.
+- Whether a live account serves conversations at all.
+- The first version each route takes, between the dates above.
+- `redactionPolicies` and `excludePiiCategories` before `2025-11-01`.
+- The number `entityMask` gives a repeated value.
+- `/models` chat on a model that does not reason.

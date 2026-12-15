@@ -141,7 +141,8 @@ A deployment with no limits sends none of these headers.
   OpenAI, Foundry v1, Model Inference) share a deployment's limits.
 - **Tokens.** A request is charged when it arrives, for an estimate of its
   prompt, as a live deployment charged it: the characters of its `input`,
-  `messages` and `instructions` text divided by four and rounded down. Chat adds
+  `messages` and `instructions` text divided by four and rounded down, with the
+  turns and answers of a `previous_response_id` or a conversation counted too. Chat adds
   4, and 4 for each message, 110 if it has tools, and a quarter of a
   `json_schema` format's JSON less 28. On Responses tools and a schema cost
   nothing, and the output limit and the answer cost nothing anywhere, so what
@@ -159,8 +160,9 @@ message, 1 then 2 and 2 for the three embeddings calls. On chat, live charged th
 model's own count of the prompt. The simulator has no tokenizer, so the chat
 additions are fitted to the recordings and come within 8 tokens of each one:
 one to four messages, one tool, and small schemas. Larger tools and schemas were
-not recorded. Earlier turns that a request does not send count for nothing here;
-what live charges for them was not recorded either.
+not recorded. A live follow-up of 15 December 2026 was charged 979 tokens where
+its own prompt alone is 3 and the turn before it was charged 975. Charging a
+conversation's items the same way follows from that and was not recorded.
 
 ## What differs from Azure
 

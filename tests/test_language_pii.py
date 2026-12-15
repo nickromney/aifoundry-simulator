@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from app.pii import RedactionPolicy, detect, redact, text_elements
+from app.pii import Redaction, RedactionPolicy, detect, redact, text_elements
 from tests.conftest import API_KEY, base_config
 
 PII_PATH = "/language/:analyze-text?api-version=2026-05-01"
@@ -65,17 +65,26 @@ def test_pii_accepts_preview_version_and_documents_without_entities(client):
 
 
 @pytest.mark.contract("LANG-PII-ANALYZE")
-def test_the_november_version_has_no_redaction_policies_or_exclusions(client):
-    """Microsoft's 2025-11-01 reference lists neither, so each is refused by name instead of ignored."""
-    path = "/language/:analyze-text?api-version=2025-11-01"
+def test_what_a_version_does_with_the_redaction_options(client):
+    """2025-11-01 excludes categories, and checks policies but masks with ``*`` whatever they say, as live did."""
     text = "mail a@example.com"
-    answered = client.post(path, headers=LANGUAGE_HEADERS, json=pii_body(text, piiCategories=["Email"]))
-    assert answered.status_code == 200
-    assert answered.json()["results"]["documents"][0]["redactedText"] == "mail *************"
-    for option, value in (("redactionPolicies", {"policyKind": "noMask"}), ("excludePiiCategories", ["Email"])):
-        refused = client.post(path, headers=LANGUAGE_HEADERS, json=pii_body(text, **{option: value}))
-        assert refused.status_code == 400, option
-        assert option in refused.text and "2025-11-01" in refused.text
+
+    def ask(version, **options):
+        path = f"/language/:analyze-text?api-version={version}"
+        return client.post(path, headers=LANGUAGE_HEADERS, json=pii_body(text, **options))
+
+    unmasked = [{"policyKind": "noMask", "isDefault": True}]
+    ignored = ask("2025-11-01", redactionPolicies=unmasked).json()["results"]["documents"][0]
+    assert ignored["redactedText"] == "mail *************" and "mask" not in ignored["entities"][0]
+    assert ask("2025-11-01", redactionPolicies=[{"policyKind": "noMask"}]).status_code == 400
+    excluded = ask("2025-11-01", excludePiiCategories=["Email"]).json()["results"]["documents"][0]
+    assert excluded["redactedText"] == text
+    # Not recorded on the early versions: refused by name instead of redacting something else.
+    for version in ("2022-05-01", "2023-04-01"):
+        assert ask(version).json()["results"]["documents"][0]["redactedText"] == "mail *************"
+        for option, value in (("redactionPolicies", unmasked), ("excludePiiCategories", ["Email"])):
+            refused = ask(version, **{option: value})
+            assert refused.status_code == 400 and option in refused.text and version in refused.text
 
 
 @pytest.mark.contract("LANG-PII-DETECTORS")
@@ -83,6 +92,7 @@ def test_the_november_version_has_no_redaction_policies_or_exclusions(client):
     ("text", "category", "value"),
     [
         ("reach me at a.b+tag@mail.example.co.uk today", "Email", "a.b+tag@mail.example.co.uk"),
+        ("call 555-0199 now", "PhoneNumber", "555-0199"),
         ("call +1 555-010-0199 now", "PhoneNumber", "+1 555-010-0199"),
         ("ring +44 20 7946 0958 please", "PhoneNumber", "+44 20 7946 0958"),
         ("card 4111 1111 1111 1111 exp", "CreditCardNumber", "4111 1111 1111 1111"),
@@ -160,21 +170,26 @@ def test_redaction_policies(client):
     entity_mask = client.post(
         PII_PATH,
         headers=LANGUAGE_HEADERS,
-        json=pii_body(text, redactionPolicies={"policyKind": "entityMask"}),
+        json=pii_body(text, redactionPolicies=[{"policyKind": "entityMask", "isDefault": True}]),
     ).json()["results"]["documents"][0]
-    assert entity_mask["redactedText"] == "[EMAIL_1] and [EMAIL_2] and [EMAIL_1], [USSOCIALSECURITYNUMBER_1]"
+    assert entity_mask["redactedText"] == "[EMAIL-1] and [EMAIL-2] and [EMAIL-1], [USSOCIALSECURITYNUMBER-3]"
     assert entity_mask["entities"][0]["offset"] == 0
 
     no_mask = client.post(
-        PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body(text, redactionPolicies={"policyKind": "noMask"})
+        PII_PATH,
+        headers=LANGUAGE_HEADERS,
+        json=pii_body(text, redactionPolicies=[{"policyKind": "noMask", "isDefault": True}]),
     ).json()["results"]["documents"][0]
-    assert "redactedText" not in no_mask
+    assert no_mask["redactedText"] == text
+    assert [entity["mask"] for entity in no_mask["entities"]] == [entity["text"] for entity in no_mask["entities"]]
     assert len(no_mask["entities"]) == 4
 
     hashed = client.post(
         PII_PATH,
         headers=LANGUAGE_HEADERS,
-        json=pii_body(text, redactionPolicies=[{"policyKind": "characterMask", "redactionCharacter": "#"}]),
+        json=pii_body(
+            text, redactionPolicies=[{"policyKind": "characterMask", "redactionCharacter": "#", "isDefault": True}]
+        ),
     ).json()["results"]["documents"][0]
     assert hashed["redactedText"].startswith("#" * 16 + " and ")
 
@@ -184,7 +199,7 @@ def test_redaction_policies(client):
         json=pii_body(
             text,
             redactionPolicies=[
-                {"policyKind": "characterMask"},
+                {"policyKind": "characterMask", "isDefault": True},
                 {"policyKind": "noMask", "entityTypes": ["USSocialSecurityNumber"]},
             ],
         ),
@@ -195,7 +210,7 @@ def test_redaction_policies(client):
     synthetic = client.post(
         PII_PATH,
         headers=LANGUAGE_HEADERS,
-        json=pii_body(text, redactionPolicies=[{"policyKind": "syntheticReplacement"}]),
+        json=pii_body(text, redactionPolicies=[{"policyKind": "syntheticReplacement", "isDefault": True}]),
     ).json()["results"]["documents"][0]
     # Each value is swapped for a stand-in of its own kind, and the same way every time.
     assert "jane@contoso.com" not in synthetic["redactedText"]
@@ -204,14 +219,19 @@ def test_redaction_policies(client):
     again = client.post(
         PII_PATH,
         headers=LANGUAGE_HEADERS,
-        json=pii_body(text, redactionPolicies=[{"policyKind": "syntheticReplacement"}]),
+        json=pii_body(text, redactionPolicies=[{"policyKind": "syntheticReplacement", "isDefault": True}]),
     ).json()["results"]["documents"][0]
     assert again["redactedText"] == synthetic["redactedText"]
 
+    default = {"policyKind": "characterMask", "isDefault": True}
     for bad in (
-        {"policyKind": "madeUpMask"},
-        {"policyKind": "characterMask", "redactionCharacter": '"'},
-        {"policyKind": "characterMask", "entityTypes": "Email"},
+        [default | {"policyKind": "madeUpMask"}],
+        [default | {"redactionCharacter": '"'}],
+        [default | {"entityTypes": "Email"}],
+        [default, default],
+        [{"policyKind": "characterMask"}],
+        [{"policyKind": "characterMask", "isDefault": "true"}],
+        default,
         [],
         "characterMask",
     ):
@@ -221,8 +241,24 @@ def test_redaction_policies(client):
 
 def test_redact_helper_defaults_to_character_mask():
     entities = detect("x jane@contoso.com")
-    assert redact("x jane@contoso.com", entities, []) == "x " + "*" * 16
-    assert redact("x jane@contoso.com", entities, [RedactionPolicy(kind="noMask")]) is None
+    assert redact("x jane@contoso.com", entities, []) == Redaction("x " + "*" * 16, [(2, "*" * 16)])
+    unmasked = redact("x jane@contoso.com", entities, [RedactionPolicy(kind="noMask", is_default=True)])
+    assert unmasked == Redaction("x jane@contoso.com", [(2, "jane@contoso.com")])
+
+
+@pytest.mark.contract("LANG-PII-REDACTION")
+def test_a_mask_is_placed_in_the_redacted_text_in_utf16_units(client):
+    """As live did for every stringIndexType; the recorded masks were no shorter than what they replaced."""
+    text = "\U0001f600 jane@contoso.com \U0001f600 10.0.0.1"
+    policies = [{"policyKind": "entityMask", "isDefault": True}]
+    for index_type in ("TextElements_v8", "UnicodeCodePoint", "Utf16CodeUnit"):
+        body = pii_body(text, stringIndexType=index_type, redactionPolicies=policies)
+        answered = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=body).json()["results"]["documents"][0]
+        units = answered["redactedText"].encode("utf-16-le")
+        for entity in answered["entities"]:
+            start, length = entity["maskOffset"], entity["maskLength"]
+            assert units[2 * start : 2 * (start + length)].decode("utf-16-le") == entity["mask"], index_type
+        assert [entity["mask"] for entity in answered["entities"]] == ["[EMAIL-1]", "[IPADDRESS-2]"]
 
 
 @pytest.mark.contract("LANG-PII-AUTH")
@@ -257,15 +293,10 @@ def test_language_auth_rejections(client):
 
 @pytest.mark.contract("LANG-PII-VALIDATION")
 def test_api_version_required_and_known(client):
-    missing = client.post("/language/:analyze-text", headers=LANGUAGE_HEADERS, json=pii_body("hi"))
-    assert missing.status_code == 400
-    assert missing.json()["error"]["code"] == "MissingApiVersionParameter"
-    unknown = client.post(
-        "/language/:analyze-text?api-version=2023-04-01", headers=LANGUAGE_HEADERS, json=pii_body("hi")
-    )
-    assert unknown.status_code == 400
-    assert unknown.json()["error"]["code"] == "InvalidApiVersionParameter"
-    assert unknown.headers["x-ms-error-code"] == "InvalidApiVersionParameter"
+    for query in ("", "?api-version=", "?api-version=banana", "?api-version=1999-01-01", "?api-version=2026-05-02"):
+        refused = client.post(f"/language/:analyze-text{query}", headers=LANGUAGE_HEADERS, json=pii_body("hi"))
+        assert refused.status_code == 404, query
+        assert refused.json() == {"error": {"code": "404", "message": "Resource not found"}}, query
 
 
 @pytest.mark.contract("LANG-PII-VALIDATION")
@@ -438,9 +469,11 @@ def test_redaction_is_unaffected_by_the_index_type(client, index_type):
     entity_mask = client.post(
         PII_PATH,
         headers=LANGUAGE_HEADERS,
-        json=pii_body(text, stringIndexType=index_type, redactionPolicies={"policyKind": "entityMask"}),
+        json=pii_body(
+            text, stringIndexType=index_type, redactionPolicies=[{"policyKind": "entityMask", "isDefault": True}]
+        ),
     ).json()["results"]["documents"][0]
-    assert entity_mask["redactedText"] == '{"content": "\U0001f600 [EMAIL_1]"}'
+    assert entity_mask["redactedText"] == '{"content": "\U0001f600 [EMAIL-1]"}'
 
 
 @pytest.mark.contract("LANG-PII-VALIDATION")
@@ -489,9 +522,11 @@ def test_exclusion_applies_to_every_policy_and_to_the_no_mask_answer(client):
     document = client.post(
         PII_PATH,
         headers=LANGUAGE_HEADERS,
-        json=pii_body(text, excludePiiCategories=["Email"], redactionPolicies={"policyKind": "entityMask"}),
+        json=pii_body(
+            text, excludePiiCategories=["Email"], redactionPolicies=[{"policyKind": "entityMask", "isDefault": True}]
+        ),
     ).json()["results"]["documents"][0]
-    assert document["redactedText"] == "jane@contoso.com [IPADDRESS_1]"
+    assert document["redactedText"] == "jane@contoso.com [IPADDRESS-1]"
 
 
 @pytest.mark.contract("LANG-PII-VALIDATION")

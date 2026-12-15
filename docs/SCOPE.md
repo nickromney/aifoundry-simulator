@@ -24,8 +24,7 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   Responses retrieval, input-item listing, cancellation, and deletion, and
   `/openai/v1/conversations`
 - Azure AI Model Inference routes: `POST /models/chat/completions`,
-  `/models/embeddings` with `2024-05-01-preview`, the version a live resource
-  answered, or `2025-04-01`, which has not been tried live, and
+  `/models/embeddings` with `2024-05-01-preview` or no version, as live, and
   `extra-parameters` request-header handling (`error`/`drop`; unsupported
   pass-through is reported rather than silently ignored). Azure treats this
   surface as legacy: the `azure-ai-inference` SDK is retired and its
@@ -34,12 +33,10 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   and clients that still call them
 - Auth via `api-key` header or `Authorization: Bearer`, Azure-shaped 401/404
   error envelopes, `DeploymentNotFound` (on deployment paths and, in the live
-  v1 body, for an unknown `model`), `model_not_found` (Model Inference and
-  `/openai/v1/models/{id}`),
-  404 `Resource not found` for an `api-version` that is absent or older than the
-  first one (deployment-scoped and Content Safety routes; later values are not
-  checked), and `MissingApiVersionParameter` on the Model Inference routes, which
-  check its value
+  v1 body, for an unknown `model`), `model_not_found` (`/openai/v1/models/{id}`),
+  and 404 `Resource not found` for an unknown path, a wrong method, or an
+  `api-version` that is not served: absent (except on `/models`), older than the
+  first one, or dated in the future
 - Content Safety service surface (2024-09-01 shapes): `text:analyze`,
   `text:shieldPrompt`, text blocklist CRUD and matching; keys in
   `Ocp-Apim-Subscription-Key` or `api-key`; documented blocklist limits
@@ -47,7 +44,8 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   1,024-character description, 64-character item id) on the data plane,
   with the violation error code adapted rather than Azure-verified
 - Azure AI Language PII entity recognition: `POST /language/:analyze-text`
-  (`2026-05-01`, `2025-11-15-preview`, `2025-11-01`) with `piiCategories`,
+  (`2026-05-01`, `2025-11-15-preview`, `2025-11-01`, `2023-04-01`,
+  `2022-05-01`) with `piiCategories`,
   `characterMask`/`entityMask`/`noMask` redaction policies, the 5-document
   and 5,120-character limits, and `Ocp-Apim-Subscription-Key` auth (see
   [PII.md](PII.md))
@@ -195,8 +193,8 @@ observation, with no new HTTP surface or hosted-agent capability.
   tokens before the answer, counted in usage and towards the output limit, and
   a limit that reasoning uses up leaves no answer. Any deployment accepts it.
   A deployment whose `model` is listed in `app/model_rules.py`
-  (`gpt-6.1-terra`) also refuses what that model refused live (`temperature`,
-  `max_tokens`, effort `minimal`, and function tools with an effort on chat)
+  (`gpt-6.1-terra`) also refuses what that model refused live (`temperature`
+  and `top_p` while it reasons, `max_tokens`, effort `minimal`, and function tools with an effort on chat)
   and has its default effort, spent when the last user message asks a
   question and no tool is called. No other deployment reasons unless asked
   ([MODEL-SERVING.md](MODEL-SERVING.md#reasoning))

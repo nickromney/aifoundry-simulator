@@ -229,7 +229,7 @@ def test_every_route_family_shares_the_deployment_window(make_client):
         ).status_code
         == 200
     )
-    models = "/models/chat/completions?api-version=2025-04-01"
+    models = "/models/chat/completions?api-version=2024-05-01-preview"
     assert client.post(models, headers=API_HEADERS, json=chat_body("hi", model="gpt-demo")).status_code == 200
     assert client.post(models, headers=API_HEADERS, json=chat_body("hi", model="gpt-demo")).status_code == 429
 

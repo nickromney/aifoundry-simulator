@@ -725,7 +725,7 @@ contracts:
     owner_tests:
       - tests/test_language_pii.py::test_pii_response_shape_offsets_and_same_length_redaction
       - tests/test_language_pii.py::test_pii_accepts_preview_version_and_documents_without_entities
-      - tests/test_language_pii.py::test_the_november_version_has_no_redaction_policies_or_exclusions
+      - tests/test_language_pii.py::test_what_a_version_does_with_the_redaction_options
     assertion_kind: http-json
 
   - id: LANG-PII-DETECTORS

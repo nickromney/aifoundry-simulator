@@ -40,6 +40,8 @@ TRACE = re.compile(r"\b00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}\b")
 REGION = re.compile(
     r"\b(?:in )(?:[a-z]+(?:central|north|south|east|west)[a-z0-9]*|[A-Z][a-z]+ (?:Central|North|South|East|West))\b"
 )
+# A project's error names the resource and the project: "in project RESOURCE@PROJECT@AML".
+PROJECT = re.compile(r"\bin project \S+@\S+")
 REPLACED = {
     "encrypted_content": "encrypted",
     "obfuscation": "padding",
@@ -82,6 +84,7 @@ def clean(value: Any, ids: Pseudonyms | None = None) -> Any:
         else:
             value = CHAT_ID.sub(ids, ID.sub(ids, value))
         value = PRINCIPAL.sub("principal `principal-id`", value)
+        value = PROJECT.sub("in project project-name", value)
         return REGION.sub("in region", REQUEST_ID.sub("request-id", value))
     return value
 
@@ -119,7 +122,7 @@ def capture(folder: Path, name: str, ids: Pseudonyms | None = None, *, keep_fram
         if keep_framing:
             found["framing"] = framing(text)
     else:
-        found["body"] = clean(json.loads(text), ids)
+        found["body"] = clean(json.loads(text), ids) if text else None
     return found
 
 

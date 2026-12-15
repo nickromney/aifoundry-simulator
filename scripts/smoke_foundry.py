@@ -102,7 +102,7 @@ def smoke_embeddings() -> None:
 def smoke_model_inference() -> None:
     with client() as http:
         response = http.post(
-            "/models/chat/completions?api-version=2025-04-01",
+            "/models/chat/completions?api-version=2024-05-01-preview",
             headers=API_HEADERS,
             json={"model": "gpt-demo", "messages": [{"role": "user", "content": "hello"}]},
         )

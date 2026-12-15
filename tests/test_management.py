@@ -143,7 +143,7 @@ def test_names_inside_requests_are_checked_per_request_not_at_load(client):
     for path, body in (
         ("/openai/v1/chat/completions", chat_body("hi", model="nope")),
         ("/openai/v1/responses", {"input": "hi", "model": "nope"}),
-        ("/models/chat/completions?api-version=2025-04-01", chat_body("hi", model="nope")),
+        ("/models/chat/completions?api-version=2024-05-01-preview", chat_body("hi", model="nope")),
     ):
         assert client.post(path, json=body, headers=API_HEADERS).status_code == 404, path
     assert (
@@ -221,8 +221,8 @@ def test_zero_deployments_modelless_requests_are_client_errors(make_client):
         ("/openai/v1/chat/completions", chat_body("hi")),
         ("/openai/v1/embeddings", {"input": "hi"}),
         ("/openai/v1/responses", {"input": "hi"}),
-        ("/models/chat/completions?api-version=2025-04-01", chat_body("hi")),
-        ("/models/embeddings?api-version=2025-04-01", {"input": "hi"}),
+        ("/models/chat/completions?api-version=2024-05-01-preview", chat_body("hi")),
+        ("/models/embeddings?api-version=2024-05-01-preview", {"input": "hi"}),
     ):
         response = client.post(path, json=body, headers=API_HEADERS)
         assert 400 <= response.status_code < 500, (path, response.status_code, response.text)

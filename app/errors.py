@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 
 def openai_error(
@@ -37,16 +38,8 @@ def azure_resource_error(status_code: int, code: str, message: str) -> JSONRespo
     )
 
 
-def missing_api_version() -> JSONResponse:
-    return azure_resource_error(
-        400,
-        "MissingApiVersionParameter",
-        "The api-version query parameter (?api-version=) is required for all requests.",
-    )
-
-
-def unserved_api_version() -> JSONResponse:
-    """The 404 deployment routes and Content Safety gave an absent or unknown api-version on 15 December 2026."""
+def resource_not_found() -> JSONResponse:
+    """The account's 404 for what it has no route for: a path, a method or an api-version (15 December 2026)."""
     return JSONResponse(status_code=404, content={"error": {"code": "404", "message": "Resource not found"}})
 
 
@@ -54,13 +47,13 @@ _DATED_VERSION = re.compile(r"(\d{4}-\d{2}-\d{2})(-preview)?")
 
 
 def api_version_unserved(version: str | None, earliest: str) -> bool:
-    """Whether ``version`` is absent, not a date, or older than the surface's first.
+    """Whether ``version`` is absent, not a date, older than the surface's first, or still to come.
 
     Azure keeps a list of versions per surface. The simulator does not copy
-    it, so a later date that was never released is taken.
+    it, so a past date that was never released is taken.
     """
     dated = _DATED_VERSION.fullmatch(version or "")
-    return dated is None or dated.group(1) < earliest
+    return dated is None or not earliest <= dated.group(1) <= datetime.now(UTC).date().isoformat()
 
 
 def deployment_not_found(deployment: str) -> JSONResponse:
@@ -78,6 +71,12 @@ V1_DEPLOYMENT_NOT_FOUND = (
 )
 
 
+def missed_model_deployment() -> JSONResponse:
+    """Model Inference chat's 400 for a ``model`` that is not a name (15 December 2026)."""
+    error = {"type": "invalid_request_error", "message": "Missed model deployment"}
+    return JSONResponse(status_code=400, content={"error": error})
+
+
 def v1_deployment_not_found(*, embeddings: bool = False) -> JSONResponse:
     """The 404 a v1 route answered on 11 December 2026 for a ``model`` that names no deployment.
 
@@ -92,7 +91,7 @@ def v1_deployment_not_found(*, embeddings: bool = False) -> JSONResponse:
 # --- Project endpoint (/api/projects/<project>/openai/v1/...) --------------
 #
 # app/main.py:ProjectEndpointAlias marks a request that came in under a project
-# prefix before it drops the prefix. The project answered three Responses
+# prefix, with the project's name, before it drops the prefix. The project answered three Responses
 # errors differently from the simulator's account-endpoint shape on 11 December
 # 2026 (tests/fixtures/live_responses.json); only those three are mapped. Other
 # project errors keep the account shape until a capture shows otherwise.
@@ -155,8 +154,35 @@ def project_malformed_conversation(conversation_id: str) -> JSONResponse:
     )
 
 
+def project_conversation_missing(request: Request, resource: str, conversation_id: str, *, items: bool) -> JSONResponse:
+    """The project's answer for a conversation it cannot read or does not have, as recorded on 15 December 2026."""
+    request_id = uuid.uuid4().hex
+    tail = f" [Request ID: {request_id}]"
+    error: dict[str, Any]
+    if re.fullmatch(r"conv_[0-9A-Za-z]{16,}", conversation_id) is None:
+        status, message, param = 400, "Malformed identifier.", f"conversationId{{{conversation_id}}}"
+        detail = {"code": "ValidationError", "message": message, "param": param, "type": "error", "details": []}
+        error = {"code": "invalid_parameters", "param": param, "type": "invalid_request_error", "details": [detail]}
+    else:
+        status, message = 404, f"Conversation '{conversation_id}' not found"
+        if items:
+            project = f"{resource}@{getattr(request.state, PROJECT_ROUTE)}@AML"
+            message = f"Conversation with ID {conversation_id} not found in project {project}"
+        error = {"code": "not_found", "type": "error", "details": []}
+    return JSONResponse(
+        status_code=status,
+        media_type="application/json; charset=utf-8",
+        content={"error": {**error, "message": message + tail, "additionalInfo": {"request_id": request_id}}},
+    )
+
+
+def project_path_not_found() -> Response:
+    """A project's 404 for a path it does not know: no body, and no type (15 December 2026)."""
+    return Response(status_code=404)
+
+
 def project_route_not_found() -> JSONResponse:
-    """What a project endpoint answers on a route it does not have: embeddings, on 15 December 2026."""
+    """What a project endpoint answers for embeddings, which only an account has (15 December 2026)."""
     return JSONResponse(
         status_code=404,
         media_type="application/problem+json; charset=utf-8",

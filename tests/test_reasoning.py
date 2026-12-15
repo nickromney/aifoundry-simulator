@@ -194,9 +194,11 @@ def error(response) -> dict:
 
 @pytest.mark.contract("V1-RESPONSES-REASONING")
 def test_a_reasoning_model_has_its_own_responses_parameters(reasoner, make_client):
-    # Any temperature is refused, the default included; nothing was recorded for top_p, which is still taken.
-    assert error(respond(reasoner, temperature=1))["param"] == "temperature"
-    assert respond(reasoner, top_p=0.5).status_code == 200
+    # While it reasons any sampling setting is refused, the default included; at effort none each is taken.
+    for field in ("temperature", "top_p"):
+        assert error(respond(reasoner, **{field: 1}))["param"] == field
+        assert error(respond(reasoner, reasoning={"effort": "low"}, **{field: 0.5}))["param"] == field
+        assert respond(reasoner, reasoning={"effort": "none"}, **{field: 0.5}).status_code == 200
     assert error(respond(reasoner, max_tokens=None))["code"] == "unknown_parameter"
     # Only "auto" is taken for a summary; it is reported as the model's choice and summarises nothing.
     summarised = respond(reasoner, reasoning={"effort": "low", "summary": "auto"}).json()
@@ -220,6 +222,9 @@ def test_a_reasoning_model_has_its_own_chat_parameters(reasoner):
     assert chat(reasoner, temperature=1, max_completion_tokens=400, max_tokens=None).status_code == 200
     assert "does not support 0 with" in error(chat(reasoner, temperature=0))["message"]
     assert error(chat(reasoner, temperature="warm"))["code"] is None
+    assert chat(reasoner, top_p=1).status_code == 200
+    assert error(chat(reasoner, top_p=0.5))["param"] == "top_p"
+    assert chat(reasoner, temperature=0, top_p=0.5, reasoning_effort="none").status_code == 200
     # "max" is refused like "minimal": the recorded list of what chat takes ends at xhigh.
     refused = error(chat(reasoner, reasoning_effort="max"))
     assert refused["code"] == "unsupported_value" and refused["message"].endswith("'high', and 'xhigh'.")
@@ -235,11 +240,11 @@ def test_a_reasoning_model_has_its_own_chat_parameters(reasoner):
     for unnamed in ({}, {"reasoning_effort": None}):
         assert error(chat(reasoner, tools=[weather], **unnamed))["param"] == "reasoning_effort"
     assert error(chat(reasoner, tools=[weather], reasoning_effort=0))["message"].startswith("'reasoning_effort' must")
-    # The v1 route has the same rules; the Model Inference route was not recorded and has none.
+    # The v1 and Model Inference routes have the same rules.
     v1 = {"model": "gpt-demo", **chat_body("hello", max_tokens=8)}
     assert error(reasoner.post(f"{V1}/chat/completions", headers=API_HEADERS, json=v1))["param"] == "max_tokens"
-    inference = reasoner.post("/models/chat/completions?api-version=2025-04-01", headers=API_HEADERS, json=v1)
-    assert inference.status_code == 200
+    inference = reasoner.post("/models/chat/completions?api-version=2024-05-01-preview", headers=API_HEADERS, json=v1)
+    assert error(inference)["param"] == "max_tokens"
 
 
 @pytest.mark.contract("V1-RESPONSES-REASONING")
@@ -284,10 +289,12 @@ def test_a_reasoning_model_reasons_by_default_on_chat(reasoner):
     assert reasoning_tokens("Is 221 prime?", reasoning_effort="low") == 48
     cut = chat(reasoner, "Is 221 prime?", max_completion_tokens=16).json()["choices"][0]
     assert (cut["finish_reason"], cut["message"]["content"]) == ("length", "")
-    # The Model Inference route has no model rules, so no default either.
+    # The Model Inference route reasons by default too.
     inference = {"model": "gpt-demo", **chat_body("Is 221 prime?")}
-    answer = reasoner.post("/models/chat/completions?api-version=2025-04-01", headers=API_HEADERS, json=inference)
-    assert answer.json()["usage"]["completion_tokens_details"]["reasoning_tokens"] == 0
+    answer = reasoner.post(
+        "/models/chat/completions?api-version=2024-05-01-preview", headers=API_HEADERS, json=inference
+    )
+    assert answer.json()["usage"]["completion_tokens_details"]["reasoning_tokens"] == 128
 
 
 @pytest.mark.contract("AOAI-CHAT-REASONING")

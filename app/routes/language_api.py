@@ -36,10 +36,14 @@ from app.state import AppState
 
 router = RouteTable(prefix="/language")
 
-LANGUAGE_API_VERSIONS = frozenset({"2026-05-01", "2025-11-15-preview", "2025-11-01"})
-# Not in the 2025-11-01 reference. What live does with one there is not recorded; it is refused here because
-# ignoring it would redact something other than what the caller asked for.
-LATER_OPTIONS = {"2025-11-01": ("redactionPolicies", "excludePiiCategories")}
+# The versions a live resource took on 15 December 2026. Azure has others, which were not tried.
+EARLY_API_VERSIONS = frozenset({"2022-05-01", "2023-04-01"})
+LANGUAGE_API_VERSIONS = EARLY_API_VERSIONS | {"2025-11-01", "2025-11-15-preview", "2026-05-01"}
+# Live checked ``redactionPolicies`` at this version and then masked every entity with ``*`` whatever they said.
+POLICIES_IGNORED = "2025-11-01"
+# What live does with these at an early version is not recorded. They are refused here because ignoring one
+# would redact something other than what the caller asked for.
+LATER_OPTIONS = ("redactionPolicies", "excludePiiCategories")
 # Microsoft's Language data limits for synchronous preconfigured features.
 MAX_DOCUMENT_TEXT_ELEMENTS = 5_120
 MAX_DOCUMENTS = 5
@@ -65,21 +69,24 @@ async def _gates(request: Request) -> JSONResponse | None:
             "Access denied due to invalid subscription key or wrong API endpoint. Make sure to provide a valid "
             "key in the 'Ocp-Apim-Subscription-Key' header (or 'api-key' / 'Authorization: Bearer').",
         )
-    version = request.query_params.get("api-version")
-    if not version:
-        return errors.language_error(
-            400,
-            "MissingApiVersionParameter",
-            "The api-version query parameter (?api-version=) is required for all requests.",
-        )
-    if version not in LANGUAGE_API_VERSIONS:
-        return errors.language_error(
-            400,
-            "InvalidApiVersionParameter",
-            f"Unsupported api-version '{version}'. The Language surface supports "
-            f"{', '.join(sorted(LANGUAGE_API_VERSIONS))}.",
-        )
+    if request.query_params.get("api-version") not in LANGUAGE_API_VERSIONS:
+        return errors.resource_not_found()
     return None
+
+
+def _refused(inner: str, message: str = "Invalid Request.") -> JSONResponse:
+    """A parameter refusal as live sent it: no x-ms-error-code, and an outer message of its own."""
+    innererror = {"code": "InvalidParameterValue", "message": inner}
+    error = {"code": "InvalidRequest", "message": message, "innererror": innererror}
+    return JSONResponse(status_code=400, content={"error": error})
+
+
+def _refused_value(parameter: str) -> JSONResponse:
+    return _refused(
+        f"Invalid value for parameter '{parameter}'. Check the API documentation for valid task parameters "
+        "aka.ms/language-service",
+        "Invalid parameter in request",
+    )
 
 
 def _known(names: list[str]) -> set[str]:
@@ -88,12 +95,13 @@ def _known(names: list[str]) -> set[str]:
 
 def _parse_policies(raw: Any) -> list[RedactionPolicy] | JSONResponse:
     if raw is None:
-        return [RedactionPolicy()]
-    items = [raw] if isinstance(raw, dict) else raw
-    if not isinstance(items, list) or not items or not all(isinstance(item, dict) for item in items):
-        return _invalid("'redactionPolicies' must be an object or a non-empty list of objects.")
+        return [RedactionPolicy(is_default=True)]
+    if isinstance(raw, dict):
+        return _refused_value("redactionPolicies.policyKind")
+    if not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
+        return _invalid("'redactionPolicies' must be a list of objects.")
     policies: list[RedactionPolicy] = []
-    for item in items:
+    for item in raw:
         kind = item.get("policyKind", "characterMask")
         if kind not in POLICY_KINDS:
             return _invalid(f"Unsupported policyKind '{kind}'. The simulator supports {', '.join(POLICY_KINDS)}.")
@@ -107,7 +115,11 @@ def _parse_policies(raw: Any) -> list[RedactionPolicy] | JSONResponse:
                 return _invalid("'entityTypes' must be a list of strings.")
             resolved = {canonical_category(name) for name in entity_types_raw}
             entity_types = frozenset(name for name in resolved if name is not None)
-        policies.append(RedactionPolicy(kind=kind, character=character, entity_types=entity_types))
+        policies.append(
+            RedactionPolicy(kind, character, entity_types=entity_types, is_default=item.get("isDefault") is True)
+        )
+    if sum(policy.is_default for policy in policies) != 1:
+        return _refused("Must specify one default redaction policy.")
     return policies
 
 
@@ -139,8 +151,8 @@ async def analyze_text(request: Request) -> Response:
     if not isinstance(parameters, dict):
         return _invalid("'parameters' must be an object.")
     version = request.query_params["api-version"]
-    for option in LATER_OPTIONS.get(version, ()):
-        if parameters.get(option) is not None:
+    for option in LATER_OPTIONS:
+        if version in EARLY_API_VERSIONS and parameters.get(option) is not None:
             return _invalid(f"'{option}' is not part of api-version {version}. Use 2026-05-01.")
     model_version = parameters.get("modelVersion", "latest")
     if model_version not in ("latest", MODEL_VERSION):
@@ -154,17 +166,7 @@ async def analyze_text(request: Request) -> Response:
         categories = _known(pii_categories)
     string_index_type = parameters.get("stringIndexType", DEFAULT_STRING_INDEX_TYPE)
     if not isinstance(string_index_type, str) or string_index_type not in STRING_INDEX_TYPES:
-        # Live sent no x-ms-error-code here, and worded the outer and inner errors differently.
-        inner = (
-            "Invalid value for parameter 'stringIndexType'. Check the API documentation for valid task parameters "
-            "aka.ms/language-service"
-        )
-        error = {
-            "code": "InvalidRequest",
-            "message": "Invalid parameter in request",
-            "innererror": {"code": "InvalidParameterValue", "message": inner},
-        }
-        return JSONResponse(status_code=400, content={"error": error})
+        return _refused_value("stringIndexType")
     excluded = parameters.get("excludePiiCategories")
     if excluded is not None:
         if not isinstance(excluded, list) or not all(isinstance(item, str) for item in excluded):
@@ -174,6 +176,10 @@ async def analyze_text(request: Request) -> Response:
     policies = _parse_policies(parameters.get("redactionPolicies"))
     if isinstance(policies, JSONResponse):
         return policies
+    if version == POLICIES_IGNORED:
+        policies = [RedactionPolicy(is_default=True)]
+    typed = version not in EARLY_API_VERSIONS
+    masked = typed and version != POLICIES_IGNORED
 
     analysis_input = body.get("analysisInput")
     documents = analysis_input.get("documents") if isinstance(analysis_input, dict) else None
@@ -219,13 +225,11 @@ async def analyze_text(request: Request) -> Response:
             )
             continue
         entities = detect(text, categories, simulation_triggers=simulation_triggers)
-        result: dict[str, Any] = {"id": document_id}
-        redacted = redact(text, entities, policies)
-        if redacted is not None:
-            result["redactedText"] = redacted
-        result["entities"] = entity_payloads(text, entities, string_index_type)
-        result["warnings"] = []
-        results.append(result)
+        redaction = redact(text, entities, policies)
+        payloads = entity_payloads(
+            text, entities, string_index_type, typed=typed, redaction=redaction if masked else None
+        )
+        results.append({"redactedText": redaction.text, "id": document_id, "entities": payloads, "warnings": []})
 
     return JSONResponse(
         content={
