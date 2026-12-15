@@ -99,7 +99,7 @@ def _small_embeddings_client(make_client):
     return make_client(config)
 
 
-EMBEDDING_PATHS = ["/openai/v1/embeddings", EMBEDDINGS_PATH, "/models/embeddings?api-version=2025-04-01"]
+EMBEDDING_PATHS = ["/openai/v1/embeddings", EMBEDDINGS_PATH, "/models/embeddings?api-version=2024-05-01-preview"]
 
 
 def _decode(encoded: str) -> list[float]:

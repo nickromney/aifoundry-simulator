@@ -142,7 +142,25 @@ probes name, on both the account and a project.
 uv run python scripts/live_fixture.py --stable-ids --framing .run/surfaces tests/fixtures/live_surfaces.json
 ```
 
-`tests/test_live_surface_replies.py` sends every recorded request from this file
+`--rest`, and then `--rest --follow`, write what that run left open: versions,
+wrong methods, unknown paths, `/models` chat, redaction policies and follow-up
+charges.
+
+```bash
+uv run python scripts/live_fixture.py --stable-ids --framing .run/rest tests/fixtures/live_routes.json
+```
+
+`--last` writes what that left: creating a conversation on the account, repeated
+values in a mask, and the redaction options on the early Language versions.
+
+```bash
+uv run python scripts/live_fixture.py --stable-ids --framing .run/last tests/fixtures/live_last.json
+```
+
+Do not add a GET of `/responses` through a project: it lists every stored
+response, other people's included.
+
+`tests/test_live_surface_replies.py` sends every recorded request from these files
 and `live_schema.json` to the simulator and compares the answers.
 `make replay` does the same over HTTP to the built image.
 `scripts/live_replay.py` says what is compared and what is left out.

@@ -155,8 +155,8 @@ def test_server_faults(client, fault_type, status, code):
         ("/openai/v1/chat/completions", chat_body("hi", model="gpt-demo")),
         ("/openai/v1/embeddings", {"input": "hi", "model": "text-embedding-demo"}),
         ("/openai/v1/responses", {"input": "hi", "model": "gpt-demo"}),
-        ("/models/chat/completions?api-version=2025-04-01", chat_body("hi", model="gpt-demo")),
-        ("/models/embeddings?api-version=2025-04-01", {"input": ["hi"], "model": "text-embedding-demo"}),
+        ("/models/chat/completions?api-version=2024-05-01-preview", chat_body("hi", model="gpt-demo")),
+        ("/models/embeddings?api-version=2024-05-01-preview", {"input": ["hi"], "model": "text-embedding-demo"}),
     ],
 )
 def test_a_fault_covers_every_inference_route(client, path, body):

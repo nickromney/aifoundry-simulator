@@ -14,8 +14,9 @@ import pytest
 from starlette.testclient import TestClient
 
 from app.main import create_app
+from app.response_store import EMPTY
 from scripts import live_replay
-from scripts.live_replay import SURFACES
+from scripts.live_replay import LAST, ROUTES, SURFACES
 from tests.conftest import sse_data_events
 
 RECORDED = live_replay.recorded()
@@ -34,9 +35,10 @@ def paging_ids(client):
 
 
 def test_the_recording_is_whole():
-    assert (len(SURFACES), len(RECORDED)) == (108, 208)
-    assert live_replay.SEPARATE.keys() <= SURFACES.keys()
-    assert not live_replay.SCHEMA.keys() & SURFACES.keys()
+    assert (len(SURFACES), len(ROUTES), len(LAST), len(RECORDED)) == (108, 87, 9, 294)
+    assert live_replay.SEPARATE.keys() <= SURFACES.keys() | ROUTES.keys() | LAST.keys()
+    names = [*live_replay.SCHEMA, *SURFACES, *ROUTES, *LAST]
+    assert len(names) == len(set(names))
 
 
 @pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE", "V1-PROJECT-ENDPOINT")
@@ -159,3 +161,79 @@ def test_a_chat_request_is_charged_for_its_messages_tools_and_schema(tmp_path):
         answered = live_replay.send(TestClient(create_app(path)), name, RECORDED[name])
         left = [int(h["x-ratelimit-remaining-tokens"]) for h in (answered.headers, RECORDED[name]["headers"])]
         assert abs(left[0] - left[1]) <= 8, (name, left)
+
+
+@pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
+def test_a_response_that_continues_another_is_charged_for_the_turns_before_it(tmp_path):
+    document = live_replay.config()
+    document["deployments"][0]["tokens_per_minute"] = 10_000
+    path = tmp_path / "foundry.json"
+    path.write_text(json.dumps(document))
+
+    def charged(name, previous=None, answer="pong"):
+        """A fresh limit for each request, as live's minute had passed; ``previous`` is stored with live's answer."""
+        app = create_app(path)
+        request = dict(ROUTES[name]["request"])
+        if previous is not None:
+            context = EMPTY.extend([{"role": "user", "content": previous}, {"role": "assistant", "content": answer}])
+            app.state.foundry.responses.put({"id": "resp_before"}, [], context)
+            request["previous_response_id"] = "resp_before"
+        answered = live_replay.send(TestClient(app), name, {**ROUTES[name], "request": request})
+        assert answered.status_code == 200, answered.text
+        return 10_000 - int(answered.headers["x-ratelimit-remaining-tokens"])
+
+    def live(name):
+        return 10_000 - int(ROUTES[name]["headers"]["x-ratelimit-remaining-tokens"])
+
+    first = ROUTES["8-turn-first"]["request"]["input"]
+    assert charged("8-turn-first") == live("8-turn-first") == 975
+    assert charged("8-turn-second", first) == live("8-turn-second") == 979
+
+
+@pytest.mark.contract("V1-CONVERSATIONS")
+def test_a_response_in_a_conversation_is_charged_for_its_items(tmp_path):
+    document = live_replay.config()
+    document["deployments"][0]["tokens_per_minute"] = 10_000
+    path = tmp_path / "foundry.json"
+    path.write_text(json.dumps(document))
+    client = TestClient(create_app(path))
+    headers = {"api-key": live_replay.KEY}
+    items = {"items": [{"role": "user", "content": "a" * 400}]}
+    made = client.post("/api/projects/demo/openai/v1/conversations", headers=headers, json=items).json()["id"]
+    for named in (made, {"id": made}):
+        body = {"model": "gpt-6.1-terra", "input": "Go on", "conversation": named, "store": False}
+        answered = client.post("/openai/v1/responses", headers=headers, json=body)
+        assert answered.status_code == 200
+    left = int(answered.headers["x-ratelimit-remaining-tokens"])
+    # The first answer is in the conversation too when the second is charged.
+    assert 10_000 - left > 2 * (405 // 4)
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+@pytest.mark.parametrize("name", sorted(name for name in LAST if "9-language" in name and LAST[name]["status"] == 200))
+def test_a_document_without_a_date_is_redacted_as_live(client, name):
+    """Options an early version ignores, and one number for a repeated value."""
+    request, live = LAST[name]["request"], LAST[name]["body"]["results"]["documents"][0]
+    first = {**request, "analysisInput": {"documents": request["analysisInput"]["documents"][:1]}}
+    seen = {**LAST[name], "request": first}
+    seen["body"] = {**seen["body"], "results": {**seen["body"]["results"], "documents": [live]}}
+    problem = live_replay.difference(client, name, seen, {})
+    assert problem is None, problem
+
+
+def test_a_document_numbers_its_masks_from_one(client):
+    """Live gave one address the number 2 in both documents, by the order within each."""
+    live = LAST["9-language-repeated"]
+    assert [d["redactedText"] for d in live["body"]["results"]["documents"]] == [
+        "Write to [EMAIL-1], [EMAIL-2], then [EMAIL-1] again.",
+        "[DATEANDTIME-1] [EMAIL-2] and [EMAIL-3].",
+    ]
+    ours = live_replay.send(client, "9", live).json()["results"]["documents"]
+    assert ours[1]["redactedText"] == "Now [EMAIL-1] and [EMAIL-2]."
+
+
+def test_a_negative_limit_is_refused_as_live(client, paging_ids):
+    seen = ROUTES["8-items-limit-negative"]
+    made = next(iter(paging_ids.values()))
+    refused = live_replay.send(client, "8-items-limit-negative", seen, f"/responses/{made}/input_items?limit=-1")
+    assert (refused.status_code, refused.json()) == (seen["status"], seen["body"])

@@ -10,14 +10,14 @@ same service here.
 | Project / hub | not modelled | one config file plays the whole resource; the project endpoint `/api/projects/{project}/openai/v1` serves the v1 API for any project name |
 | Deployment type (SKU), model version, version update policy | `sku`, `model_version`, `version_upgrade_option` on a deployment | `sku` and the upgrade option are metadata the management API reports. `model_version` also sets `x-ms-served-model` on a 200 |
 | Model router (`model: "auto"`) | the first chat deployment answers | its name is the response's `model` |
-| Conversations | `/openai/v1/conversations` | in memory; a Responses request with `conversation` reads and appends |
+| Conversations | `/api/projects/{project}/openai/v1/conversations` | project only, 404 on the account as live; in memory; a Responses request with `conversation` reads and appends |
 | Model deployment | `deployments[]` entry in the config | name is the routing key for both URL path and v1 `model` body field |
 | Deployed model (gpt-4o-mini etc.) | `model` field in management metadata | routing and the response `model` use the deployment name. The model selects rules (`app/model_rules.py`) and, with its version, `x-ms-served-model` |
 | API key (resource key) | `auth.api_keys[]`, sent as `api-key` header | demo values ship in the repo, local use only |
 | Entra ID bearer token | `Authorization: Bearer <jwt>` validated against `auth.entra` when enabled; otherwise the bearer value is checked as a key | RS256 only, issuer keys from JWKS or a PEM file — see [Keyless auth](#keyless-auth-managed-identity) |
 | Azure RBAC data-plane role assignment | `auth.entra.role_assignments` (principal `oid`/`sub` → role names) | flat per-resource map; no scope inheritance, groups or deny assignments |
 | `disableLocalAuth` resource property | `auth.disable_local_auth: true` | rejects `api-key`, `Ocp-Apim-Subscription-Key` and key-as-bearer; requires `auth.entra.enabled` |
-| `api-version` query parameter | enforced on deployment-scoped, `/models`, and `/contentsafety` routes | deployment-scoped and Content Safety routes answer 404 `Resource not found` when it is absent or older than the first version, and check nothing else; `/models` takes `2024-05-01-preview` and `2025-04-01` (the second not tried live), and answers absence with `MissingApiVersionParameter` |
+| `api-version` query parameter | enforced on deployment-scoped, `/models`, `/contentsafety` and `/language` routes | a version that is not served is 404 `Resource not found`. Deployment-scoped and Content Safety routes need a date from the first version up to today, and do not check it against a list; `/models` takes `2024-05-01-preview` or none; `/language` takes the five [recorded](PII.md#versions) |
 | Azure OpenAI data-plane (`/openai/deployments/...`) | `app/routes/inference.py` azure_router | chat completions + embeddings |
 | Foundry v1 API (`/openai/v1/...`) | v1_router | model in body routes to a deployment; no api-version required |
 | Azure AI Model Inference (`/models/...`) | models_router | the route non-OpenAI models use in Foundry |

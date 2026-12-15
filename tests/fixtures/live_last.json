@@ -1,0 +1,667 @@
+{
+  "9-conversation-create": {
+    "request": {},
+    "status": 404,
+    "path": "/conversations",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": {
+        "code": "404",
+        "message": "Resource not found"
+      }
+    }
+  },
+  "9-language-2022-05-01-exclude": {
+    "request": {
+      "kind": "PiiEntityRecognition",
+      "analysisInput": {
+        "documents": [
+          {
+            "id": "1",
+            "language": "en",
+            "text": "Write to a@example.com, b@example.com, then a@example.com again."
+          },
+          {
+            "id": "2",
+            "language": "en",
+            "text": "Now b@example.com and c@example.com."
+          }
+        ]
+      },
+      "parameters": {
+        "excludePiiCategories": [
+          "Email"
+        ]
+      }
+    },
+    "status": 200,
+    "path": "/language/:analyze-text?api-version=2022-05-01",
+    "endpoint": "root",
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "kind": "PiiEntityRecognitionResults",
+      "results": {
+        "documents": [
+          {
+            "redactedText": "Write to *************, *************, then ************* again.",
+            "id": "1",
+            "entities": [
+              {
+                "text": "a@example.com",
+                "category": "Email",
+                "offset": 9,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "b@example.com",
+                "category": "Email",
+                "offset": 24,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "a@example.com",
+                "category": "Email",
+                "offset": 44,
+                "length": 13,
+                "confidenceScore": 0.8
+              }
+            ],
+            "warnings": []
+          },
+          {
+            "redactedText": "*** ************* and *************.",
+            "id": "2",
+            "entities": [
+              {
+                "text": "Now",
+                "category": "DateTime",
+                "offset": 0,
+                "length": 3,
+                "confidenceScore": 0.99
+              },
+              {
+                "text": "b@example.com",
+                "category": "Email",
+                "offset": 4,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "c@example.com",
+                "category": "Email",
+                "offset": 22,
+                "length": 13,
+                "confidenceScore": 0.8
+              }
+            ],
+            "warnings": []
+          }
+        ],
+        "errors": [],
+        "modelVersion": "2026-05-01"
+      }
+    }
+  },
+  "9-language-2022-05-01-mask": {
+    "request": {
+      "kind": "PiiEntityRecognition",
+      "analysisInput": {
+        "documents": [
+          {
+            "id": "1",
+            "language": "en",
+            "text": "Write to a@example.com, b@example.com, then a@example.com again."
+          },
+          {
+            "id": "2",
+            "language": "en",
+            "text": "Now b@example.com and c@example.com."
+          }
+        ]
+      },
+      "parameters": {
+        "redactionPolicies": [
+          {
+            "policyKind": "entityMask",
+            "policyName": "main",
+            "isDefault": true
+          }
+        ]
+      }
+    },
+    "status": 200,
+    "path": "/language/:analyze-text?api-version=2022-05-01",
+    "endpoint": "root",
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "kind": "PiiEntityRecognitionResults",
+      "results": {
+        "documents": [
+          {
+            "redactedText": "Write to *************, *************, then ************* again.",
+            "id": "1",
+            "entities": [
+              {
+                "text": "a@example.com",
+                "category": "Email",
+                "offset": 9,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "b@example.com",
+                "category": "Email",
+                "offset": 24,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "a@example.com",
+                "category": "Email",
+                "offset": 44,
+                "length": 13,
+                "confidenceScore": 0.8
+              }
+            ],
+            "warnings": []
+          },
+          {
+            "redactedText": "*** ************* and *************.",
+            "id": "2",
+            "entities": [
+              {
+                "text": "Now",
+                "category": "DateTime",
+                "offset": 0,
+                "length": 3,
+                "confidenceScore": 0.99
+              },
+              {
+                "text": "b@example.com",
+                "category": "Email",
+                "offset": 4,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "c@example.com",
+                "category": "Email",
+                "offset": 22,
+                "length": 13,
+                "confidenceScore": 0.8
+              }
+            ],
+            "warnings": []
+          }
+        ],
+        "errors": [],
+        "modelVersion": "2026-05-01"
+      }
+    }
+  },
+  "9-language-2022-05-01-object": {
+    "request": {
+      "kind": "PiiEntityRecognition",
+      "analysisInput": {
+        "documents": [
+          {
+            "id": "1",
+            "language": "en",
+            "text": "Write to a@example.com, b@example.com, then a@example.com again."
+          },
+          {
+            "id": "2",
+            "language": "en",
+            "text": "Now b@example.com and c@example.com."
+          }
+        ]
+      },
+      "parameters": {
+        "redactionPolicies": {
+          "policyKind": "noMask"
+        }
+      }
+    },
+    "status": 400,
+    "path": "/language/:analyze-text?api-version=2022-05-01",
+    "endpoint": "root",
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "InvalidRequest",
+        "message": "Invalid parameter in request",
+        "innererror": {
+          "code": "InvalidParameterValue",
+          "message": "Invalid value for parameter 'redactionPolicies.policyKind'. Check the API documentation for valid task parameters aka.ms/language-service"
+        }
+      }
+    }
+  },
+  "9-language-2023-04-01-exclude": {
+    "request": {
+      "kind": "PiiEntityRecognition",
+      "analysisInput": {
+        "documents": [
+          {
+            "id": "1",
+            "language": "en",
+            "text": "Write to a@example.com, b@example.com, then a@example.com again."
+          },
+          {
+            "id": "2",
+            "language": "en",
+            "text": "Now b@example.com and c@example.com."
+          }
+        ]
+      },
+      "parameters": {
+        "excludePiiCategories": [
+          "Email"
+        ]
+      }
+    },
+    "status": 200,
+    "path": "/language/:analyze-text?api-version=2023-04-01",
+    "endpoint": "root",
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "kind": "PiiEntityRecognitionResults",
+      "results": {
+        "documents": [
+          {
+            "redactedText": "Write to *************, *************, then ************* again.",
+            "id": "1",
+            "entities": [
+              {
+                "text": "a@example.com",
+                "category": "Email",
+                "offset": 9,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "b@example.com",
+                "category": "Email",
+                "offset": 24,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "a@example.com",
+                "category": "Email",
+                "offset": 44,
+                "length": 13,
+                "confidenceScore": 0.8
+              }
+            ],
+            "warnings": []
+          },
+          {
+            "redactedText": "*** ************* and *************.",
+            "id": "2",
+            "entities": [
+              {
+                "text": "Now",
+                "category": "DateTime",
+                "offset": 0,
+                "length": 3,
+                "confidenceScore": 0.99
+              },
+              {
+                "text": "b@example.com",
+                "category": "Email",
+                "offset": 4,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "c@example.com",
+                "category": "Email",
+                "offset": 22,
+                "length": 13,
+                "confidenceScore": 0.8
+              }
+            ],
+            "warnings": []
+          }
+        ],
+        "errors": [],
+        "modelVersion": "2026-05-01"
+      }
+    }
+  },
+  "9-language-2023-04-01-mask": {
+    "request": {
+      "kind": "PiiEntityRecognition",
+      "analysisInput": {
+        "documents": [
+          {
+            "id": "1",
+            "language": "en",
+            "text": "Write to a@example.com, b@example.com, then a@example.com again."
+          },
+          {
+            "id": "2",
+            "language": "en",
+            "text": "Now b@example.com and c@example.com."
+          }
+        ]
+      },
+      "parameters": {
+        "redactionPolicies": [
+          {
+            "policyKind": "entityMask",
+            "policyName": "main",
+            "isDefault": true
+          }
+        ]
+      }
+    },
+    "status": 200,
+    "path": "/language/:analyze-text?api-version=2023-04-01",
+    "endpoint": "root",
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "kind": "PiiEntityRecognitionResults",
+      "results": {
+        "documents": [
+          {
+            "redactedText": "Write to *************, *************, then ************* again.",
+            "id": "1",
+            "entities": [
+              {
+                "text": "a@example.com",
+                "category": "Email",
+                "offset": 9,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "b@example.com",
+                "category": "Email",
+                "offset": 24,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "a@example.com",
+                "category": "Email",
+                "offset": 44,
+                "length": 13,
+                "confidenceScore": 0.8
+              }
+            ],
+            "warnings": []
+          },
+          {
+            "redactedText": "*** ************* and *************.",
+            "id": "2",
+            "entities": [
+              {
+                "text": "Now",
+                "category": "DateTime",
+                "offset": 0,
+                "length": 3,
+                "confidenceScore": 0.99
+              },
+              {
+                "text": "b@example.com",
+                "category": "Email",
+                "offset": 4,
+                "length": 13,
+                "confidenceScore": 0.8
+              },
+              {
+                "text": "c@example.com",
+                "category": "Email",
+                "offset": 22,
+                "length": 13,
+                "confidenceScore": 0.8
+              }
+            ],
+            "warnings": []
+          }
+        ],
+        "errors": [],
+        "modelVersion": "2026-05-01"
+      }
+    }
+  },
+  "9-language-2023-04-01-object": {
+    "request": {
+      "kind": "PiiEntityRecognition",
+      "analysisInput": {
+        "documents": [
+          {
+            "id": "1",
+            "language": "en",
+            "text": "Write to a@example.com, b@example.com, then a@example.com again."
+          },
+          {
+            "id": "2",
+            "language": "en",
+            "text": "Now b@example.com and c@example.com."
+          }
+        ]
+      },
+      "parameters": {
+        "redactionPolicies": {
+          "policyKind": "noMask"
+        }
+      }
+    },
+    "status": 400,
+    "path": "/language/:analyze-text?api-version=2023-04-01",
+    "endpoint": "root",
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "InvalidRequest",
+        "message": "Invalid parameter in request",
+        "innererror": {
+          "code": "InvalidParameterValue",
+          "message": "Invalid value for parameter 'redactionPolicies.policyKind'. Check the API documentation for valid task parameters aka.ms/language-service"
+        }
+      }
+    }
+  },
+  "9-language-repeated": {
+    "request": {
+      "kind": "PiiEntityRecognition",
+      "analysisInput": {
+        "documents": [
+          {
+            "id": "1",
+            "language": "en",
+            "text": "Write to a@example.com, b@example.com, then a@example.com again."
+          },
+          {
+            "id": "2",
+            "language": "en",
+            "text": "Now b@example.com and c@example.com."
+          }
+        ]
+      },
+      "parameters": {
+        "redactionPolicies": [
+          {
+            "policyKind": "entityMask",
+            "policyName": "main",
+            "isDefault": true
+          }
+        ]
+      }
+    },
+    "status": 200,
+    "path": "/language/:analyze-text?api-version=2026-05-01",
+    "endpoint": "root",
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "kind": "PiiEntityRecognitionResults",
+      "results": {
+        "documents": [
+          {
+            "redactedText": "Write to [EMAIL-1], [EMAIL-2], then [EMAIL-1] again.",
+            "id": "1",
+            "entities": [
+              {
+                "text": "a@example.com",
+                "category": "Email",
+                "type": "Email",
+                "offset": 9,
+                "length": 13,
+                "mask": "[EMAIL-1]",
+                "maskOffset": 9,
+                "maskLength": 9,
+                "confidenceScore": 0.8,
+                "tags": [
+                  {
+                    "name": "Email",
+                    "confidenceScore": 0.8
+                  }
+                ]
+              },
+              {
+                "text": "b@example.com",
+                "category": "Email",
+                "type": "Email",
+                "offset": 24,
+                "length": 13,
+                "mask": "[EMAIL-2]",
+                "maskOffset": 20,
+                "maskLength": 9,
+                "confidenceScore": 0.8,
+                "tags": [
+                  {
+                    "name": "Email",
+                    "confidenceScore": 0.8
+                  }
+                ]
+              },
+              {
+                "text": "a@example.com",
+                "category": "Email",
+                "type": "Email",
+                "offset": 44,
+                "length": 13,
+                "mask": "[EMAIL-1]",
+                "maskOffset": 36,
+                "maskLength": 9,
+                "confidenceScore": 0.8,
+                "tags": [
+                  {
+                    "name": "Email",
+                    "confidenceScore": 0.8
+                  }
+                ]
+              }
+            ],
+            "warnings": []
+          },
+          {
+            "redactedText": "[DATEANDTIME-1] [EMAIL-2] and [EMAIL-3].",
+            "id": "2",
+            "entities": [
+              {
+                "text": "Now",
+                "category": "DateTime",
+                "type": "DateAndTime",
+                "offset": 0,
+                "length": 3,
+                "mask": "[DATEANDTIME-1]",
+                "maskOffset": 0,
+                "maskLength": 15,
+                "confidenceScore": 0.99,
+                "tags": [
+                  {
+                    "name": "DateAndTime",
+                    "confidenceScore": 0.99
+                  },
+                  {
+                    "name": "DateTime",
+                    "confidenceScore": 0.99
+                  }
+                ]
+              },
+              {
+                "text": "b@example.com",
+                "category": "Email",
+                "type": "Email",
+                "offset": 4,
+                "length": 13,
+                "mask": "[EMAIL-2]",
+                "maskOffset": 16,
+                "maskLength": 9,
+                "confidenceScore": 0.8,
+                "tags": [
+                  {
+                    "name": "Email",
+                    "confidenceScore": 0.8
+                  }
+                ]
+              },
+              {
+                "text": "c@example.com",
+                "category": "Email",
+                "type": "Email",
+                "offset": 22,
+                "length": 13,
+                "mask": "[EMAIL-3]",
+                "maskOffset": 30,
+                "maskLength": 9,
+                "confidenceScore": 0.8,
+                "tags": [
+                  {
+                    "name": "Email",
+                    "confidenceScore": 0.8
+                  }
+                ]
+              }
+            ],
+            "warnings": []
+          }
+        ],
+        "errors": [],
+        "modelVersion": "2026-05-01"
+      }
+    }
+  },
+  "9e-too-many": {
+    "request": {
+      "model": "text-embedding-3-small",
+      "input": "<2049 strings>"
+    },
+    "status": 429,
+    "path": "/embeddings",
+    "headers": {
+      "content-type": "application/json",
+      "retry-after": "60",
+      "x-ratelimit-reset-tokens": "60",
+      "x-ratelimit-limit-tokens": "1000"
+    },
+    "body": {
+      "error": {
+        "code": "RateLimitReached",
+        "message": "Your requests to text-embedding-3-small for text-embedding-3-small in region have exceeded the call rate limit for your current AIServices S0 pricing tier. This request was for Creates an embedding vector representing the input text. under OpenAI Language Model Instance API. Please retry after 60 seconds. To increase your default rate limit, visit: https://aka.ms/oai/quotaincrease."
+      }
+    }
+  }
+}

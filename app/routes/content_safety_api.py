@@ -34,6 +34,8 @@ router = RouteTable(prefix="/contentsafety")
 PROTECTED_MATERIAL_TRIGGER = "[simulate:protected-material]"
 
 MAX_TEXT_LENGTH = 10_000
+# Live refused 2023-04-30-preview.
+EARLIEST_API_VERSION = "2023-10-01"
 # The reference types the item list's paging options as int32.
 MAX_INT32 = 2**31 - 1
 
@@ -54,8 +56,8 @@ async def _gates(request: Request) -> JSONResponse | None:
             "Access denied due to invalid subscription key. Provide a valid key in the "
             "'Ocp-Apim-Subscription-Key' header (or 'api-key' / 'Authorization: Bearer').",
         )
-    if errors.api_version_unserved(request.query_params.get("api-version"), "2023-04-30"):
-        return errors.unserved_api_version()
+    if errors.api_version_unserved(request.query_params.get("api-version"), EARLIEST_API_VERSION):
+        return errors.resource_not_found()
     return None
 
 

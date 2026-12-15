@@ -38,19 +38,29 @@ def test_an_unknown_path_outside_the_simulators_own_is_an_azure_404(client):
     for path in ("openai/v1/nope", "deployments", "openai/deployments/gpt-demo/chat/completions"):
         response = client.get(f"/api/projects/demo/{path}", headers=API_HEADERS)
         assert response.status_code == 404, path
-        assert response.headers["content-type"].startswith("application/problem+json"), path
-        assert response.json()["title"] == "Not Found", path
+        assert response.content == b"" and "content-type" not in response.headers, path
 
 
-def test_a_wrong_method_is_a_json_405_that_names_the_method_allowed(client):
+def test_a_wrong_method_on_an_azure_route_is_the_404_of_an_unknown_path(client):
+    for method, path in (
+        ("PUT", "/openai/v1/models"),
+        ("GET", "/openai/v1/chat/completions"),
+        ("DELETE", "/contentsafety/text:analyze"),
+        ("PATCH", "/openai/v1/responses/resp_1"),
+    ):
+        response = client.request(method, path, headers=API_HEADERS)
+        assert response.status_code == 404, (method, path)
+        assert response.json() == {"error": {"code": "404", "message": "Resource not found"}}, (method, path)
+    project = client.put("/api/projects/demo/openai/v1/models", headers=API_HEADERS)
+    assert project.status_code == 404 and project.content == b""
+
+
+def test_a_wrong_method_on_the_simulators_own_route_is_a_json_405_that_names_the_method_allowed(client):
     for method, path, allowed in (
         ("POST", "/foundry/health", "GET"),
-        ("PUT", "/openai/v1/models", "GET"),
-        ("GET", "/openai/v1/chat/completions", "POST"),
-        ("DELETE", "/contentsafety/text:analyze", "POST"),
+        ("POST", "/", "GET"),
         # Several routes share the path: the first one registered names its method.
         ("POST", "/foundry/management/faults", "GET"),
-        ("PATCH", "/openai/v1/responses/resp_1", "DELETE"),
         ("OPTIONS", "/foundry/health", "GET"),
     ):
         response = client.request(method, path, headers=API_HEADERS)

@@ -28,7 +28,8 @@ resource in December 2026, `gpt-6.1-terra` and `gpt-5.6-luna` got 1 RPM per
 from the other: set `requests_per_minute` yourself if you want it.
 
 Requests are given back one at a time, as a live deployment gave them back:
-10 RPM is one request every 6 seconds, with up to 10 owed at once. Azure also
+10 RPM is one request every 6 seconds, and a request is admitted while less than
+10 are owed. Azure also
 lets some deployments owe less than a minute's worth: that embeddings deployment
 is listed with its 6 RPM as 1 request every 10 seconds. Set
 `request_window_seconds` (1 to 60, default 60) to copy that:
@@ -55,18 +56,19 @@ validation, carries the headers for the limits it declares:
 | Header | Value |
 | --- | --- |
 | `x-ratelimit-limit-requests` | Requests that can be owed at once: `requests_per_minute`, unless the window is shorter than a minute |
-| `x-ratelimit-remaining-requests` | Requests that can be sent now; `-1` on a 429 from the request limit, lower after a lowered limit (below) |
+| `x-ratelimit-remaining-requests` | The limit less what is owed, to the nearest whole request: `0` or `-1` around a 429 from the request limit, lower after a lowered limit (below) |
 | `x-ratelimit-limit-tokens` | `tokens_per_minute` |
 | `x-ratelimit-remaining-tokens` | Tokens left in the window; `0` on a 429 from the token limit |
-| `x-ratelimit-reset-requests` | Seconds until every request has been given back, when `requests_per_minute` is set |
+| `x-ratelimit-reset-requests` | Whole seconds, rounded down, until every request has been given back, when `requests_per_minute` is set |
 | `x-ratelimit-reset-tokens` | Seconds until the token window ends, when `tokens_per_minute` is set |
 | `x-ratelimit-renewalperiod-requests`, `x-ratelimit-renewalperiod-tokens` | Length of each window in seconds |
 
-These are the values a live deployment sent on 11 December 2026. With 10 RPM,
-the first answer has 9 remaining and a reset of 6; a request sent when all 10 are
-owed gets a 429 with `Retry-After: 6`, `-1` remaining and a reset of 66 (live
-counted the refused request in both, and sent 65 because its ten requests took a
-second).
+These are the values live deployments sent on 11 and 15 December 2026. With 10
+RPM the first answer has 9 remaining and a reset of 6. A burst gets eleven
+answers, because by the eleventh a part of the first request has been given back:
+the eleventh reports `-1` remaining and a reset of 65, and so does the 429 that
+the twelfth gets, with `Retry-After: 6`. The refused request is not counted. An
+answer reports what was left when its request arrived.
 
 An answered embeddings request carries only `x-ratelimit-limit-tokens` and
 `x-ratelimit-remaining-tokens`, as live did, and nothing when only a request
@@ -123,25 +125,26 @@ A deployment with no limits sends none of these headers.
 ## How requests are counted
 
 - **Requests.** An admitted request is owed, and one owed request is given
-  back every `60 / requests_per_minute` seconds. A request is admitted while
-  fewer than the limit are owed: `requests_per_minute`, or its share of
-  `request_window_seconds`. So 10 RPM answers ten at once and then one every 6
-  seconds. A limit changed by a deployment write applies to what is already owed.
-  Lowered below what is owed, it refuses every request until one more fits at
-  the new rate, and the debt is kept, not cut to the new limit: 3 owed at 3 RPM
-  and then a limit of 1 wait 180 seconds. Such a 429 reports the limit less
-  what is owed and the refused request, unclamped (`-3` remaining, a reset of
-  240), as the reset already counts both; live was only recorded at `-1`.
+  back every `60 / requests_per_minute` seconds, continuously. A request is
+  admitted while less than the limit is owed: `requests_per_minute`, or its share of
+  `request_window_seconds`. So 10 RPM answers eleven in a burst and then one
+  every 6 seconds. `tests/test_rate_limits.py` replays a live deployment's answers
+  at 3 RPM, to the second. A limit changed by a deployment write applies to what is
+  already owed, from the next request. Lowered below what is owed, it refuses every
+  request until less than the new limit is owed, and the debt is kept, not cut to
+  the new limit: 3 owed at 3 RPM and then a limit of 1 wait 120 seconds. Such a 429
+  reports the limit less what is owed, unclamped (`-2` remaining, a reset of 180).
 - **What counts.** A request counts when it is admitted: after authentication
   and deployment resolution, so a 401 or `DeploymentNotFound` is not counted,
-  and a refused request is not counted either, though its headers report it. An
+  and a refused request is not counted either. An
   admitted request that then fails validation still counts as a request.
 - **Token window.** One fixed 60-second window per deployment, opened by the
   first request after the previous one ended. All three route families (Azure
   OpenAI, Foundry v1, Model Inference) share a deployment's limits.
 - **Tokens.** A request is charged when it arrives, for an estimate of its
   prompt, as a live deployment charged it: the characters of its `input`,
-  `messages` and `instructions` text divided by four and rounded down. Chat adds
+  `messages` and `instructions` text divided by four and rounded down, with the
+  turns and answers of a `previous_response_id` or a conversation counted too. Chat adds
   4, and 4 for each message, 110 if it has tools, and a quarter of a
   `json_schema` format's JSON less 28. On Responses tools and a schema cost
   nothing, and the output limit and the answer cost nothing anywhere, so what
@@ -159,8 +162,9 @@ message, 1 then 2 and 2 for the three embeddings calls. On chat, live charged th
 model's own count of the prompt. The simulator has no tokenizer, so the chat
 additions are fitted to the recordings and come within 8 tokens of each one:
 one to four messages, one tool, and small schemas. Larger tools and schemas were
-not recorded. Earlier turns that a request does not send count for nothing here;
-what live charges for them was not recorded either.
+not recorded. A live follow-up of 15 December 2026 was charged 979 tokens where
+its own prompt alone is 3 and the turn before it was charged 975. Charging a
+conversation's items the same way follows from that and was not recorded.
 
 ## What differs from Azure
 
@@ -173,16 +177,19 @@ is **adapted**:
 - A live deployment answered a request that failed validation with no rate-limit
   headers at all, so it probably checks the body before the limiter. The
   simulator counts and charges such a request.
-- Azure can throttle a burst before its limit is reached. The simulator admits
-  requests until the limit's worth are owed.
+- Azure can throttle a burst before its limit is reached. The simulator does not.
+- Live's `retry-after-ms` is exact (`17547` beside `Retry-After: 18`). The
+  simulator's is the whole seconds.
+- A lowered limit applies here from the next request. Live went on enforcing 3 a
+  minute for the seven and a half minutes it was watched after a change to 1, though
+  Resource Manager listed the new limit at once. What it does with requests already
+  owed when the new limit arrives was not recorded.
 - The 429 message is the simulator's own wording, except on v1 chat.
 - Live sent `x-ratelimit-reset-tokens: 0` on every reply, a token 429 included,
   and a `Retry-After` of 30 on that 429. The simulator sends the seconds until
   the token window ends in both.
 - Live did not count a 429 from the token limit against requests in its
   headers either, but what it does with repeated refusals was not recorded.
-- A live embeddings deployment listed as one request per 10 seconds answered two
-  inside 10 seconds. The simulator refuses the second.
 - There is no provisioned-throughput (PTU) behaviour and no quota shared
   between deployments of a model.
 

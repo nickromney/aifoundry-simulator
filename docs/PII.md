@@ -69,33 +69,44 @@ with only entity characters replaced by `*`, so it is still valid JSON:
 | Part | Accepted |
 | --- | --- |
 | Path | `POST /language/:analyze-text` |
-| `api-version` | `2026-05-01`, `2025-11-15-preview` or `2025-11-01`; missing → 400 `MissingApiVersionParameter` (the simulator's own; not recorded), other values → 400 `InvalidApiVersionParameter` |
+| `api-version` | `2026-05-01`, `2025-11-15-preview`, `2025-11-01`, `2023-04-01` or `2022-05-01`, the five a live resource answered; missing or any other value → 404 `Resource not found`. See [Versions](#versions) |
 | Auth | `Ocp-Apim-Subscription-Key`, `api-key` or `Authorization: Bearer`, checked against `auth.api_keys`; failure → 401 |
 | `kind` | `PiiEntityRecognition` only; other kinds → 400 |
 | `parameters.modelVersion` | `latest` (default) or `2026-05-01` |
 | `parameters.piiCategories` | optional list of the categories below (case-insensitive); absent means all |
 | `parameters.excludePiiCategories` | optional list of the categories below (case-insensitive), removed from whatever `piiCategories` selects; an exclusion wins over an inclusion. As live does, an unknown name in either list is ignored |
 | `parameters.stringIndexType` | `TextElements_v8` (default), `UnicodeCodePoint` or `Utf16CodeUnit`; any other value → 400, the singular `TextElement_v8` included, as live answered it. See [Offsets](#offsets-and-stringindextype) |
-| `parameters.redactionPolicies` | optional object, or list of objects, with `policyKind` `characterMask` (default), `entityMask` or `noMask`, `redactionCharacter` (default `*`) and optional `entityTypes` to scope a policy |
+| `parameters.redactionPolicies` | optional list of objects, exactly one of them with `isDefault: true`. Each has a `policyKind` of `characterMask` (default), `entityMask`, `noMask` or `syntheticReplacement`, a `redactionCharacter` (default `*`) and optional `entityTypes` to scope it. A single object, or a list with no default, is 400 as live; two defaults are refused the same way, which was not recorded |
 | `analysisInput.documents` | 1–5 documents, each with a unique string `id`, string `text` and optional `language` |
 
 Redaction policies:
 
 - `characterMask` replaces each entity character with `redactionCharacter`
   (one of `! # $ % & * + - = ? @ ^ _ ~`). Length and offsets are unchanged.
-- `entityMask` replaces each entity with `[CATEGORY_N]`, for example
-  `[EMAIL_1]`; the same text gets the same number.
-- `noMask` returns entities and omits `redactedText`.
+- `entityMask` replaces each entity with `[CATEGORY-N]`. One count runs across
+  all categories, so an email and then a phone number become `[EMAIL-1]` and
+  `[PHONENUMBER-2]`. A repeated text keeps its number, and each document starts
+  again at 1, as live did.
+- `noMask` returns the entities, with `redactedText` the same as the text sent.
 - `syntheticReplacement` replaces each entity with a stand-in of its own kind,
   such as `sam.johnson@example.com` for an email address. The stand-ins are a
   small fixed set of reserved values (documentation domains and address ranges,
   test card numbers). The entity's text picks one, so the same value is always
   replaced the same way; Azure picks at random.
 
-`redactionPolicies` and `excludePiiCategories` are not in Microsoft's
-[2025-11-01 reference](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2025-11-01).
-With that version each is a 400 here, so that a caller is not given a different
-redaction from the one it asked for. What Azure does with them was not recorded.
+### Versions
+
+Recorded on 15 December 2026:
+
+| Version | Entity fields beyond `category`, `text`, `offset`, `length` and `confidenceScore` | `redactionPolicies` | `excludePiiCategories` |
+| --- | --- | --- | --- |
+| `2022-05-01`, `2023-04-01` | none | checked, **then ignored** | **ignored** |
+| `2025-11-01` | `type`, `tags` | checked, **then ignored** | applied |
+| `2025-11-15-preview`, `2026-05-01` | `type`, `tags`, `mask`, `maskOffset`, `maskLength` | applied | applied |
+
+Before `2025-11-15-preview` a valid `entityMask` or `noMask` policy gets a 200 and text masked
+with `*`, with nothing to say the policy was not used. Before `2025-11-01` an
+excluded category is still found and masked. Send `2026-05-01` if you need either.
 
 ## Detection
 
@@ -104,7 +115,7 @@ Detection is deterministic and labelled `adapted` in the contract matrix:
 | Category | How it is found |
 | --- | --- |
 | `Email` | address regex |
-| `PhoneNumber` | US (`+1 555-010-0199`, `(555) 010-0199`, `555-010-0199`) and UK (`+44 20 7946 0958`, `020 7946 0958`) formats |
+| `PhoneNumber` | US (`+1 555-010-0199`, `(555) 010-0199`, `555-010-0199`, `555-0100`) and UK (`+44 20 7946 0958`, `020 7946 0958`) formats |
 | `CreditCardNumber` | 13–19 digits, optional space or dash separators, Luhn-checked |
 | `USSocialSecurityNumber` | `NNN-NN-NNNN`, excluding never-issued areas (000, 666, 9xx), group 00 and serial 0000 |
 | `UKNationalInsuranceNumber` | two prefix letters (HMRC's excluded letters and prefixes rejected), six digits, suffix A–D; spaces optional |
@@ -148,7 +159,8 @@ jamo and Indic conjuncts are not joined, so offsets after them can be later than
 Azure's. Send `UnicodeCodePoint` or `Utf16CodeUnit` when the unit matters; those
 are exact. Redaction is unaffected by the choice: `redactedText` is built from
 the code-point spans, and `characterMask` writes one mask character per code
-point. The 5,120-element size limit is counted in text elements.
+point. `maskOffset` and `maskLength` place the mask in `redactedText` in UTF-16
+code units whatever `stringIndexType` is, as live did. The 5,120-element size limit is counted in text elements.
 
 ### Exclusions
 
@@ -179,7 +191,6 @@ the document is in `results.errors` and `results.documents` is empty.
   Indic conjuncts. See [Offsets](#offsets-and-stringindextype).
 - Azure's sample responses sometimes report IP addresses as category `IP`;
   the simulator always returns `IPAddress`, the `piiCategories` name.
-- Unsupported `api-version` values return 400 here; Azure returns 404.
 - The inner-error message text for oversized documents and batch limits is
   modelled on the Text Analytics service; the current Microsoft pages name
   the codes but do not quote the messages.

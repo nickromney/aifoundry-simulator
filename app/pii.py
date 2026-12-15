@@ -20,16 +20,17 @@ character; ``text_elements`` says which rules are kept (docs/PII.md).
 
 Redaction follows the documented policy kinds: ``characterMask`` keeps the
 text the same length and only replaces entity characters (so a JSON body
-stays valid JSON), ``entityMask`` substitutes ``[CATEGORY_N]`` and
-``noMask`` returns entities without ``redactedText``.
+stays valid JSON), ``entityMask`` substitutes ``[CATEGORY-N]`` and
+``noMask`` returns the text as it was.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import accumulate
 
 MODEL_VERSION = "2026-05-01"
 
@@ -139,6 +140,7 @@ _DETECTORS: tuple[_Detector, ...] = (
             r"|\d{3}[.-]\d{3}[.-]\d{4}"  # 555-010-0199
             r"|\+44 ?\d{2,4} ?\d{3,4} ?\d{3,4}"  # +44 20 7946 0958
             r"|0\d{3,4} \d{3} ?\d{3,4}"  # 020 7946 0958 / 01632 960 001
+            r"|(?<![.-])\d{3}-\d{4}(?!-)"  # 555-0100, which live reports too
             r")(?![\w])"
         ),
     ),
@@ -196,22 +198,47 @@ def text_elements(text: str) -> list[int]:
     return found
 
 
-def entity_payloads(text: str, entities: list[PiiEntity], string_index_type: str) -> list[dict[str, object]]:
-    """Wire entities with offsets and lengths in ``string_index_type`` units; ``entities`` hold code points."""
-    if string_index_type == "UnicodeCodePoint" or not entities:
-        return [entity.payload() for entity in entities]
-    # prefix[i] is the length of text[:i] in the requested unit.
+def _positions(text: str, string_index_type: str) -> Sequence[int]:
+    """``found[i]`` is the length of ``text[:i]`` in the requested unit."""
+    if string_index_type == "UnicodeCodePoint":
+        return range(len(text) + 1)
     if string_index_type == "Utf16CodeUnit":
-        prefix = [0]
-        for char in text:
-            prefix.append(prefix[-1] + (2 if ord(char) > 0xFFFF else 1))
-    else:
-        prefix = text_elements(text)
+        return list(accumulate((2 if ord(char) > 0xFFFF else 1 for char in text), initial=0))
+    return text_elements(text)
+
+
+def entity_payloads(
+    text: str,
+    entities: list[PiiEntity],
+    string_index_type: str,
+    *,
+    typed: bool = True,
+    redaction: Redaction | None = None,
+) -> list[dict[str, object]]:
+    """Wire entities with offsets and lengths in ``string_index_type`` units; ``entities`` hold code points.
+
+    ``typed`` adds ``type`` and ``tags``, which api-versions before 2025-11-01
+    leave out; ``redaction`` adds what replaced each entity and where it is in
+    the redacted text, which 2025-11-01 leaves out too.
+    """
+    if not entities:
+        return []
+    at = _positions(text, string_index_type)
+    # Live counted the mask's place in UTF-16 units whatever the request asked for.
+    masked = _positions(redaction.text, "Utf16CodeUnit") if redaction is not None else ()
     payloads: list[dict[str, object]] = []
-    for entity in entities:
+    for index, entity in enumerate(entities):
         payload = entity.payload()
-        payload["offset"] = prefix[entity.offset]
-        payload["length"] = prefix[entity.offset + entity.length] - prefix[entity.offset]
+        payload["offset"] = at[entity.offset]
+        payload["length"] = at[entity.offset + entity.length] - at[entity.offset]
+        if typed:
+            payload["type"] = entity.category
+            payload["tags"] = [{"name": entity.category, "confidenceScore": entity.confidence_score}]
+        if redaction is not None:
+            start, mask = redaction.masks[index]
+            payload["mask"] = mask
+            payload["maskOffset"] = masked[start]
+            payload["maskLength"] = masked[start + len(mask)] - masked[start]
         payloads.append(payload)
     return payloads
 
@@ -261,42 +288,45 @@ def detect(text: str, categories: set[str] | None = None, *, simulation_triggers
 class RedactionPolicy:
     kind: str = "characterMask"
     character: str = "*"
-    entity_types: frozenset[str] | None = None  # None = default policy
+    entity_types: frozenset[str] | None = None
+    is_default: bool = False
 
 
 def _policy_for(category: str, policies: list[RedactionPolicy]) -> RedactionPolicy:
-    for policy in policies:
-        if policy.entity_types is not None and category in policy.entity_types:
-            return policy
-    for policy in policies:
-        if policy.entity_types is None:
-            return policy
-    return RedactionPolicy()
+    """The first policy that names the category, else the default one."""
+    named = (policy for policy in policies if policy.entity_types is not None and category in policy.entity_types)
+    default = (policy for policy in policies if policy.is_default)
+    return next(named, None) or next(default, None) or RedactionPolicy()
 
 
-def redact(text: str, entities: list[PiiEntity], policies: list[RedactionPolicy]) -> str | None:
-    """Apply redaction policies; ``None`` when every policy is ``noMask``."""
-    if policies and all(policy.kind == "noMask" for policy in policies):
-        return None
+@dataclass(frozen=True)
+class Redaction:
+    """The redacted text, and for each entity where its replacement starts in it and what that is."""
+
+    text: str
+    masks: list[tuple[int, str]]
+
+
+def redact(text: str, entities: list[PiiEntity], policies: list[RedactionPolicy]) -> Redaction:
     parts: list[str] = []
-    cursor = 0
-    counters: dict[str, int] = {}
+    masks: list[tuple[int, str]] = []
+    cursor = written = 0
     labels: dict[tuple[str, str], str] = {}
     for entity in entities:
         policy = _policy_for(entity.category, policies)
-        parts.append(text[cursor : entity.offset])
+        kept = text[cursor : entity.offset]
         if policy.kind == "characterMask":
-            parts.append(policy.character * entity.length)
+            mask = policy.character * entity.length
         elif policy.kind == "entityMask":
-            key = (entity.category, entity.text)
-            if key not in labels:
-                counters[entity.category] = counters.get(entity.category, 0) + 1
-                labels[key] = f"[{entity.category.upper()}_{counters[entity.category]}]"
-            parts.append(labels[key])
+            # One count across every category, as live numbered an email 1 and the phone number after it 2.
+            mask = labels.setdefault((entity.category, entity.text), f"[{entity.category.upper()}-{len(labels) + 1}]")
         elif policy.kind == "syntheticReplacement":
-            parts.append(synthetic_value(entity.category, entity.text))
-        else:  # noMask for this category
-            parts.append(entity.text)
+            mask = synthetic_value(entity.category, entity.text)
+        else:  # noMask
+            mask = entity.text
+        parts += [kept, mask]
+        masks.append((written + len(kept), mask))
+        written += len(kept) + len(mask)
         cursor = entity.offset + entity.length
     parts.append(text[cursor:])
-    return "".join(parts)
+    return Redaction("".join(parts), masks)

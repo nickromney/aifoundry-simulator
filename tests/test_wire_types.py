@@ -52,17 +52,17 @@ TARGETS: dict[tuple[str, str], tuple[str, dict[str, str], dict[str, Any]]] = {
     ("POST", "/openai/v1/responses"): ("/openai/v1/responses", API_HEADERS, {"model": "gpt-demo", "input": "hello"}),
     ("POST", "/openai/v1/responses/{response_id}/cancel"): ("/openai/v1/responses/resp_none/cancel", API_HEADERS, {}),
     ("POST", "/openai/v1/conversations"): (
-        "/openai/v1/conversations",
+        "/api/projects/demo/openai/v1/conversations",
         API_HEADERS,
         {"metadata": {"k": "v"}, "items": [{"type": "message", "role": "user", "content": "hello"}]},
     ),
     ("POST", "/openai/v1/conversations/{conversation_id}"): (
-        "/openai/v1/conversations/conv_none",
+        "/api/projects/demo/openai/v1/conversations/conv_none",
         API_HEADERS,
         {"metadata": {"k": "v"}},
     ),
     ("POST", "/openai/v1/conversations/{conversation_id}/items"): (
-        "/openai/v1/conversations/conv_none/items",
+        "/api/projects/demo/openai/v1/conversations/conv_none/items",
         API_HEADERS,
         {"items": [{"type": "function_call_output", "call_id": "c", "output": "o"}]},
     ),
@@ -72,12 +72,12 @@ TARGETS: dict[tuple[str, str], tuple[str, dict[str, str], dict[str, Any]]] = {
         {"text": "hello"},
     ),
     ("POST", "/models/chat/completions"): (
-        "/models/chat/completions?api-version=2025-04-01",
+        "/models/chat/completions?api-version=2024-05-01-preview",
         API_HEADERS,
         {"model": "gpt-demo", **CHAT},
     ),
     ("POST", "/models/embeddings"): (
-        "/models/embeddings?api-version=2025-04-01",
+        "/models/embeddings?api-version=2024-05-01-preview",
         API_HEADERS,
         {"model": "text-embedding-demo", "input": "hello"},
     ),
@@ -169,7 +169,7 @@ REFUSALS: dict[tuple[str, str], set[tuple[int, str | None]]] = {
         (422, "parameter_not_supported"),
         (422, "invalid_parameter"),
         (422, "missing_required_parameter"),
-        (404, "DeploymentNotFound"),
+        (400, None),  # "Missed model deployment", for a model that is not a string
     },
     ("POST", "/models/embeddings"): {
         (422, "parameter_not_supported"),
@@ -313,7 +313,7 @@ def _send(client, route: tuple[str, str], body: Any):
     if "conv_none" in url:
         # Conversation ids are made by the server, so each client makes one to aim at.
         if not hasattr(client, "fuzz_conversation"):
-            created = client.post("/openai/v1/conversations", headers=API_HEADERS, json={})
+            created = client.post("/api/projects/demo/openai/v1/conversations", headers=API_HEADERS, json={})
             client.fuzz_conversation = created.json()["id"]
         url = url.replace("conv_none", client.fuzz_conversation)
     return client.request(route[0], url, headers=headers, json=body)
@@ -366,15 +366,15 @@ def test_every_route_says_how_it_refuses_a_body():
 def test_a_model_inference_model_that_is_not_a_string_is_refused(client):
     # A model may be left out where one deployment can answer, but a model that is sent must be a name.
     chat = client.post(
-        "/models/chat/completions?api-version=2025-04-01", headers=API_HEADERS, json={**CHAT, "model": True}
+        "/models/chat/completions?api-version=2024-05-01-preview", headers=API_HEADERS, json={**CHAT, "model": True}
     )
-    assert (chat.status_code, _error_code(chat)) == (404, "DeploymentNotFound")
+    assert (chat.status_code, chat.json()["error"]["message"]) == (400, "Missed model deployment")
     body = {"input": "hello", "model": True}
-    response = client.post("/models/embeddings?api-version=2025-04-01", headers=API_HEADERS, json=body)
+    response = client.post("/models/embeddings?api-version=2024-05-01-preview", headers=API_HEADERS, json=body)
     assert (response.status_code, _error_code(response)) == (404, "DeploymentNotFound")
     # An empty name is still read as no model, as before: the one embeddings deployment answers.
     blank = client.post(
-        "/models/embeddings?api-version=2025-04-01", headers=API_HEADERS, json={"input": "hello", "model": ""}
+        "/models/embeddings?api-version=2024-05-01-preview", headers=API_HEADERS, json={"input": "hello", "model": ""}
     )
     assert blank.status_code == 200
 

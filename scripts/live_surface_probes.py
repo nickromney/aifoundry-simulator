@@ -2,7 +2,14 @@
 
     python scripts/live_surface_probes.py OUT_DIR MODEL EMBEDDINGS [OTHER_MODEL]
     python scripts/live_surface_probes.py --follow OUT_DIR MODEL EMBEDDINGS
+    python scripts/live_surface_probes.py --rest OUT_DIR MODEL EMBEDDINGS
+    python scripts/live_surface_probes.py --rest --follow OUT_DIR MODEL EMBEDDINGS
+    python scripts/live_surface_probes.py --last OUT_DIR MODEL EMBEDDINGS
+    python scripts/live_surface_probes.py --last --follow OUT_DIR MODEL EMBEDDINGS
 
+--rest writes what the first session left open, and --last what --rest did,
+each in a folder of its own. --last creates one conversation, and --last
+--follow deletes it.
 The second form reads the replies in OUT_DIR and adds the requests that need
 an id from one: a response's input items, and stored responses read back.
 Files are as scripts/live_schema_probes.py writes them, with two more:
@@ -34,12 +41,21 @@ class Folder:
         self.count = 0
         out.mkdir(parents=True, exist_ok=True)
 
-    def add(self, name: str, path: str, body: Any = None, *, project: bool = False, root: bool = False) -> None:
+    def add(
+        self,
+        name: str,
+        path: str,
+        body: Any = None,
+        *,
+        project: bool = False,
+        root: bool = False,
+        method: str | None = None,
+    ) -> None:
         self.count += 1
         (self.out / f"{name}.request.json").write_text(json.dumps(body))
         (self.out / f"{name}.path").write_text(f"{path}\n")
         if body is None:
-            (self.out / f"{name}.method").write_text("GET\n")
+            (self.out / f"{name}.method").write_text(f"{method or 'GET'}\n")
         for marker, wanted in (("project", project), ("root", root)):
             if wanted:
                 (self.out / f"{name}.{marker}").touch()
@@ -217,13 +233,160 @@ def follow(folder: Folder) -> None:
         folder.add(f"4q-{name}", f"{items}?{query}")
 
 
+def routes(folder: Folder, model: str, embedding: str) -> None:
+    """Versions each route takes, and paths and methods no route has."""
+    asked = {"none": "", "old": "?api-version=1999-01-01", "word": "?api-version=banana"}
+
+    def dated(*dates: str) -> dict[str, str]:
+        return asked | {date: f"?api-version={date}" for date in dates}
+
+    ask = [{"role": "user", "content": "Return pong."}]
+    small: Json = {"messages": ask, "max_completion_tokens": 16, "reasoning_effort": "none"}
+    inference = {"model": model} | small
+    for name, query in dated("2024-05-01-preview", "2025-04-01").items():
+        folder.add(f"8-models-chat-{name}", f"/models/chat/completions{query}", inference, root=True)
+        folder.add(f"8e-models-{name}", f"/models/embeddings{query}", {"model": embedding, "input": ["a"]}, root=True)
+    served = "/models/chat/completions?api-version=2024-05-01-preview"
+    folder.add("8-models-chat-temperature", served, inference | {"temperature": 0.2}, root=True)
+    folder.add("8-models-chat-max-tokens", served, {"model": model, "messages": ask, "max_tokens": 16}, root=True)
+    folder.add("8-models-chat-number", served, inference | {"model": 7}, root=True)
+    folder.add("8-models-chat-unknown", served, inference | {"model": "no-such-deployment"}, root=True)
+    scoped = f"/openai/deployments/{model}/chat/completions"
+    for date in ("2022-11-30", "2022-12-01", "2023-05-15", "2024-02-01", "2099-01-01", "banana"):
+        folder.add(f"8-chat-{date}", f"{scoped}?api-version={date}", small, root=True)
+    for date in ("2023-04-30-preview", "2023-10-01", "2023-01-01", "2099-01-01", "banana"):
+        folder.add(f"8-safety-{date}", f"{SAFETY}?api-version={date}", {"text": "Hello."}, root=True)
+
+    document = {"id": "1", "language": "en", "text": "Write to a@example.com or call 555-0100."}
+
+    def pii(parameters: Json) -> Json:
+        documents = {"documents": [document]}
+        return {"kind": "PiiEntityRecognition", "analysisInput": documents, "parameters": parameters}
+
+    analyze = "/language/:analyze-text"
+    for name, query in dated("2022-05-01", "2023-04-01", "2025-11-01", "2025-11-15-preview", "2026-05-01").items():
+        folder.add(f"8-language-{name}", f"{analyze}{query}", pii({}), root=True)
+    masks = {"object": {"policyKind": "noMask"}, "list": [{"policyKind": "noMask"}]}
+    for date in ("2025-11-01", "2026-05-01"):
+        for name, policy in masks.items():
+            body = pii({"redactionPolicies": policy})
+            folder.add(f"8-language-{date}-redaction-{name}", f"{analyze}?api-version={date}", body, root=True)
+        for kind in ("noMask", "characterMask", "entityMask"):
+            body = pii({"redactionPolicies": [{"policyKind": kind, "policyName": "main", "isDefault": True}]})
+            folder.add(f"8-language-{date}-default-{kind}", f"{analyze}?api-version={date}", body, root=True)
+    body = pii({"excludePiiCategories": ["Email"]})
+    folder.add("8-language-2025-11-01-exclude", f"{analyze}?api-version=2025-11-01", body, root=True)
+
+    unknown = {
+        "top": "/nope",
+        "openai": f"/openai/nope?api-version={OPENAI_VERSION}",
+        "v1": "/openai/v1/nope",
+        "deployment": f"/openai/deployments/{model}/nope?api-version={OPENAI_VERSION}",
+        "safety": "/contentsafety/nope?api-version=2024-09-01",
+        "language": "/language/nope?api-version=2026-05-01",
+        "models": "/models/nope?api-version=2024-05-01-preview",
+    }
+    for name, path in unknown.items():
+        folder.add(f"8-nowhere-{name}", path, {}, root=True)
+        folder.add(f"8-nowhere-{name}-get", path, root=True)
+    folder.add("8-nowhere-project", "/nope", {}, project=True)
+    folder.add("8-nowhere-project-get", "/nope", project=True)
+    posts = {
+        "deployment": f"{scoped}?api-version={OPENAI_VERSION}",
+        "v1": "/openai/v1/chat/completions",
+        "responses": "/openai/v1/responses",
+        "safety": f"{SAFETY}?api-version=2024-09-01",
+        "language": f"{analyze}?api-version=2026-05-01",
+        "models": served,
+    }
+    for name, path in posts.items():
+        folder.add(f"8-method-get-{name}", path, root=True)
+    # Not through a project: there a GET lists every stored response, whoever made it.
+    folder.add("8-method-post-items", f"{RESPONSES}/resp_{'0' * 48}/input_items", {})
+
+
+def remainder(folder: Folder, model: str) -> None:
+    """``top_p``, conversation items that are not there, and a long first turn to follow."""
+    ask = [{"role": "user", "content": "Return pong."}]
+    for effort in ("none", "low"):
+        for share in (0.5, 1):
+            chat = {"model": model, "messages": ask, "max_completion_tokens": 64, "reasoning_effort": effort}
+            folder.add(f"8-top-p-{share}-{effort}-chat", CHAT, chat | {"top_p": share})
+            respond = {
+                "model": model,
+                "input": "Return pong.",
+                "max_output_tokens": 64,
+                "reasoning": {"effort": effort},
+            }
+            folder.add(f"8-top-p-{share}-{effort}-responses", RESPONSES, respond | {"top_p": share})
+    for name, identifier in {"unknown": f"conv_{'0' * 48}", "malformed": "nonsense"}.items():
+        for place in (False, True):
+            where = "project" if place else "account"
+            folder.add(f"8-conversation-{name}-{where}", f"/conversations/{identifier}", project=place)
+            folder.add(f"8-conversation-{name}-items-{where}", f"/conversations/{identifier}/items", project=place)
+    long = " ".join(f"Item {number}." for number in range(400))
+    folder.add("8-turn-first", RESPONSES, _turn(model, f"{long} Return pong."))
+
+
+def _turn(model: str, text: str) -> Json:
+    return {"model": model, "input": text, "max_output_tokens": 16, "reasoning": {"effort": "none"}}
+
+
+def follow_rest(folder: Folder, model: str) -> None:
+    first = json.loads((folder.out / "8-turn-first.body").read_text())["id"]
+    folder.add("8-turn-second", RESPONSES, _turn(model, "Return pong.") | {"previous_response_id": first})
+    folder.add("8-turn-alone", RESPONSES, _turn(model, "Return pong."))
+    folder.add("8-items-limit-negative", f"{RESPONSES}/{first}/input_items?limit=-1")
+
+
+def last(folder: Folder, embedding: str) -> None:
+    """Conversations on the account, repeated values in a mask, redaction on older versions, too many inputs."""
+    folder.add("9-conversation-create", "/conversations", {})
+    text = "Write to a@example.com, b@example.com, then a@example.com again."
+    texts = {"1": text, "2": "Now b@example.com and c@example.com."}
+    documents = [{"id": key, "language": "en", "text": value} for key, value in texts.items()]
+
+    def pii(parameters: Json) -> Json:
+        return {"kind": "PiiEntityRecognition", "analysisInput": {"documents": documents}, "parameters": parameters}
+
+    mask = {"redactionPolicies": [{"policyKind": "entityMask", "policyName": "main", "isDefault": True}]}
+    analyze = "/language/:analyze-text?api-version="
+    folder.add("9-language-repeated", f"{analyze}2026-05-01", pii(mask), root=True)
+    for date in ("2022-05-01", "2023-04-01"):
+        folder.add(f"9-language-{date}-mask", f"{analyze}{date}", pii(mask), root=True)
+        wrong = pii({"redactionPolicies": {"policyKind": "noMask"}})
+        folder.add(f"9-language-{date}-object", f"{analyze}{date}", wrong, root=True)
+        folder.add(
+            f"9-language-{date}-exclude", f"{analyze}{date}", pii({"excludePiiCategories": ["Email"]}), root=True
+        )
+    folder.add("9e-too-many", "/embeddings", {"model": embedding, "input": ["a"] * 2049})
+
+
+def follow_last(folder: Folder) -> None:
+    created = json.loads((folder.out / "9-conversation-create.body").read_text())["id"]
+    folder.add("9f-conversation-1-get", f"/conversations/{created}")
+    folder.add("9f-conversation-2-items", f"/conversations/{created}/items")
+    folder.add("9f-conversation-3-delete", f"/conversations/{created}", method="DELETE")
+    folder.add("9f-conversation-4-gone", f"/conversations/{created}")
+
+
 def main() -> int:
-    following = "--follow" in sys.argv
-    args = [arg for arg in sys.argv[1:] if arg != "--follow"]
+    flags = ("--follow", "--rest", "--last")
+    following, rest, final = (flag in sys.argv for flag in flags)
+    args = [arg for arg in sys.argv[1:] if arg not in flags]
     if len(args) not in (3, 4):
         raise SystemExit(__doc__)
     folder = Folder(Path(args[0]))
-    if following:
+    if final and following:
+        follow_last(folder)
+    elif final:
+        last(folder, args[2])
+    elif rest and following:
+        follow_rest(folder, args[1])
+    elif rest:
+        routes(folder, args[1], args[2])
+        remainder(folder, args[1])
+    elif following:
         follow(folder)
     else:
         structured(folder, args[1])

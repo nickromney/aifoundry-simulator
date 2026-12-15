@@ -27,7 +27,7 @@ from app.routing import RouteTable
 from app.state import AppState
 
 CONSOLE_DIR = Path(__file__).resolve().parent / "console"
-_PROJECT_V1 = re.compile(r"^/api/projects/[^/]+(/openai/v1(?:/.*)?)$")
+_PROJECT_V1 = re.compile(r"^/api/projects/([^/]+)(/openai/v1(?:/.*)?)$")
 
 
 class ProjectEndpointAlias:
@@ -36,7 +36,7 @@ class ProjectEndpointAlias:
     Azure's SDKs are given ``.../api/projects/<project>`` and call
     ``/openai/v1/...`` under it. Projects are not modelled, so any project
     name reaches the one resource: the prefix is dropped before routing.
-    That the request came in under a project is kept in the request state
+    The project's name is kept in the request state
     (``errors.PROJECT_ROUTE``), because a project answered some errors in its
     own shape (app/errors.py).
     """
@@ -50,9 +50,9 @@ class ProjectEndpointAlias:
             if match is not None:
                 scope = {
                     **scope,
-                    "path": match.group(1),
-                    "raw_path": match.group(1).encode("ascii", "ignore"),
-                    "state": {**scope.get("state", {}), errors.PROJECT_ROUTE: True},
+                    "path": match.group(2),
+                    "raw_path": match.group(2).encode("ascii", "ignore"),
+                    "state": {**scope.get("state", {}), errors.PROJECT_ROUTE: match.group(1)},
                 }
         await self.app(scope, receive, send)
 
@@ -101,19 +101,19 @@ async def serve_openapi(request: Request) -> Response:
 
 
 async def _http_error(request: Request, exc: Exception) -> Response:
-    """No route for the URL (404) or the method (405, with Allow).
+    """No route for the URL or for the method.
 
-    An unknown path outside the simulator's own ``/foundry`` gets an Azure
-    404: the one recorded for an unserved version or, under a project, the one
-    recorded for embeddings. Those were recorded for these bodies only, not
-    for every unknown path. A 405 was not recorded and stays plain JSON.
+    Azure answered both with a 404 on 15 December 2026: an account with
+    ``Resource not found``, a project with no body. The simulator's own pages
+    and ``/foundry`` keep the router's 404, and its 405 with ``Allow``.
     """
     assert isinstance(exc, HTTPException)
     path = request.url.path
-    if exc.status_code == 404 and (path.startswith("/api/projects/") or errors.from_project(request)):
-        return errors.project_route_not_found()
-    if exc.status_code == 404 and path != "/foundry" and not path.startswith("/foundry/"):
-        return errors.unserved_api_version()
+    own = path in ("/", "/openapi.json", "/foundry") or path.startswith("/foundry/")
+    if exc.status_code in (404, 405) and not own:
+        if path.startswith("/api/projects/") or errors.from_project(request):
+            return errors.project_path_not_found()
+        return errors.resource_not_found()
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
 
 

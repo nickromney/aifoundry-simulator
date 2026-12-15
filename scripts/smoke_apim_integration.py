@@ -71,7 +71,7 @@ def main() -> int:
         for path, extra in [
             (EMBEDDINGS_PATH, {}),
             ("/openai/v1/embeddings", {"model": "text-embedding-demo"}),
-            ("/models/embeddings?api-version=2025-04-01", {"model": "text-embedding-demo"}),
+            ("/models/embeddings?api-version=2024-05-01-preview", {"model": "text-embedding-demo"}),
         ]:
             payload = {"input": "pairing deterministic embeddings", **extra}
             proxied = gateway.post(path, json=payload)
@@ -83,7 +83,7 @@ def main() -> int:
             actual_body.pop("id", None)
             expected_body.pop("id", None)
             require(actual_body == expected_body, f"embeddings changed through gateway: {path}")
-        for path in ("/openai/v1/chat/completions", "/models/chat/completions?api-version=2025-04-01"):
+        for path in ("/openai/v1/chat/completions", "/models/chat/completions?api-version=2024-05-01-preview"):
             result = gateway.post(path, json={**body, "model": "gpt-demo"})
             result.raise_for_status()
             require(result.json()["model"] == "gpt-demo", "deployment identity changed")

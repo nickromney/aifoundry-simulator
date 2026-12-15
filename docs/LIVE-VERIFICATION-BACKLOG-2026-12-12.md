@@ -1,8 +1,9 @@
 # Live verification backlog, 12 December 2026
 
 The fixes for the [12 December review](FOUNDRY-REVIEW-2026-12-12.md) were made
-with no access to a live Foundry resource. Sections 3 to 7 were recorded on 15
-December. Sections 1 and 2 are still to do: they change a live deployment. Each choice below follows recorded
+with no access to a live Foundry resource. Sections 3 to 9 were recorded on 15
+December, and section 1 in part. Section 2 is still to do: it changes a live
+deployment. Each choice below follows recorded
 evidence where it exists, and Microsoft's documentation or the OpenAI SDK
 where it does not. This page batches what a single approved capture session
 should record to confirm or correct them. Follow [LIVE-CAPTURE.md](LIVE-CAPTURE.md)
@@ -14,16 +15,21 @@ directly. "Test" names where the local behaviour is pinned.
 
 ## 1. Rate limits after a quota change (C1)
 
-Deployment at 3 RPM. Send three requests, lower to 1 RPM through ARM, then send
-requests at 0 s, 179 s and 180 s.
+**Recorded in part on 15 December 2026** from `gpt-5.6-luna`, lowered from 10 to 3
+RPM, spent, and lowered to 1, three times. `tests/test_rate_limits.py` replays the
+answers at 3 RPM.
 
-| Question | Simulator now | Test |
+| Question | Live | Simulator before |
 | --- | --- | --- |
-| `x-ratelimit-remaining-requests` on a refusal when more is owed than the new limit | Unclamped: limit − owed − 1, e.g. −3 (ordinary exhaustion still −1) | `tests/test_rate_limits.py` |
-| Is existing debt kept and given back at the new, slower rate? | Kept; first admission after 180 s | same |
-| `x-ratelimit-reset-requests` on that refusal | 240 | same |
-| Does the change apply at once to requests already in flight? | Yes for admission; an in-flight success can still report a negative remainder | — |
-| Next admission after ordinary RPM exhaustion (console wording) | One request is given back per `window / limit` seconds | `tests/test_console.py` |
+| How soon a lowered limit applies | 10 to 3 had applied when first looked at, after 76 seconds. 3 to 1 had not applied after 459 seconds of steady requests, nor after 216 that began with 75 quiet ones, though Resource Manager listed 1 at once | Next request, and still does |
+| When a request is admitted | While less than the limit is owed, so a burst gets one more: four at 3 RPM, eleven at 10 | While a whole request fits |
+| `Retry-After` | Until less than the limit is owed | Until a whole request fits |
+| What a refusal reports | What is owed without the refused request: `0` or `-1` remaining | With it: always `-1` |
+| `x-ratelimit-reset-requests` | Rounded down | Rounded up |
+
+Still open, because the limit of 1 never arrived: whether what is owed is kept
+when a lower limit applies, and what a refusal then reports. The simulator keeps
+it and reports it unclamped.
 
 ## 2. Policy edits and the semantic cache (C2)
 
@@ -97,7 +103,8 @@ holds the simulator to them.
 | Embeddings through a project | 404: no such route | Answered |
 | Effort `max` with a small budget | Spends it; `incomplete` | Same |
 
-Not recorded: errors on listing a conversation's items, and a negative `limit`.
+Errors on listing a conversation's items, and a negative `limit`, are in
+[section 8](#8-routes-versions-and-what-the-other-sections-left).
 
 ## 5. Embeddings (F3)
 
@@ -126,7 +133,7 @@ emoji and a flag before an email address.
 | Any other value | 400 `InvalidParameterValue` | Same code, own wording |
 | Unknown name in `piiCategories` or `excludePiiCategories` | Ignored | 400 |
 
-Not recorded: the errors for a missing or unknown `api-version`.
+The errors for a missing or unknown `api-version` are in section 8.
 
 ## 7. Identity, headers and versions (F1, F2)
 
@@ -137,21 +144,62 @@ Not recorded: the errors for a missing or unknown `api-version`.
 | Token for the wrong audience | 401 `{"statusCode": 401, "message": ...}`, no `x-ms-error-code` | `{"error": ...}` with the header |
 | Opaque token | 401, the body sent for a bad key | Same body, with the header |
 | `api-version` absent or `1999-01-01` on deployment chat and Content Safety | 404 `Resource not found` | 400 when absent, 200 when old |
-| `gpt-5.6-luna` | Chat takes a `temperature`, and tools with an effort. Otherwise refuses as `gpt-6.1-terra` does | No rules |
+| `gpt-5.6-luna` | Chat takes tools with an effort. Otherwise refuses as `gpt-6.1-terra` does. It was first read as taking a `temperature`; those requests had effort `none`, where both models take one | No rules |
 | What a chat request is charged | The model's count of the prompt: 9, 18 and 40 for one, two and four turns, 108 to 118 more with one tool | A quarter of the characters and 8 |
 
 Still open:
 
 - `system_fingerprint` on chat: live sends null, the simulator a string that the
   APIM pairing contract depends on (strict xfail).
-- The oldest version each route takes. The simulator uses the first documented
-  one; only an absent version and `1999-01-01` were tried.
-- The `/models` route's version errors, and whether it takes `2025-04-01`. Only
-  `2024-05-01-preview` was tried.
-- The 404 for a path no surface has, and the 405 for a wrong method. The
-  simulator reuses the 404s recorded for an unserved version and for a project's
-  missing embeddings route.
-- `redactionPolicies` and `excludePiiCategories` at Language `2025-11-01`, and
-  paging of a blocklist's items.
+- Paging of a blocklist's items. It needs a blocklist, so a change to the
+  resource.
 - `usage.prompt_tokens` is still estimated from characters alone, so it is lower
   than live's for several messages, tools or a schema.
+
+## 8. Routes, versions, and what the other sections left
+
+**Recorded on 15 December 2026.** The replies are in
+`tests/fixtures/live_routes.json`, from `scripts/live_surface_probes.py --rest`,
+and `tests/test_live_surface_replies.py` holds the simulator to them.
+
+| Question | Live | Simulator before |
+| --- | --- | --- |
+| A version no route serves: `2099-01-01`, `banana` | 404 `Resource not found` on deployment chat, Content Safety, Language and `/models` | 200 for a future date; 400 on Language and `/models` |
+| `/models` versions | `2024-05-01-preview` or none. `2025-04-01` is 404 | 400 for none; took `2025-04-01` |
+| Oldest versions | Deployment chat refused `2022-12-01` and took `2023-05-15`; Content Safety refused `2023-04-30-preview` and took `2023-10-01` | One earlier each |
+| Language versions | `2022-05-01`, `2023-04-01`, `2025-11-01`, `2025-11-15-preview`, `2026-05-01` | The last three |
+| A wrong method | 404, as an unknown path | 405 |
+| An unknown path | Account: 404 `Resource not found`. Project: 404, no body | Project: a problem document |
+| `/models` chat on `gpt-6.1-terra` | The v1 request rules and errors | The Model Inference ones |
+| `top_p` and `temperature` on a reasoning model | Refused while reasoning, taken at effort `none` | `top_p` always taken |
+| A follow-up's charge | Earlier turns and answers are charged: 979, where the prompt alone is 3 | 3 |
+| An unknown conversation | Account: 404 `Resource not found`. Project: 404 `not_found`, or 400 `invalid_parameters` for a malformed id | `Conversation with id ... not found` |
+| `redactionPolicies` | A list with exactly one `isDefault: true`. Masks are `[EMAIL-1]`, `[PHONENUMBER-2]`; `noMask` returns the text | An object or a list; `[EMAIL_1]`, a count for each category; no `redactedText` |
+| The same at `2025-11-01` | Checked, then ignored. Exclusions apply | 400 for both |
+
+Still open:
+
+- The list operations: `GET /openai/v1/chat/completions` (an empty list),
+  and `GET /openai/v1/responses` (400 for an Entra token on the account; a
+  project lists its stored responses). Not simulated.
+- The first version each route takes, between the dates above.
+- `/models` chat on a model that does not reason.
+
+## 9. Conversations, masks and early Language versions
+
+**Recorded on 15 December 2026.** The replies are in
+`tests/fixtures/live_last.json`, from `scripts/live_surface_probes.py --last`.
+
+| Question | Live | Simulator before |
+| --- | --- | --- |
+| Creating a conversation on the account | 404 `Resource not found` | Created |
+| `entityMask` for a repeated value | The same number again. Each document starts at 1 | Same |
+| `redactionPolicies` at `2022-05-01` and `2023-04-01` | Checked, then ignored | 400 |
+| `excludePiiCategories` there | Ignored: the entity is masked | 400 |
+
+Still open:
+
+- The error for 2,049 embeddings inputs. At 1,000 tokens a minute the token limit
+  refuses them first.
+- Live finds dates (`Now` is a `DateTime`, masked `[DATEANDTIME-1]`). The simulator
+  detects none.

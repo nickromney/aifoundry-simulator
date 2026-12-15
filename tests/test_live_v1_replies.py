@@ -364,6 +364,7 @@ def test_a_spent_chat_limit_is_refused_as_live(make_client):
     config = base_config()
     config["deployments"][0]["requests_per_minute"] = 1
     client = make_client(config)
+    client.app.state.foundry.rate_limits.clock = lambda: 1000.0
     body = {"model": "gpt-demo", "messages": [{"role": "user", "content": "Return pong."}]}
     assert client.post("/openai/v1/chat/completions", headers=API_HEADERS, json=body).status_code == 200
     refused = client.post("/openai/v1/chat/completions", headers=API_HEADERS, json=body)
@@ -383,13 +384,11 @@ def test_the_chat_request_limit_headers_are_the_live_ones(make_client):
     answered = ask(client, "chat-low")
     for header in REQUEST_HEADERS:
         assert answered.headers[header] == LIVE["chat-low"]["headers"][header], header
-    for _ in range(9):
+    for _ in range(10):
         assert ask(client, "chat-low").status_code == 200
     refused, live = ask(client, "chat-burst"), LIVE["chat-burst"]["headers"]
     for header in ("retry-after", *REQUEST_HEADERS):
-        if header != "x-ratelimit-reset-requests":
-            assert refused.headers[header] == live[header], header
-    assert (refused.headers["x-ratelimit-reset-requests"], live["x-ratelimit-reset-requests"]) == ("66", "65")
+        assert refused.headers[header] == live[header], header
 
 
 @pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")

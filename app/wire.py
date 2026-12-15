@@ -19,6 +19,7 @@ from starlette.responses import JSONResponse, Response
 
 from app import engine, errors, json_body, tools
 from app.content_safety import FilterOutcome
+from app.state import AppState
 from app.tools import FunctionTool
 
 REGION_HEADER_VALUE = "local-simulator"
@@ -66,13 +67,28 @@ def _characters(value: Any) -> int:
     return 0
 
 
-async def arrival_tokens(request: Request) -> int:
+def _earlier_characters(state: AppState, body: dict[str, Any]) -> int:
+    """The characters of the turns a Responses request continues from, its answers included."""
+    previous, conversation = body.get("previous_response_id"), body.get("conversation")
+    context = None
+    if isinstance(previous, str):
+        stored = state.responses.get(previous)
+        context = stored.context if stored is not None else None
+    elif conversation is not None:
+        named = conversation.get("id") if isinstance(conversation, dict) else conversation
+        context = state.conversations.context(named) if isinstance(named, str) else None
+    return 0 if context is None else _characters(context.messages())
+
+
+async def arrival_tokens(request: Request, state: AppState) -> int:
     """Azure's estimate of a request's tokens when it arrives, which is what its rate limit is charged.
 
     Responses and embeddings were charged a quarter of the prompt's
     characters, rounded down, and nothing for tools, a schema, the output
     limit or the answer. Chat was charged for its messages, tools and schema
-    too (``_chat_overhead``). A body that cannot be read is charged nothing;
+    too (``_chat_overhead``). A response that continues another was charged
+    for every turn before it (15 December 2026: 975 tokens, then 979); a
+    conversation is taken to be charged alike. A body that cannot be read is charged nothing;
     its runner refuses it.
     """
     try:
@@ -82,6 +98,7 @@ async def arrival_tokens(request: Request) -> int:
     if not isinstance(body, dict):
         return 0
     characters = sum(_characters(body.get(field)) for field in ("input", "messages", "instructions"))
+    characters += _earlier_characters(state, body)
     return characters // 4 + (_chat_overhead(body) if "messages" in body else 0)
 
 

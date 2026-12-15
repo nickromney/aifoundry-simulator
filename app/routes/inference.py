@@ -33,7 +33,7 @@ from app.state import AppState
 azure_router = RouteTable()
 v1_router = RouteTable(prefix="/openai/v1")
 models_router = RouteTable(prefix="/models")
-MODEL_INFERENCE_API_VERSIONS = {"2024-05-01-preview", "2025-04-01"}
+MODEL_INFERENCE_API_VERSION = "2024-05-01-preview"
 MODEL_ROUTER_AUTO = "auto"
 
 # What the request log calls each runner's work.
@@ -54,22 +54,21 @@ async def _auth_or_error(request: Request) -> JSONResponse | None:
     return None if failure is None else errors.auth_failure(failure)
 
 
-def _api_version_or_error(request: Request) -> JSONResponse | None:
-    if errors.api_version_unserved(request.query_params.get("api-version"), "2022-12-01"):
-        return errors.unserved_api_version()
+# Live refused 2022-12-01 for chat and took 2023-05-15; Microsoft's first version with chat is between them.
+# Only chat was tried, and embeddings were in the first version.
+EARLIEST_CHAT, EARLIEST_EMBEDDINGS = "2023-03-15", "2022-12-01"
+
+
+def _api_version_or_error(request: Request, earliest: str) -> JSONResponse | None:
+    if errors.api_version_unserved(request.query_params.get("api-version"), earliest):
+        return errors.resource_not_found()
     return None
 
 
 def _model_inference_api_version_or_error(request: Request) -> JSONResponse | None:
-    version = request.query_params.get("api-version")
-    if not version:
-        return errors.missing_api_version()
-    if version not in MODEL_INFERENCE_API_VERSIONS:
-        return errors.azure_resource_error(
-            400,
-            "InvalidApiVersionParameter",
-            "The /models surface supports api-version=2024-05-01-preview or 2025-04-01.",
-        )
+    """Live took this one version, or none at all."""
+    if request.query_params.get("api-version", MODEL_INFERENCE_API_VERSION) != MODEL_INFERENCE_API_VERSION:
+        return errors.resource_not_found()
     return None
 
 
@@ -111,7 +110,7 @@ async def _v1_gates(request: Request) -> JSONResponse | None:
 
 
 async def _model_from_body(
-    request: Request, *, required: bool = True, model_inference: bool = False
+    request: Request, *, required: bool = True, model_inference: bool = False, kind: str = "chat"
 ) -> str | None | JSONResponse:
     body = await wire.read_json_body(request, model_inference=model_inference)
     if isinstance(body, JSONResponse):
@@ -121,8 +120,10 @@ async def _model_from_body(
             if body.get("model") in (None, ""):
                 return None
             # Only Model Inference makes the model optional; one that is sent still has to be a name.
-            # Live embeddings looked a number up as a name and found no deployment; chat was not recorded.
-            return errors.v1_deployment_not_found(embeddings=True)
+            # Live embeddings looked a number up as a name and found no deployment.
+            return (
+                errors.missed_model_deployment() if kind == "chat" else errors.v1_deployment_not_found(embeddings=True)
+            )
         if model_inference:
             return errors.model_inference_error(
                 422,
@@ -147,8 +148,8 @@ async def _run(request: Request, deployment: Deployment, runner: Any, **options:
     started = time.perf_counter()
     response, injected = await _answer(state, request, deployment, runner, options)
     served = model_rules.served_model(deployment)
-    # Azure OpenAI's routes name the model and version on every answer, and on no refusal; Model Inference was not recorded.
-    if served and response.status_code == 200 and not injected and not options.get("model_inference"):
+    # Every inference route names the model and version on an answer, and on no refusal.
+    if served and response.status_code == 200 and not injected:
         response.headers["x-ms-served-model"] = served
     state.requests.record(
         deployment=deployment.name,
@@ -175,7 +176,7 @@ async def _answer(
     if decision.fault is not None:
         return errors.injected_fault(decision.fault), True
     # Only a token limit needs the estimate, so only then is the body read here as well.
-    estimate = await wire.arrival_tokens(request) if deployment.tokens_per_minute is not None else 0
+    estimate = await wire.arrival_tokens(request, state) if deployment.tokens_per_minute is not None else 0
     admission = state.rate_limits.admit(deployment, estimate)
     if admission is None:
         return await runner(state, deployment, request, **options), False
@@ -189,7 +190,7 @@ async def _answer(
     response = await runner(state, deployment, request, **options)
     # The request was charged its estimate when it arrived. A semantic-cache hit used no model, so it gets that back.
     cached = response.headers.get("x-semantic-cache") == "hit"
-    charged = state.rate_limits.settle(deployment, estimate if cached else 0)
+    charged = state.rate_limits.settle(deployment, admission, estimate if cached else 0)
     # A live embeddings answer carried the token limit and what was left of it, and nothing else.
     response.headers.update(charged.headers(totals_only=deployment.kind == "embeddings"))
     return response, False
@@ -210,7 +211,7 @@ def _model_not_found(model: str) -> JSONResponse:
 @azure_router.post("/openai/deployments/{deployment_name}/chat/completions")
 async def azure_chat_completions(request: Request) -> Response:
     deployment_name = request.path_params["deployment_name"]
-    for gate in (await _auth_or_error(request), _api_version_or_error(request)):
+    for gate in (await _auth_or_error(request), _api_version_or_error(request, EARLIEST_CHAT)):
         if gate is not None:
             return gate
     deployment = _resolve(request, deployment_name, "chat")
@@ -222,7 +223,7 @@ async def azure_chat_completions(request: Request) -> Response:
 @azure_router.post("/openai/deployments/{deployment_name}/embeddings")
 async def azure_embeddings(request: Request) -> Response:
     deployment_name = request.path_params["deployment_name"]
-    for gate in (await _auth_or_error(request), _api_version_or_error(request)):
+    for gate in (await _auth_or_error(request), _api_version_or_error(request, EARLIEST_EMBEDDINGS)):
         if gate is not None:
             return gate
     deployment = _resolve(request, deployment_name, "embeddings")
@@ -247,6 +248,7 @@ async def _v1_dispatch(
         request,
         required=not model_inference,
         model_inference=model_inference,
+        kind=kind,
     )
     if isinstance(model, JSONResponse):
         return model
@@ -269,15 +271,15 @@ async def _v1_dispatch(
         deployment = next((d for d in _state(request).config.deployments.values() if d.kind == "chat"), None)
         model = deployment.name if deployment is not None else model
     if deployment is None:
-        if model_inference:
-            return _model_not_found(model)
         if runner is responses.run_responses and errors.from_project(request):
             return errors.surface_error(404, errors.V1_DEPLOYMENT_NOT_FOUND, project=True, code="DeploymentNotFound")
         return errors.v1_deployment_not_found(embeddings=kind == "embeddings")
     wrong_kind = _wrong_kind(deployment, kind)
     if wrong_kind is not None:
         return wrong_kind
-    if model_inference:
+    # An Azure OpenAI reasoning model answered /models as it answers /openai/v1, on 15 December 2026. Any other
+    # chat model keeps the shapes Microsoft documents for Model Inference.
+    if model_inference and (kind == "embeddings" or model_rules.reasoning_model(deployment) is None):
         return await _run(request, deployment, runner, model_inference=True)
     return await _run(request, deployment, runner)
 
@@ -363,9 +365,19 @@ async def v1_get_response(request: Request) -> Response:
 MAX_CONVERSATION_ITEMS_PER_REQUEST = 20
 
 
+async def _conversation_gates(request: Request) -> JSONResponse | None:
+    """The v1 gates, then the account's refusal: only a project serves conversations.
+
+    A live account answered both creating and reading one as a path it does not have.
+    """
+    if (gate := await _v1_gates(request)) is not None:
+        return gate
+    return None if errors.from_project(request) else errors.resource_not_found()
+
+
 async def _conversation_body(request: Request) -> dict[str, Any] | JSONResponse:
-    """Run the v1 gates, then return the JSON object body."""
-    return await _v1_gates(request) or await wire.read_json_body(request)
+    """Run the conversation gates, then return the JSON object body."""
+    return await _conversation_gates(request) or await wire.read_json_body(request)
 
 
 def _metadata(body: dict[str, Any]) -> dict[str, str] | JSONResponse:
@@ -454,6 +466,11 @@ def _item_list(items: list[dict[str, Any]], *, has_more: bool = False) -> JSONRe
     )
 
 
+def _conversation_missing(request: Request, conversation_id: str, *, items: bool = False) -> JSONResponse:
+    """A project's refusal for a conversation that is not there."""
+    return errors.project_conversation_missing(request, _state(request).config.name, conversation_id, items=items)
+
+
 @v1_router.post("/conversations")
 async def v1_create_conversation(request: Request) -> Response:
     body = await _conversation_body(request)
@@ -471,10 +488,10 @@ async def v1_create_conversation(request: Request) -> Response:
 @v1_router.get("/conversations/{conversation_id}")
 async def v1_get_conversation(request: Request) -> Response:
     conversation_id = request.path_params["conversation_id"]
-    if (gate := await _v1_gates(request)) is not None:
+    if (gate := await _conversation_gates(request)) is not None:
         return gate
     resource = _state(request).conversations.get(conversation_id)
-    return errors.conversation_not_found(conversation_id) if resource is None else JSONResponse(content=resource)
+    return _conversation_missing(request, conversation_id) if resource is None else JSONResponse(content=resource)
 
 
 @v1_router.post("/conversations/{conversation_id}")
@@ -487,28 +504,28 @@ async def v1_update_conversation(request: Request) -> Response:
     if isinstance(metadata, JSONResponse):
         return metadata
     resource = _state(request).conversations.set_metadata(conversation_id, metadata)
-    return errors.conversation_not_found(conversation_id) if resource is None else JSONResponse(content=resource)
+    return _conversation_missing(request, conversation_id) if resource is None else JSONResponse(content=resource)
 
 
 @v1_router.delete("/conversations/{conversation_id}")
 async def v1_delete_conversation(request: Request) -> Response:
     conversation_id = request.path_params["conversation_id"]
-    if (gate := await _v1_gates(request)) is not None:
+    if (gate := await _conversation_gates(request)) is not None:
         return gate
     if not _state(request).conversations.delete(conversation_id):
-        return errors.conversation_not_found(conversation_id)
+        return _conversation_missing(request, conversation_id)
     return JSONResponse(content={"id": conversation_id, "object": "conversation.deleted", "deleted": True})
 
 
 @v1_router.get("/conversations/{conversation_id}/items")
 async def v1_list_conversation_items(request: Request) -> Response:
     conversation_id = request.path_params["conversation_id"]
-    if (gate := await _v1_gates(request)) is not None:
+    if (gate := await _conversation_gates(request)) is not None:
         return gate
     conversations = _state(request).conversations
     # A missing conversation outranks a malformed query.
     if conversations.get(conversation_id) is None:
-        return errors.conversation_not_found(conversation_id)
+        return _conversation_missing(request, conversation_id, items=True)
     query = request.query_params
     options = _list_options(query)
     if isinstance(options, JSONResponse):
@@ -529,32 +546,32 @@ async def v1_create_conversation_items(request: Request) -> Response:
     if isinstance(entries, JSONResponse):
         return entries
     if not _state(request).conversations.append(conversation_id, entries):
-        return errors.conversation_not_found(conversation_id)
+        return _conversation_missing(request, conversation_id)
     return _item_list([item for item, _ in entries])
 
 
 @v1_router.get("/conversations/{conversation_id}/items/{item_id}")
 async def v1_get_conversation_item(request: Request) -> Response:
     conversation_id, item_id = request.path_params["conversation_id"], request.path_params["item_id"]
-    if (gate := await _v1_gates(request)) is not None:
+    if (gate := await _conversation_gates(request)) is not None:
         return gate
     conversations = _state(request).conversations
     item = conversations.item(conversation_id, item_id)
     if item is not None:
         return JSONResponse(content=item)
     if conversations.get(conversation_id) is None:
-        return errors.conversation_not_found(conversation_id)
+        return _conversation_missing(request, conversation_id)
     return errors.openai_error(404, f"Item with id '{item_id}' not found.", code="item_not_found")
 
 
 @v1_router.delete("/conversations/{conversation_id}/items/{item_id}")
 async def v1_delete_conversation_item(request: Request) -> Response:
     conversation_id, item_id = request.path_params["conversation_id"], request.path_params["item_id"]
-    if (gate := await _v1_gates(request)) is not None:
+    if (gate := await _conversation_gates(request)) is not None:
         return gate
     conversations = _state(request).conversations
     if conversations.get(conversation_id) is None:
-        return errors.conversation_not_found(conversation_id)
+        return _conversation_missing(request, conversation_id)
     resource = conversations.delete_item(conversation_id, item_id)
     if resource is None:
         return errors.openai_error(404, f"Item with id '{item_id}' not found.", code="item_not_found")

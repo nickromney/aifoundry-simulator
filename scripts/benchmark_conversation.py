@@ -77,7 +77,7 @@ def check_linkage(  # noqa: PLR0913 - one argument per id that must link
     inputs = reads[f"/openai/v1/responses/{response_id}/input_items"]["data"]
     assert [part["text"] for item in inputs for part in item["content"]] == [f"turn {turn}"], (turn, inputs)
     if conversation is not None:
-        items = reads[f"/openai/v1/conversations/{conversation}/items?limit=100&order=asc"]["data"]
+        items = reads[f"/api/projects/demo/openai/v1/conversations/{conversation}/items?limit=100&order=asc"]["data"]
         # The first page holds the oldest turns: a user input and the reply that answered it, in order.
         sent = [item["content"][0]["text"] for item in items if item.get("role") == "user"]
         assert sent == [f"turn {index}" for index in range(len(sent))], (turn, sent[:3])
@@ -98,7 +98,9 @@ async def run(args: argparse.Namespace) -> dict[str, object]:
         body: dict[str, object] = {"model": "gpt-nofilter"}
         conversation = None
         if not args.chain:
-            conversation = (await client.post("/openai/v1/conversations", headers=HEADERS, json={})).json()["id"]
+            conversation = (
+                await client.post("/api/projects/demo/openai/v1/conversations", headers=HEADERS, json={})
+            ).json()["id"]
             body["conversation"] = conversation
         for turn in range(args.turns):
             started = time.perf_counter()
@@ -116,7 +118,7 @@ async def run(args: argparse.Namespace) -> dict[str, object]:
             if turn % 97 == 0:
                 paths = [f"/openai/v1/responses/{response_id}", f"/openai/v1/responses/{response_id}/input_items"]
                 if conversation is not None:
-                    paths.append(f"/openai/v1/conversations/{conversation}/items?limit=100&order=asc")
+                    paths.append(f"/api/projects/demo/openai/v1/conversations/{conversation}/items?limit=100&order=asc")
                 for path in paths:
                     read = await client.get(path, headers=HEADERS)
                     digest.update(scrub(read.text))

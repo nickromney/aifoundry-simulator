@@ -160,6 +160,7 @@ def test_every_inference_request_is_logged_with_its_outcome(make_client):
     document = base_config()
     document["deployments"].append({"name": "limited", "model": "gpt-4o", "requests_per_minute": 1})
     client = make_client(document)
+    client.app.state.foundry.rate_limits.clock = lambda: 1000.0
 
     assert (
         client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body("What is the capital of France?")).status_code == 200

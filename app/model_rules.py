@@ -9,7 +9,12 @@ wire format does, an effort included.
 The entries were read from live deployments' refusals of 11 and 15 December
 2026 (docs/LIVE-COMPARISON-2026-12-11.md, tests/fixtures/live_surfaces.json),
 and the messages are the ones they sent.
-The Model Inference routes were not recorded and are not checked.
+They hold on the Model Inference routes too.
+
+The sampling settings depend on the effort, not the model: both recorded
+models refused ``temperature`` and ``top_p`` while reasoning and took them at
+effort ``none``. Responses was not asked for a ``temperature`` at ``none``; it
+is taken there because ``top_p`` was.
 
 A reasoning model also has a default effort, used when a request names none.
 The live model did not always spend it: ``thinks_unasked`` is the simulator's
@@ -42,8 +47,7 @@ class ReasoningModel:
     # What a Responses reply reports for a sampling setting the request left out.
     temperature: float = 1.0
     top_p: float = 0.98
-    # Whether chat completions takes a temperature other than 1, and function tools while reasoning.
-    chat_temperature: bool = False
+    # Whether chat completions takes function tools while reasoning.
     chat_tools_reason: bool = False
 
 
@@ -62,7 +66,6 @@ REASONING_MODELS: dict[str, ReasoningModel] = {
         # Not recorded for this model: gpt-6.1-terra's.
         auto_summary="detailed",
         default_effort="medium",
-        chat_temperature=True,
         chat_tools_reason=True,
     ),
 }
@@ -137,15 +140,17 @@ def refuse_responses(deployment: Deployment, body: dict[str, Any], *, project: b
     rules = reasoning_model(deployment)
     if rules is None:
         return None
-    if body.get("temperature") is not None:
-        return errors.surface_error(
-            400,
-            "Unsupported parameter: 'temperature' is not supported with this model.",
-            project=project,
-            param="temperature",
-        )
     reasoning = body.get("reasoning")
     effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
+    for field in ("temperature", "top_p"):
+        # Any value, the default one included.
+        if effort != "none" and body.get(field) is not None:
+            return errors.surface_error(
+                400,
+                f"Unsupported parameter: '{field}' is not supported with this model.",
+                project=project,
+                param=field,
+            )
     if _refused_effort(effort, rules.responses_efforts):
         return errors.surface_error(
             400,
@@ -171,8 +176,11 @@ def refuse_chat(deployment: Deployment, body: dict[str, Any], *, tools: bool) ->
             param="max_tokens",
             code="unsupported_parameter",
         )
-    temperature = body.get("temperature")
-    if temperature is not None and temperature != 1 and not rules.chat_temperature:
+    effort = body.get("reasoning_effort")
+    if effort is None:
+        effort = rules.default_effort
+    temperature, top_p = body.get("temperature"), body.get("top_p")
+    if effort != "none" and temperature is not None and temperature != 1:
         return errors.openai_error(
             400,
             f"Unsupported value: 'temperature' does not support {json.dumps(temperature)} with this model. "
@@ -180,9 +188,13 @@ def refuse_chat(deployment: Deployment, body: dict[str, Any], *, tools: bool) ->
             param="temperature",
             code="unsupported_value",
         )
-    effort = body.get("reasoning_effort")
-    if effort is None:
-        effort = rules.default_effort
+    if effort != "none" and top_p is not None and top_p != 1:
+        return errors.openai_error(
+            400,
+            "Unsupported parameter: 'top_p' is not supported with this model.",
+            param="top_p",
+            code="unsupported_parameter",
+        )
     if _refused_effort(effort, rules.chat_efforts):
         return errors.openai_error(
             400,
