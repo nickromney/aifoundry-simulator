@@ -1,8 +1,9 @@
 # Live verification backlog, 12 December 2026
 
 The fixes for the [12 December review](FOUNDRY-REVIEW-2026-12-12.md) were made
-with no access to a live Foundry resource. Sections 3 to 8 were recorded on 15
-December. Sections 1 and 2 are still to do: they change a live deployment. Each choice below follows recorded
+with no access to a live Foundry resource. Sections 3 to 9 were recorded on 15
+December, and section 1 in part. Section 2 is still to do: it changes a live
+deployment. Each choice below follows recorded
 evidence where it exists, and Microsoft's documentation or the OpenAI SDK
 where it does not. This page batches what a single approved capture session
 should record to confirm or correct them. Follow [LIVE-CAPTURE.md](LIVE-CAPTURE.md)
@@ -14,16 +15,21 @@ directly. "Test" names where the local behaviour is pinned.
 
 ## 1. Rate limits after a quota change (C1)
 
-Deployment at 3 RPM. Send three requests, lower to 1 RPM through ARM, then send
-requests at 0 s, 179 s and 180 s.
+**Recorded in part on 15 December 2026** from `gpt-5.6-luna`, lowered from 10 to 3
+RPM, spent, and lowered to 1, three times. `tests/test_rate_limits.py` replays the
+answers at 3 RPM.
 
-| Question | Simulator now | Test |
+| Question | Live | Simulator before |
 | --- | --- | --- |
-| `x-ratelimit-remaining-requests` on a refusal when more is owed than the new limit | Unclamped: limit − owed − 1, e.g. −3 (ordinary exhaustion still −1) | `tests/test_rate_limits.py` |
-| Is existing debt kept and given back at the new, slower rate? | Kept; first admission after 180 s | same |
-| `x-ratelimit-reset-requests` on that refusal | 240 | same |
-| Does the change apply at once to requests already in flight? | Yes for admission; an in-flight success can still report a negative remainder | — |
-| Next admission after ordinary RPM exhaustion (console wording) | One request is given back per `window / limit` seconds | `tests/test_console.py` |
+| How soon a lowered limit applies | 10 to 3 had applied when first looked at, after 76 seconds. 3 to 1 had not applied after 459 seconds of steady requests, nor after 216 that began with 75 quiet ones, though Resource Manager listed 1 at once | Next request, and still does |
+| When a request is admitted | While less than the limit is owed, so a burst gets one more: four at 3 RPM, eleven at 10 | While a whole request fits |
+| `Retry-After` | Until less than the limit is owed | Until a whole request fits |
+| What a refusal reports | What is owed without the refused request: `0` or `-1` remaining | With it: always `-1` |
+| `x-ratelimit-reset-requests` | Rounded down | Rounded up |
+
+Still open, because the limit of 1 never arrived: whether what is owed is kept
+when a lower limit applies, and what a refusal then reports. The simulator keeps
+it and reports it unclamped.
 
 ## 2. Policy edits and the semantic cache (C2)
 
@@ -176,8 +182,24 @@ Still open:
 - The list operations: `GET /openai/v1/chat/completions` (an empty list),
   and `GET /openai/v1/responses` (400 for an Entra token on the account; a
   project lists its stored responses). Not simulated.
-- Whether a live account serves conversations at all.
 - The first version each route takes, between the dates above.
-- `redactionPolicies` and `excludePiiCategories` before `2025-11-01`.
-- The number `entityMask` gives a repeated value.
 - `/models` chat on a model that does not reason.
+
+## 9. Conversations, masks and early Language versions
+
+**Recorded on 15 December 2026.** The replies are in
+`tests/fixtures/live_last.json`, from `scripts/live_surface_probes.py --last`.
+
+| Question | Live | Simulator before |
+| --- | --- | --- |
+| Creating a conversation on the account | 404 `Resource not found` | Created |
+| `entityMask` for a repeated value | The same number again. Each document starts at 1 | Same |
+| `redactionPolicies` at `2022-05-01` and `2023-04-01` | Checked, then ignored | 400 |
+| `excludePiiCategories` there | Ignored: the entity is masked | 400 |
+
+Still open:
+
+- The error for 2,049 embeddings inputs. At 1,000 tokens a minute the token limit
+  refuses them first.
+- Live finds dates (`Now` is a `DateTime`, masked `[DATEANDTIME-1]`). The simulator
+  detects none.

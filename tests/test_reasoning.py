@@ -12,6 +12,7 @@ from tests.conftest import API_HEADERS, chat, chat_body, reasoning_config
 from tests.conftest import sse_data_events as events
 
 V1 = "/openai/v1"
+PROJECT_V1 = "/api/projects/demo/openai/v1"  # Only a project serves conversations, as live.
 WEATHER = {"type": "function", "name": "get_weather", "parameters": {"type": "object"}}
 CALL_WEATHER = {"tools": [WEATHER], "tool_choice": "required"}
 
@@ -112,9 +113,9 @@ def test_reasoning_items_survive_every_way_of_continuing(client):
     history = [{"role": "user", "content": "My name is Ada."}, *first["output"], {"role": "user", "content": "And?"}]
     assert next_input_tokens(input=history) == chained
 
-    conversation = client.post(f"{V1}/conversations", headers=API_HEADERS, json={}).json()["id"]
+    conversation = client.post(f"{PROJECT_V1}/conversations", headers=API_HEADERS, json={}).json()["id"]
     respond(client, input="My name is Ada.", reasoning={"effort": "low"}, conversation=conversation)
-    items = client.get(f"{V1}/conversations/{conversation}/items?order=asc", headers=API_HEADERS).json()["data"]
+    items = client.get(f"{PROJECT_V1}/conversations/{conversation}/items?order=asc", headers=API_HEADERS).json()["data"]
     assert [item["type"] for item in items] == ["message", "reasoning", "message"]
     assert next_input_tokens(input="And?", conversation=conversation) == chained
 

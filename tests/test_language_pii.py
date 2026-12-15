@@ -66,7 +66,7 @@ def test_pii_accepts_preview_version_and_documents_without_entities(client):
 
 @pytest.mark.contract("LANG-PII-ANALYZE")
 def test_what_a_version_does_with_the_redaction_options(client):
-    """2025-11-01 excludes categories, and checks policies but masks with ``*`` whatever they say, as live did."""
+    """As live: before 2025-11-15-preview policies are checked and then ignored, and before 2025-11-01 exclusions are."""
     text = "mail a@example.com"
 
     def ask(version, **options):
@@ -74,17 +74,14 @@ def test_what_a_version_does_with_the_redaction_options(client):
         return client.post(path, headers=LANGUAGE_HEADERS, json=pii_body(text, **options))
 
     unmasked = [{"policyKind": "noMask", "isDefault": True}]
-    ignored = ask("2025-11-01", redactionPolicies=unmasked).json()["results"]["documents"][0]
-    assert ignored["redactedText"] == "mail *************" and "mask" not in ignored["entities"][0]
-    assert ask("2025-11-01", redactionPolicies=[{"policyKind": "noMask"}]).status_code == 400
-    excluded = ask("2025-11-01", excludePiiCategories=["Email"]).json()["results"]["documents"][0]
-    assert excluded["redactedText"] == text
-    # Not recorded on the early versions: refused by name instead of redacting something else.
-    for version in ("2022-05-01", "2023-04-01"):
-        assert ask(version).json()["results"]["documents"][0]["redactedText"] == "mail *************"
-        for option, value in (("redactionPolicies", unmasked), ("excludePiiCategories", ["Email"])):
-            refused = ask(version, **{option: value})
-            assert refused.status_code == 400 and option in refused.text and version in refused.text
+    masked = "mail *************"
+    for version, after_excluding in (("2022-05-01", masked), ("2023-04-01", masked), ("2025-11-01", text)):
+        ignored = ask(version, redactionPolicies=unmasked).json()["results"]["documents"][0]
+        assert ignored["redactedText"] == masked and "mask" not in ignored["entities"][0]
+        assert ask(version, redactionPolicies=[{"policyKind": "noMask"}]).status_code == 400
+        assert ask(version, redactionPolicies={"policyKind": "noMask"}).status_code == 400
+        excluded = ask(version, excludePiiCategories=["Email"]).json()["results"]["documents"][0]
+        assert excluded["redactedText"] == after_excluding
 
 
 @pytest.mark.contract("LANG-PII-DETECTORS")

@@ -85,8 +85,8 @@ Redaction policies:
   (one of `! # $ % & * + - = ? @ ^ _ ~`). Length and offsets are unchanged.
 - `entityMask` replaces each entity with `[CATEGORY-N]`. One count runs across
   all categories, so an email and then a phone number become `[EMAIL-1]` and
-  `[PHONENUMBER-2]`. Giving a repeated text the same number is the simulator's
-  choice; it was not recorded.
+  `[PHONENUMBER-2]`. A repeated text keeps its number, and each document starts
+  again at 1, as live did.
 - `noMask` returns the entities, with `redactedText` the same as the text sent.
 - `syntheticReplacement` replaces each entity with a stand-in of its own kind,
   such as `sam.johnson@example.com` for an email address. The stand-ins are a
@@ -100,13 +100,13 @@ Recorded on 15 December 2026:
 
 | Version | Entity fields beyond `category`, `text`, `offset`, `length` and `confidenceScore` | `redactionPolicies` | `excludePiiCategories` |
 | --- | --- | --- | --- |
-| `2022-05-01`, `2023-04-01` | none | not recorded; 400 here, naming the option | not recorded; 400 here |
+| `2022-05-01`, `2023-04-01` | none | checked, **then ignored** | **ignored** |
 | `2025-11-01` | `type`, `tags` | checked, **then ignored** | applied |
 | `2025-11-15-preview`, `2026-05-01` | `type`, `tags`, `mask`, `maskOffset`, `maskLength` | applied | applied |
 
-At `2025-11-01` a valid `entityMask` or `noMask` policy gets a 200 and text masked
-with `*`, with nothing to say the policy was not used. Send `2026-05-01` if you
-need one.
+Before `2025-11-15-preview` a valid `entityMask` or `noMask` policy gets a 200 and text masked
+with `*`, with nothing to say the policy was not used. Before `2025-11-01` an
+excluded category is still found and masked. Send `2026-05-01` if you need either.
 
 ## Detection
 

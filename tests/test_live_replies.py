@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -448,6 +449,7 @@ def test_a_spent_limit_is_refused_in_the_live_shape(make_client, name):
         assert LIVE[name]["request"]["input"] == "<74400 characters>"
         body["input"] = "x" * 74_400
     else:
+        client.app.state.foundry.rate_limits.clock = lambda: 1000.0
         assert client.post("/openai/v1/responses", headers=API_HEADERS, json=body).status_code == 200
     refused = client.post("/openai/v1/responses", headers=API_HEADERS, json=body)
     live = LIVE[name]
@@ -480,12 +482,13 @@ REQUEST_HEADERS = [f"x-ratelimit-{name}-requests" for name in ("limit", "remaini
 
 
 def limited(make_client):
-    """A client with the live deployments' limits, on a clock that stands still."""
+    """A client with the live deployments' limits, on a clock that moves a little at each look, as live's bursts did."""
     config = reasoning_config()
     config["deployments"][0] |= {"requests_per_minute": 10, "tokens_per_minute": 10_000}
     config["deployments"][2] |= {"requests_per_minute": 6, "request_window_seconds": 10, "tokens_per_minute": 1000}
     client = make_client(config)
-    client.app.state.foundry.rate_limits.clock = lambda: 1000.0
+    ticks = count()
+    client.app.state.foundry.rate_limits.clock = lambda: 1000.0 + 0.03 * next(ticks)
     return client
 
 
@@ -495,9 +498,10 @@ def test_the_request_limit_headers_are_the_live_ones(make_client):
     answered = ask(client, "default")
     for header in REQUEST_HEADERS:
         assert answered.headers[header] == LIVE["default"]["headers"][header], header
-    # Live gives one request back every six seconds: the eleventh at once is refused for six.
-    for _ in range(9):
-        assert ask(client, "default").status_code == 200
+    # Live gives requests back all the time, one every six seconds: a burst of eleven got in, and the twelfth waited.
+    last = [ask(client, "default") for _ in range(10)][-1]
+    assert last.status_code == 200
+    assert (last.headers["x-ratelimit-remaining-requests"], last.headers["x-ratelimit-reset-requests"]) == ("-1", "65")
     refused = client.post("/openai/v1/responses", headers=API_HEADERS, json={"model": "gpt-demo", "input": "pong"})
     # The first request was charged a quarter of its prompt's characters, as live charged it.
     for header in ("x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens"):
@@ -507,10 +511,7 @@ def test_the_request_limit_headers_are_the_live_ones(make_client):
     assert "x-ms-served-model" not in refused.headers and "x-ms-served-model" not in LIVE["burst"]["headers"]
     live = LIVE["burst"]["headers"]
     for header in ("retry-after", *REQUEST_HEADERS):
-        if header != "x-ratelimit-reset-requests":
-            assert refused.headers[header] == live[header], header
-    # Eleven requests' worth of six seconds; the live ten took a second to send.
-    assert (refused.headers["x-ratelimit-reset-requests"], live["x-ratelimit-reset-requests"]) == ("66", "65")
+        assert refused.headers[header] == live[header], header
 
 
 # --- The project endpoint's own errors ------------------------------------

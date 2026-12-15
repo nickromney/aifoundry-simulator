@@ -61,7 +61,8 @@ events, text deltas, and `response.completed`) and does not use chat's
 A response can continue from an earlier one. `previous_response_id` names a
 stored response, and its turns and answer go in front of the new input; an
 unknown id is a 400 `previous_response_not_found`, and one that is not an id at all
-is a 400 too. A conversation is the named form: create one at `POST /openai/v1/conversations`, send `conversation` with
+is a 400 too. A conversation is the named form: create one at
+`POST /api/projects/{project}/openai/v1/conversations`, send `conversation` with
 each request, and the request's input and output are appended to it. Send one
 or the other, not both. `instructions` are never carried over.
 
@@ -70,10 +71,13 @@ Recorded exceptions: effort `max`, an `input` of the wrong type and a malformed
 previous id are 400 `invalid_payload`, a malformed conversation id is
 `bad_request`, an unknown conversation is 400 instead of 404, and embeddings is a
 404 because a project has no such route. Reading an unknown conversation is a 404
-`not_found` through a project, and a malformed id 400 `invalid_parameters`; on the
-account both are the 404 of a path that does not exist. The simulator still
-serves conversations on the account. Whether a live account does was not
-recorded: only ids that name nothing were tried.
+`not_found` through a project, and a malformed id 400 `invalid_parameters`.
+
+Only a project serves conversations. On the account, creating or reading one is
+the 404 of a path that does not exist, recorded on 15 December 2026; the
+simulator answers every conversation route there the same way. It keeps one set
+of conversations for all projects, and a Responses request on the account can
+still name one made through a project. What live does with that was not recorded.
 
 An unknown path, or a known one with the wrong method, is 404 `Resource not
 found`, and through a project a 404 with no body. Live also lists: `GET

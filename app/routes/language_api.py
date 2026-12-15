@@ -39,11 +39,8 @@ router = RouteTable(prefix="/language")
 # The versions a live resource took on 15 December 2026. Azure has others, which were not tried.
 EARLY_API_VERSIONS = frozenset({"2022-05-01", "2023-04-01"})
 LANGUAGE_API_VERSIONS = EARLY_API_VERSIONS | {"2025-11-01", "2025-11-15-preview", "2026-05-01"}
-# Live checked ``redactionPolicies`` at this version and then masked every entity with ``*`` whatever they said.
-POLICIES_IGNORED = "2025-11-01"
-# What live does with these at an early version is not recorded. They are refused here because ignoring one
-# would redact something other than what the caller asked for.
-LATER_OPTIONS = ("redactionPolicies", "excludePiiCategories")
+# Live checked ``redactionPolicies`` at these versions and then masked every entity with ``*`` whatever they said.
+POLICIES_IGNORED = EARLY_API_VERSIONS | {"2025-11-01"}
 # Microsoft's Language data limits for synchronous preconfigured features.
 MAX_DOCUMENT_TEXT_ELEMENTS = 5_120
 MAX_DOCUMENTS = 5
@@ -151,9 +148,6 @@ async def analyze_text(request: Request) -> Response:
     if not isinstance(parameters, dict):
         return _invalid("'parameters' must be an object.")
     version = request.query_params["api-version"]
-    for option in LATER_OPTIONS:
-        if version in EARLY_API_VERSIONS and parameters.get(option) is not None:
-            return _invalid(f"'{option}' is not part of api-version {version}. Use 2026-05-01.")
     model_version = parameters.get("modelVersion", "latest")
     if model_version not in ("latest", MODEL_VERSION):
         return _invalid(f"Unsupported modelVersion '{model_version}'. Use 'latest' or '{MODEL_VERSION}'.")
@@ -168,7 +162,8 @@ async def analyze_text(request: Request) -> Response:
     if not isinstance(string_index_type, str) or string_index_type not in STRING_INDEX_TYPES:
         return _refused_value("stringIndexType")
     excluded = parameters.get("excludePiiCategories")
-    if excluded is not None:
+    # The early versions have no exclusions: live ignored one and masked the entity.
+    if excluded is not None and version not in EARLY_API_VERSIONS:
         if not isinstance(excluded, list) or not all(isinstance(item, str) for item in excluded):
             return _invalid("'excludePiiCategories' must be a list of strings.")
         # An exclusion wins over an inclusion, and is applied before overlaps are resolved and before redaction.
@@ -176,10 +171,10 @@ async def analyze_text(request: Request) -> Response:
     policies = _parse_policies(parameters.get("redactionPolicies"))
     if isinstance(policies, JSONResponse):
         return policies
-    if version == POLICIES_IGNORED:
+    if version in POLICIES_IGNORED:
         policies = [RedactionPolicy(is_default=True)]
     typed = version not in EARLY_API_VERSIONS
-    masked = typed and version != POLICIES_IGNORED
+    masked = version not in POLICIES_IGNORED
 
     analysis_input = body.get("analysisInput")
     documents = analysis_input.get("documents") if isinstance(analysis_input, dict) else None

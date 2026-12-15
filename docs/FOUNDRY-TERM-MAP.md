@@ -10,7 +10,7 @@ same service here.
 | Project / hub | not modelled | one config file plays the whole resource; the project endpoint `/api/projects/{project}/openai/v1` serves the v1 API for any project name |
 | Deployment type (SKU), model version, version update policy | `sku`, `model_version`, `version_upgrade_option` on a deployment | `sku` and the upgrade option are metadata the management API reports. `model_version` also sets `x-ms-served-model` on a 200 |
 | Model router (`model: "auto"`) | the first chat deployment answers | its name is the response's `model` |
-| Conversations | `/openai/v1/conversations` | in memory; a Responses request with `conversation` reads and appends |
+| Conversations | `/api/projects/{project}/openai/v1/conversations` | project only, 404 on the account as live; in memory; a Responses request with `conversation` reads and appends |
 | Model deployment | `deployments[]` entry in the config | name is the routing key for both URL path and v1 `model` body field |
 | Deployed model (gpt-4o-mini etc.) | `model` field in management metadata | routing and the response `model` use the deployment name. The model selects rules (`app/model_rules.py`) and, with its version, `x-ms-served-model` |
 | API key (resource key) | `auth.api_keys[]`, sent as `api-key` header | demo values ship in the repo, local use only |

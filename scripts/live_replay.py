@@ -31,6 +31,7 @@ from scripts.live_fixture import clean
 FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 SURFACES: dict[str, Any] = json.loads((FIXTURES / "live_surfaces.json").read_text())
 ROUTES: dict[str, Any] = json.loads((FIXTURES / "live_routes.json").read_text())
+LAST: dict[str, Any] = json.loads((FIXTURES / "live_last.json").read_text())
 SCHEMA: dict[str, Any] = json.loads((FIXTURES / "live_schema.json").read_text())
 
 KEY = "replay-key"
@@ -38,12 +39,20 @@ PROJECT = "/api/projects/demo"
 # Each needs a state of its own, and has its own test in tests/test_live_surface_replies.py.
 SEPARATE = {
     "5e-too-many": "a deployment that has used its tokens",
+    "9e-too-many": "the same",
     "4p-stored-cut": "a stored answer long enough for its budget to cut",
     "8-turn-second": "the response the request before it made",
     "8-items-limit-negative": "the same response",
     # Lists of what the account has stored, which the simulator does not have.
     "8-method-get-v1": "stored chat completions",
     "8-method-get-responses": "stored responses, and a token that may not list them",
+}
+# Live found a date in the word "Now" of the second document. The simulator detects no dates, so
+# tests/test_live_surface_replies.py compares the first document of each.
+SEPARATE |= {
+    name: "a date, which the simulator does not detect"
+    for name, seen in LAST.items()
+    if "9-language" in name and seen["status"] == 200
 }
 TOKENS = {"7-token-opaque": "not-a-token", "7-token-jwt": "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln"}
 
@@ -158,7 +167,7 @@ def _media(headers: Any, name: str) -> str | None:
 
 def recorded() -> dict[str, dict[str, Any]]:
     """Every recorded request both runs send."""
-    return {**SCHEMA, **{name: seen for name, seen in {**SURFACES, **ROUTES}.items() if name not in SEPARATE}}
+    return {**SCHEMA, **{name: seen for name, seen in {**SURFACES, **ROUTES, **LAST}.items() if name not in SEPARATE}}
 
 
 def main() -> int:

@@ -16,7 +16,7 @@ from starlette.testclient import TestClient
 from app.main import create_app
 from app.response_store import EMPTY
 from scripts import live_replay
-from scripts.live_replay import ROUTES, SURFACES
+from scripts.live_replay import LAST, ROUTES, SURFACES
 from tests.conftest import sse_data_events
 
 RECORDED = live_replay.recorded()
@@ -35,9 +35,9 @@ def paging_ids(client):
 
 
 def test_the_recording_is_whole():
-    assert (len(SURFACES), len(ROUTES), len(RECORDED)) == (108, 87, 291)
-    assert live_replay.SEPARATE.keys() <= SURFACES.keys() | ROUTES.keys()
-    names = [*live_replay.SCHEMA, *SURFACES, *ROUTES]
+    assert (len(SURFACES), len(ROUTES), len(LAST), len(RECORDED)) == (108, 87, 9, 294)
+    assert live_replay.SEPARATE.keys() <= SURFACES.keys() | ROUTES.keys() | LAST.keys()
+    names = [*live_replay.SCHEMA, *SURFACES, *ROUTES, *LAST]
     assert len(names) == len(set(names))
 
 
@@ -199,7 +199,7 @@ def test_a_response_in_a_conversation_is_charged_for_its_items(tmp_path):
     client = TestClient(create_app(path))
     headers = {"api-key": live_replay.KEY}
     items = {"items": [{"role": "user", "content": "a" * 400}]}
-    made = client.post("/openai/v1/conversations", headers=headers, json=items).json()["id"]
+    made = client.post("/api/projects/demo/openai/v1/conversations", headers=headers, json=items).json()["id"]
     for named in (made, {"id": made}):
         body = {"model": "gpt-6.1-terra", "input": "Go on", "conversation": named, "store": False}
         answered = client.post("/openai/v1/responses", headers=headers, json=body)
@@ -207,6 +207,29 @@ def test_a_response_in_a_conversation_is_charged_for_its_items(tmp_path):
     left = int(answered.headers["x-ratelimit-remaining-tokens"])
     # The first answer is in the conversation too when the second is charged.
     assert 10_000 - left > 2 * (405 // 4)
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+@pytest.mark.parametrize("name", sorted(name for name in LAST if "9-language" in name and LAST[name]["status"] == 200))
+def test_a_document_without_a_date_is_redacted_as_live(client, name):
+    """Options an early version ignores, and one number for a repeated value."""
+    request, live = LAST[name]["request"], LAST[name]["body"]["results"]["documents"][0]
+    first = {**request, "analysisInput": {"documents": request["analysisInput"]["documents"][:1]}}
+    seen = {**LAST[name], "request": first}
+    seen["body"] = {**seen["body"], "results": {**seen["body"]["results"], "documents": [live]}}
+    problem = live_replay.difference(client, name, seen, {})
+    assert problem is None, problem
+
+
+def test_a_document_numbers_its_masks_from_one(client):
+    """Live gave one address the number 2 in both documents, by the order within each."""
+    live = LAST["9-language-repeated"]
+    assert [d["redactedText"] for d in live["body"]["results"]["documents"]] == [
+        "Write to [EMAIL-1], [EMAIL-2], then [EMAIL-1] again.",
+        "[DATEANDTIME-1] [EMAIL-2] and [EMAIL-3].",
+    ]
+    ours = live_replay.send(client, "9", live).json()["results"]["documents"]
+    assert ours[1]["redactedText"] == "Now [EMAIL-1] and [EMAIL-2]."
 
 
 def test_a_negative_limit_is_refused_as_live(client, paging_ids):

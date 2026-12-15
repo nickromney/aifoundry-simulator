@@ -146,7 +146,7 @@ def smoke_tools_and_conversations() -> None:
         require(choice["finish_reason"] == "tool_calls", f"expected finish_reason tool_calls, got {choice}")
         require(choice["message"]["tool_calls"][0]["function"]["name"] == "get_weather", "expected get_weather")
 
-        conversation = http.post("/openai/v1/conversations", headers=API_HEADERS, json={})
+        conversation = http.post("/api/projects/demo/openai/v1/conversations", headers=API_HEADERS, json={})
         require(conversation.status_code == 200, f"expected a conversation, got {conversation.status_code}")
         conversation_id = conversation.json()["id"]
         for turn in ("first", "second"):
@@ -156,7 +156,7 @@ def smoke_tools_and_conversations() -> None:
                 json={"model": "gpt-nofilter", "conversation": conversation_id, "input": turn},
             )
             require(answered.status_code == 200, f"expected a response, got {answered.status_code}: {answered.text}")
-        items = http.get(f"/openai/v1/conversations/{conversation_id}/items", headers=API_HEADERS)
+        items = http.get(f"/api/projects/demo/openai/v1/conversations/{conversation_id}/items", headers=API_HEADERS)
         require(len(items.json()["data"]) == 4, f"expected 4 conversation items, got {items.text}")
         structured = http.post(
             "/openai/v1/responses",
@@ -238,7 +238,7 @@ def smoke_reasoning_model() -> None:
 
 
 def smoke_request_limit() -> None:
-    """Ten requests a minute: ten at once are answered and the eleventh waits for one to be given back."""
+    """Ten requests a minute: a burst of eleven is answered, as live did, and the twelfth waits."""
     path = "/foundry/management/deployments/smoke-limited"
     limited = {"model": "gpt-4o-mini", "content_filter": None, "requests_per_minute": 10}
     with client() as http:
@@ -246,9 +246,9 @@ def smoke_request_limit() -> None:
         require(created.status_code in (200, 201), f"expected a deployment, got {created.status_code}: {created.text}")
         try:
             body = {"model": "smoke-limited", "messages": [{"role": "user", "content": "hi"}]}
-            answers = [http.post("/openai/v1/chat/completions", headers=API_HEADERS, json=body) for _ in range(11)]
+            answers = [http.post("/openai/v1/chat/completions", headers=API_HEADERS, json=body) for _ in range(12)]
             statuses = [answer.status_code for answer in answers]
-            require(statuses == [200] * 10 + [429], f"expected ten answers and a 429, got {statuses}")
+            require(statuses == [200] * 11 + [429], f"expected eleven answers and a 429, got {statuses}")
             refused = answers[-1].headers
             found = (refused["retry-after"], refused["x-ratelimit-remaining-requests"])
             require(found == ("6", "-1"), f"expected Retry-After 6 and -1 remaining, got {found}")

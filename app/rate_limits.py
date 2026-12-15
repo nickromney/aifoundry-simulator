@@ -10,9 +10,10 @@ The model is deliberately simple (docs/RATE-LIMITS.md, ADR 0004):
 
 - requests are given back one at a time, as a live deployment gave them back:
   an admitted request is owed, one owed request is given back every
-  ``60 / requests_per_minute`` seconds, and a request is admitted while fewer
-  than a window's worth (``requests_per_minute``, or its share of
-  ``request_window_seconds``) are owed;
+  ``60 / requests_per_minute`` seconds, continuously, and a request is admitted
+  while less than a window's worth (``requests_per_minute``, or its share of
+  ``request_window_seconds``) is owed. So a burst gets one more than the limit,
+  as live gave it: by then a fraction of the first has been given back;
 - tokens have a fixed 60-second window per deployment, opened by the first
   request after the previous one ended;
 - a request is charged when it arrives, for the caller's estimate of its
@@ -73,9 +74,9 @@ class Admission:
     exceeded: str | None
     # At most this many requests are owed at once; fewer than ``requests_per_minute`` when the window is shorter.
     limit_requests: int | None
-    # -1 on a request the request limit refused, as live reported it.
+    # To the nearest whole request, as live reported it: -1 once more than half a request over the limit is owed.
     remaining_requests: int | None
-    # Seconds until every request is given back.
+    # Seconds until every request is given back, rounded down as live did.
     reset_requests_seconds: int
     request_window_seconds: int
     limit_tokens: int | None
@@ -151,14 +152,14 @@ class RateLimiter:
         return Admission(
             exceeded=None,
             limit_requests=limit,
-            remaining_requests=None if limit is None else limit - _whole(owed),
-            reset_requests_seconds=_whole(owed * interval),
+            remaining_requests=None if limit is None else math.floor(limit - owed + 0.5),
+            reset_requests_seconds=math.floor(owed * interval + _SLACK),
             request_window_seconds=deployment.request_window_seconds,
             limit_tokens=deployment.tokens_per_minute,
             remaining_tokens=_remaining(deployment.tokens_per_minute, tokens.used),
             reset_tokens_seconds=_resets_in(tokens, WINDOW_SECONDS, now),
-            # One more fits when what is owed, and it, would be given back within the request window.
-            retry_requests_seconds=max(1, _whole((owed + 1) * interval - deployment.request_window_seconds)),
+            # One more fits once what is owed would be given back within the request window.
+            retry_requests_seconds=max(1, _whole(owed * interval - deployment.request_window_seconds)),
         )
 
     def _refusal(
@@ -167,9 +168,8 @@ class RateLimiter:
         """The one refusal to return: by the limit that is spent, or the longer wait when both are."""
         found = self._admission(deployment, owed, window, now)
         if no_requests and not (no_tokens and found.reset_tokens_seconds > found.retry_requests_seconds):
-            # Refused by the request limit, live counted the refused request in what it reported.
-            counted = self._admission(deployment, owed + 1, window, now)
-            return replace(counted, exceeded="requests", retry_requests_seconds=found.retry_requests_seconds)
+            # The refused request is not counted in what is reported: live's only held what it had admitted.
+            return replace(found, exceeded="requests")
         # A refusal by the token limit reports nothing left, as live did.
         return replace(found, exceeded="tokens", remaining_tokens=0)
 
@@ -182,8 +182,8 @@ class RateLimiter:
             owed = self._owed(deployment, now)
             window = _open(self._tokens, deployment.name, WINDOW_SECONDS, now)
             limit = _requests_per_window(deployment)
-            # None left, or fewer than none once a lowered limit leaves more owed than it allows.
-            no_requests = limit is not None and _whole(owed) >= limit
+            # A part of a request left is enough, as live had it.
+            no_requests = limit is not None and _whole(limit - owed) < 1
             left = _remaining(deployment.tokens_per_minute, window.used)
             # Nothing left, or less than this request is estimated to need.
             no_tokens = left is not None and left < max(1, tokens)
@@ -194,8 +194,12 @@ class RateLimiter:
             window.used += max(0, tokens)
             return self._admission(deployment, owed + 1, window, now)
 
-    def settle(self, deployment: Deployment, refund: int = 0) -> Admission:
-        """What is left once an admitted request is answered, after giving ``refund`` tokens back."""
+    def settle(self, deployment: Deployment, admission: Admission, refund: int = 0) -> Admission:
+        """``admission`` with the tokens left once its request is answered, after giving ``refund`` back.
+
+        The request limit's part is as it was on arrival: live's first answer of a minute said a reset of 6 at
+        10 a minute however long the model took.
+        """
         now = self.clock()
         with self._lock:
             # A window dropped or ended while the request ran is not brought back: nothing is refunded to it.
@@ -203,7 +207,11 @@ class RateLimiter:
             if spent is None or now - spent.started >= WINDOW_SECONDS:
                 spent = _Window(started=now)
             spent.used = max(0, spent.used - refund)
-            return self._admission(deployment, self._owed(deployment, now), spent, now)
+            return replace(
+                admission,
+                remaining_tokens=_remaining(deployment.tokens_per_minute, spent.used),
+                reset_tokens_seconds=_resets_in(spent, WINDOW_SECONDS, now),
+            )
 
     def snapshot(self, deployments: dict[str, Deployment]) -> dict[str, Any]:
         """Limits and current use for every limited deployment."""

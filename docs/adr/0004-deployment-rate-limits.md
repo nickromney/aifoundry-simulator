@@ -38,6 +38,10 @@ testers rely on most.
    `60 / requests_per_minute` seconds, with at most a window's worth owed at
    once. A fixed window could only send that `Retry-After` untruthfully: a
    caller who waited 6 seconds would be refused again. Tokens keep their window.
+   **Amended 2026-12-15:** a request is admitted while any part of one is left,
+   and a refused request is not counted in the headers. A live deployment at 3 a
+   minute answered a fourth request two seconds into a burst, and the 11 December
+   bursts at 10 a minute had each answered eleven.
 3. Requests are counted at admission. Tokens are charged from the answer's
    reported usage, after it is generated.
    **Amended 2026-12-12:** tokens are charged when the request arrives, for an

@@ -150,6 +150,13 @@ charges.
 uv run python scripts/live_fixture.py --stable-ids --framing .run/rest tests/fixtures/live_routes.json
 ```
 
+`--last` writes what that left: creating a conversation on the account, repeated
+values in a mask, and the redaction options on the early Language versions.
+
+```bash
+uv run python scripts/live_fixture.py --stable-ids --framing .run/last tests/fixtures/live_last.json
+```
+
 Do not add a GET of `/responses` through a project: it lists every stored
 response, other people's included.
 

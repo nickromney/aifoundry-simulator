@@ -19,6 +19,7 @@ from tests.conftest import API_HEADERS, CHAT_PATH, CS_VERSION, base_config, chat
 from tests.conftest import sse_data_events as events
 
 V1 = "/openai/v1"
+PROJECT_V1 = "/api/projects/demo/openai/v1"  # Only a project serves conversations, as live.
 WEATHER = {
     "name": "get_weather",
     "description": "Weather for a city",
@@ -565,15 +566,17 @@ def test_branches_from_one_response_never_see_each_other(client):
 @pytest.mark.contract("V1-CONVERSATIONS")
 def test_a_conversation_edit_leaves_responses_made_before_it_unchanged(client):
     conversation_id = client.post(
-        f"{V1}/conversations", headers=API_HEADERS, json={"items": [{"role": "user", "content": "z" * 400}]}
+        f"{PROJECT_V1}/conversations", headers=API_HEADERS, json={"items": [{"role": "user", "content": "z" * 400}]}
     ).json()["id"]
     made = respond(client, input="Hello.", conversation=conversation_id).json()
     before = respond(client, input="Next?", previous_response_id=made["id"], store=False).json()
     via_conversation = respond(client, input="Next?", conversation=conversation_id, store=False).json()
     assert via_conversation["usage"] == before["usage"]
 
-    items = client.get(f"{V1}/conversations/{conversation_id}/items?order=asc", headers=API_HEADERS).json()["data"]
-    client.delete(f"{V1}/conversations/{conversation_id}/items/{items[0]['id']}", headers=API_HEADERS)
+    items = client.get(f"{PROJECT_V1}/conversations/{conversation_id}/items?order=asc", headers=API_HEADERS).json()[
+        "data"
+    ]
+    client.delete(f"{PROJECT_V1}/conversations/{conversation_id}/items/{items[0]['id']}", headers=API_HEADERS)
     after = respond(client, input="Next?", previous_response_id=made["id"], store=False).json()
     assert after["usage"] == before["usage"]
     # The conversation itself now reads without the deleted item (and with the turn added through it above).
@@ -597,12 +600,16 @@ def test_concurrent_responses_on_one_conversation_each_keep_their_own_turn(tmp_p
                 sent = await http.post(f"{V1}/responses", headers=API_HEADERS, json={"model": "gpt-demo", **body})
                 return sent.json()
 
-            conversation_id = (await http.post(f"{V1}/conversations", headers=API_HEADERS, json={})).json()["id"]
+            conversation_id = (await http.post(f"{PROJECT_V1}/conversations", headers=API_HEADERS, json={})).json()[
+                "id"
+            ]
             # Both read the empty conversation before either appends.
             left, right = await asyncio.gather(
                 post(input="x" * 400, conversation=conversation_id), post(input="y", conversation=conversation_id)
             )
-            listed = await http.get(f"{V1}/conversations/{conversation_id}/items?order=asc", headers=API_HEADERS)
+            listed = await http.get(
+                f"{PROJECT_V1}/conversations/{conversation_id}/items?order=asc", headers=API_HEADERS
+            )
             follow = await post(input="Next?", previous_response_id=right["id"], store=False)
             alone = await post(input="y")
             alone_follow = await post(input="Next?", previous_response_id=alone["id"], store=False)
@@ -643,7 +650,7 @@ def test_every_prompt_count_matches_flattening_and_stripping_the_prompt(client, 
         return sent.json()
 
     conversation_id = client.post(
-        f"{V1}/conversations",
+        f"{PROJECT_V1}/conversations",
         headers=API_HEADERS,
         json={"items": [{"role": "user", "content": "  Grüße aus Köln  "}, {"role": "assistant", "content": ""}]},
     ).json()["id"]
@@ -656,8 +663,10 @@ def test_every_prompt_count_matches_flattening_and_stripping_the_prompt(client, 
         input=[{"type": "function_call_output", "call_id": call["call_id"], "output": "سماء صافية \u00a0"}],
         conversation=conversation_id,
     )
-    items = client.get(f"{V1}/conversations/{conversation_id}/items?order=asc", headers=API_HEADERS).json()["data"]
-    client.delete(f"{V1}/conversations/{conversation_id}/items/{items[0]['id']}", headers=API_HEADERS)
+    items = client.get(f"{PROJECT_V1}/conversations/{conversation_id}/items?order=asc", headers=API_HEADERS).json()[
+        "data"
+    ]
+    client.delete(f"{PROJECT_V1}/conversations/{conversation_id}/items/{items[0]['id']}", headers=API_HEADERS)
     say(input="Après la suppression 🎉", conversation=conversation_id)
     # Branches from a response made before the delete, one of them with multipart input.
     left = say(input="left ", previous_response_id=first["id"])
@@ -674,7 +683,7 @@ def test_every_prompt_count_matches_flattening_and_stripping_the_prompt(client, 
 @pytest.mark.contract("V1-CONVERSATIONS")
 def test_conversation_lifecycle_and_items(client):
     def call(method, path, **kwargs):
-        return client.request(method, f"{V1}/conversations{path}", headers=API_HEADERS, **kwargs)
+        return client.request(method, f"{PROJECT_V1}/conversations{path}", headers=API_HEADERS, **kwargs)
 
     created = call(
         "POST", "", json={"metadata": {"topic": "demo"}, "items": [{"role": "user", "content": "First"}]}
@@ -721,18 +730,35 @@ def test_conversation_lifecycle_and_items(client):
     }
     for method, path in (("GET", ""), ("DELETE", ""), ("GET", "/items"), ("POST", "/items"), ("POST", "")):
         gone = call(method, f"/{conversation_id}{path}", json={"items": [{"role": "user", "content": "x"}]})
-        assert gone.status_code == 404 and gone.json()["error"]["message"] == "Resource not found"
+        assert gone.status_code == 404 and gone.json()["error"]["code"] == "not_found"
+
+
+@pytest.mark.contract("V1-CONVERSATIONS")
+def test_an_account_serves_no_conversations(client):
+    """Only a project does: live answered an account's as a path it does not have."""
+    made = client.post(f"{PROJECT_V1}/conversations", headers=API_HEADERS, json={}).json()["id"]
+    item = f"/{made}/items/msg_x"
+    for method, path in [(m, p) for p in ("", f"/{made}", f"/{made}/items", item) for m in ("GET", "POST", "DELETE")]:
+        refused = client.request(method, f"{V1}/conversations{path}", headers=API_HEADERS, json={})
+        assert (refused.status_code, refused.json()) == (
+            404,
+            {"error": {"code": "404", "message": "Resource not found"}},
+        ), (method, path)
+    assert client.get(f"{PROJECT_V1}/conversations/{made}", headers=API_HEADERS).status_code == 200
+    assert client.post(f"{V1}/conversations", json={}).status_code == 401
 
 
 @pytest.mark.contract("V1-CONVERSATIONS")
 def test_responses_read_and_extend_a_conversation(client):
-    conversation_id = client.post(f"{V1}/conversations", headers=API_HEADERS, json={}).json()["id"]
+    conversation_id = client.post(f"{PROJECT_V1}/conversations", headers=API_HEADERS, json={}).json()["id"]
     first = respond(client, input="My name is Ada.", conversation=conversation_id).json()
     assert first["conversation"] == {"id": conversation_id}
     second = respond(client, input="What is my name?", conversation={"id": conversation_id}).json()
     assert second["usage"]["input_tokens"] > respond(client, input="What is my name?").json()["usage"]["input_tokens"]
 
-    items = client.get(f"{V1}/conversations/{conversation_id}/items?order=asc", headers=API_HEADERS).json()["data"]
+    items = client.get(f"{PROJECT_V1}/conversations/{conversation_id}/items?order=asc", headers=API_HEADERS).json()[
+        "data"
+    ]
     assert [(item["type"], item["role"]) for item in items] == [("message", "user"), ("message", "assistant")] * 2
     assert items[1]["id"] == first["output"][0]["id"]
 
@@ -740,7 +766,9 @@ def test_responses_read_and_extend_a_conversation(client):
     assert missing.status_code == 404 and missing.json()["error"]["message"].endswith("not found.")
     # A blocked prompt adds nothing.
     assert respond(client, input="[simulate:violence=6]", conversation=conversation_id).status_code == 400
-    assert len(client.get(f"{V1}/conversations/{conversation_id}/items", headers=API_HEADERS).json()["data"]) == 4
+    assert (
+        len(client.get(f"{PROJECT_V1}/conversations/{conversation_id}/items", headers=API_HEADERS).json()["data"]) == 4
+    )
 
 
 @pytest.mark.contract("V1-SERVICE-TIER")

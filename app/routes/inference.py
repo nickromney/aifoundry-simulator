@@ -190,7 +190,7 @@ async def _answer(
     response = await runner(state, deployment, request, **options)
     # The request was charged its estimate when it arrived. A semantic-cache hit used no model, so it gets that back.
     cached = response.headers.get("x-semantic-cache") == "hit"
-    charged = state.rate_limits.settle(deployment, estimate if cached else 0)
+    charged = state.rate_limits.settle(deployment, admission, estimate if cached else 0)
     # A live embeddings answer carried the token limit and what was left of it, and nothing else.
     response.headers.update(charged.headers(totals_only=deployment.kind == "embeddings"))
     return response, False
@@ -365,9 +365,19 @@ async def v1_get_response(request: Request) -> Response:
 MAX_CONVERSATION_ITEMS_PER_REQUEST = 20
 
 
+async def _conversation_gates(request: Request) -> JSONResponse | None:
+    """The v1 gates, then the account's refusal: only a project serves conversations.
+
+    A live account answered both creating and reading one as a path it does not have.
+    """
+    if (gate := await _v1_gates(request)) is not None:
+        return gate
+    return None if errors.from_project(request) else errors.resource_not_found()
+
+
 async def _conversation_body(request: Request) -> dict[str, Any] | JSONResponse:
-    """Run the v1 gates, then return the JSON object body."""
-    return await _v1_gates(request) or await wire.read_json_body(request)
+    """Run the conversation gates, then return the JSON object body."""
+    return await _conversation_gates(request) or await wire.read_json_body(request)
 
 
 def _metadata(body: dict[str, Any]) -> dict[str, str] | JSONResponse:
@@ -457,14 +467,7 @@ def _item_list(items: list[dict[str, Any]], *, has_more: bool = False) -> JSONRe
 
 
 def _conversation_missing(request: Request, conversation_id: str, *, items: bool = False) -> JSONResponse:
-    """The refusal for a conversation that is not there.
-
-    A live account answered as for a path it does not have, whatever the id.
-    Only reading one was tried, and only ids that name nothing, so the
-    simulator still serves conversations on the account.
-    """
-    if not errors.from_project(request):
-        return errors.resource_not_found()
+    """A project's refusal for a conversation that is not there."""
     return errors.project_conversation_missing(request, _state(request).config.name, conversation_id, items=items)
 
 
@@ -485,7 +488,7 @@ async def v1_create_conversation(request: Request) -> Response:
 @v1_router.get("/conversations/{conversation_id}")
 async def v1_get_conversation(request: Request) -> Response:
     conversation_id = request.path_params["conversation_id"]
-    if (gate := await _v1_gates(request)) is not None:
+    if (gate := await _conversation_gates(request)) is not None:
         return gate
     resource = _state(request).conversations.get(conversation_id)
     return _conversation_missing(request, conversation_id) if resource is None else JSONResponse(content=resource)
@@ -507,7 +510,7 @@ async def v1_update_conversation(request: Request) -> Response:
 @v1_router.delete("/conversations/{conversation_id}")
 async def v1_delete_conversation(request: Request) -> Response:
     conversation_id = request.path_params["conversation_id"]
-    if (gate := await _v1_gates(request)) is not None:
+    if (gate := await _conversation_gates(request)) is not None:
         return gate
     if not _state(request).conversations.delete(conversation_id):
         return _conversation_missing(request, conversation_id)
@@ -517,7 +520,7 @@ async def v1_delete_conversation(request: Request) -> Response:
 @v1_router.get("/conversations/{conversation_id}/items")
 async def v1_list_conversation_items(request: Request) -> Response:
     conversation_id = request.path_params["conversation_id"]
-    if (gate := await _v1_gates(request)) is not None:
+    if (gate := await _conversation_gates(request)) is not None:
         return gate
     conversations = _state(request).conversations
     # A missing conversation outranks a malformed query.
@@ -550,7 +553,7 @@ async def v1_create_conversation_items(request: Request) -> Response:
 @v1_router.get("/conversations/{conversation_id}/items/{item_id}")
 async def v1_get_conversation_item(request: Request) -> Response:
     conversation_id, item_id = request.path_params["conversation_id"], request.path_params["item_id"]
-    if (gate := await _v1_gates(request)) is not None:
+    if (gate := await _conversation_gates(request)) is not None:
         return gate
     conversations = _state(request).conversations
     item = conversations.item(conversation_id, item_id)
@@ -564,7 +567,7 @@ async def v1_get_conversation_item(request: Request) -> Response:
 @v1_router.delete("/conversations/{conversation_id}/items/{item_id}")
 async def v1_delete_conversation_item(request: Request) -> Response:
     conversation_id, item_id = request.path_params["conversation_id"], request.path_params["item_id"]
-    if (gate := await _v1_gates(request)) is not None:
+    if (gate := await _conversation_gates(request)) is not None:
         return gate
     conversations = _state(request).conversations
     if conversations.get(conversation_id) is None:

@@ -4,8 +4,12 @@
     python scripts/live_surface_probes.py --follow OUT_DIR MODEL EMBEDDINGS
     python scripts/live_surface_probes.py --rest OUT_DIR MODEL EMBEDDINGS
     python scripts/live_surface_probes.py --rest --follow OUT_DIR MODEL EMBEDDINGS
+    python scripts/live_surface_probes.py --last OUT_DIR MODEL EMBEDDINGS
+    python scripts/live_surface_probes.py --last --follow OUT_DIR MODEL EMBEDDINGS
 
---rest writes what the first session left open, in a folder of its own.
+--rest writes what the first session left open, and --last what --rest did,
+each in a folder of its own. --last creates one conversation, and --last
+--follow deletes it.
 The second form reads the replies in OUT_DIR and adds the requests that need
 an id from one: a response's input items, and stored responses read back.
 Files are as scripts/live_schema_probes.py writes them, with two more:
@@ -37,12 +41,21 @@ class Folder:
         self.count = 0
         out.mkdir(parents=True, exist_ok=True)
 
-    def add(self, name: str, path: str, body: Any = None, *, project: bool = False, root: bool = False) -> None:
+    def add(
+        self,
+        name: str,
+        path: str,
+        body: Any = None,
+        *,
+        project: bool = False,
+        root: bool = False,
+        method: str | None = None,
+    ) -> None:
         self.count += 1
         (self.out / f"{name}.request.json").write_text(json.dumps(body))
         (self.out / f"{name}.path").write_text(f"{path}\n")
         if body is None:
-            (self.out / f"{name}.method").write_text("GET\n")
+            (self.out / f"{name}.method").write_text(f"{method or 'GET'}\n")
         for marker, wanted in (("project", project), ("root", root)):
             if wanted:
                 (self.out / f"{name}.{marker}").touch()
@@ -326,13 +339,49 @@ def follow_rest(folder: Folder, model: str) -> None:
     folder.add("8-items-limit-negative", f"{RESPONSES}/{first}/input_items?limit=-1")
 
 
+def last(folder: Folder, embedding: str) -> None:
+    """Conversations on the account, repeated values in a mask, redaction on older versions, too many inputs."""
+    folder.add("9-conversation-create", "/conversations", {})
+    text = "Write to a@example.com, b@example.com, then a@example.com again."
+    texts = {"1": text, "2": "Now b@example.com and c@example.com."}
+    documents = [{"id": key, "language": "en", "text": value} for key, value in texts.items()]
+
+    def pii(parameters: Json) -> Json:
+        return {"kind": "PiiEntityRecognition", "analysisInput": {"documents": documents}, "parameters": parameters}
+
+    mask = {"redactionPolicies": [{"policyKind": "entityMask", "policyName": "main", "isDefault": True}]}
+    analyze = "/language/:analyze-text?api-version="
+    folder.add("9-language-repeated", f"{analyze}2026-05-01", pii(mask), root=True)
+    for date in ("2022-05-01", "2023-04-01"):
+        folder.add(f"9-language-{date}-mask", f"{analyze}{date}", pii(mask), root=True)
+        wrong = pii({"redactionPolicies": {"policyKind": "noMask"}})
+        folder.add(f"9-language-{date}-object", f"{analyze}{date}", wrong, root=True)
+        folder.add(
+            f"9-language-{date}-exclude", f"{analyze}{date}", pii({"excludePiiCategories": ["Email"]}), root=True
+        )
+    folder.add("9e-too-many", "/embeddings", {"model": embedding, "input": ["a"] * 2049})
+
+
+def follow_last(folder: Folder) -> None:
+    created = json.loads((folder.out / "9-conversation-create.body").read_text())["id"]
+    folder.add("9f-conversation-1-get", f"/conversations/{created}")
+    folder.add("9f-conversation-2-items", f"/conversations/{created}/items")
+    folder.add("9f-conversation-3-delete", f"/conversations/{created}", method="DELETE")
+    folder.add("9f-conversation-4-gone", f"/conversations/{created}")
+
+
 def main() -> int:
-    following, rest = "--follow" in sys.argv, "--rest" in sys.argv
-    args = [arg for arg in sys.argv[1:] if arg not in ("--follow", "--rest")]
+    flags = ("--follow", "--rest", "--last")
+    following, rest, final = (flag in sys.argv for flag in flags)
+    args = [arg for arg in sys.argv[1:] if arg not in flags]
     if len(args) not in (3, 4):
         raise SystemExit(__doc__)
     folder = Folder(Path(args[0]))
-    if rest and following:
+    if final and following:
+        follow_last(folder)
+    elif final:
+        last(folder, args[2])
+    elif rest and following:
         follow_rest(folder, args[1])
     elif rest:
         routes(folder, args[1], args[2])

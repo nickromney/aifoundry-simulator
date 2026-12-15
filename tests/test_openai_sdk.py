@@ -171,7 +171,9 @@ def test_the_sdk_raises_rate_limit_error_with_the_simulators_headers(sdk):
     config["deployments"][0]["requests_per_minute"] = 1
 
     async def scenario(azure, v1, admin):
-        await azure.chat.completions.create(model="gpt-demo", messages=USER)
+        # A burst gets one more than the limit, as live.
+        for _ in range(2):
+            await azure.chat.completions.create(model="gpt-demo", messages=USER)
         with pytest.raises(openai.RateLimitError) as caught:
             await azure.chat.completions.create(model="gpt-demo", messages=USER)
         return caught.value
@@ -244,10 +246,12 @@ def test_v1_client_parses_tool_calls_structured_output_and_conversations(sdk):
             model="gpt-demo", input="Weather?", tools=[{"type": "function", **weather}], tool_choice="required"
         ) as stream:
             streamed = [event.type async for event in stream]
-        conversation = await v1.conversations.create(items=[{"role": "user", "content": "First"}])
-        in_conversation = await v1.responses.create(model="auto", input="Second", conversation=conversation.id)
-        items = [item async for item in v1.conversations.items.list(conversation.id, order="asc")]
-        deleted = await v1.conversations.delete(conversation.id)
+        # Only a project serves conversations, as live.
+        project = v1.with_options(base_url=f"{BASE_URL}/api/projects/demo/openai/v1")
+        conversation = await project.conversations.create(items=[{"role": "user", "content": "First"}])
+        in_conversation = await project.responses.create(model="auto", input="Second", conversation=conversation.id)
+        items = [item async for item in project.conversations.items.list(conversation.id, order="asc")]
+        deleted = await project.conversations.delete(conversation.id)
         return chat, chunks, called, answered, streamed, in_conversation, items, deleted
 
     chat, chunks, called, answered, streamed, in_conversation, items, deleted = sdk(scenario)

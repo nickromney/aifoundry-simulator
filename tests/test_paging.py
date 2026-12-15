@@ -14,6 +14,8 @@ from app.query import parse_limit
 from tests.conftest import ADMIN_HEADERS, API_HEADERS
 
 V1 = "/openai/v1"
+PROJECT_V1 = "/api/projects/demo/openai/v1"  # Only a project serves conversations, as live.
+ABSENT = "conv_" + "0" * 24
 REQUESTS = "/foundry/management/requests"
 # Malformed limits: blank, a superscript digit (str.isdigit says yes, int says no),
 # more digits than int() will read, signed, fractional, spaced and out of range.
@@ -71,13 +73,13 @@ NO_ROOM = {"object": "list", "data": [], "has_more": True, "first_id": None, "la
 
 def _conversation(client, count):
     created = client.post(
-        f"{V1}/conversations",
+        f"{PROJECT_V1}/conversations",
         headers=API_HEADERS,
         json={"items": [{"role": "user", "content": f"item {n}"} for n in range(min(count, 20))]},
     ).json()
     for start in range(20, count, 20):
         client.post(
-            f"{V1}/conversations/{created['id']}/items",
+            f"{PROJECT_V1}/conversations/{created['id']}/items",
             headers=API_HEADERS,
             json={"items": [{"role": "user", "content": f"item {n}"} for n in range(start, min(count, start + 20))]},
         )
@@ -91,7 +93,7 @@ def _texts(page):
 @pytest.mark.contract("V1-CONVERSATIONS")
 def test_conversation_item_limits_are_bounded_decimals(client):
     conversation_id = _conversation(client, 3)
-    path = f"{V1}/conversations/{conversation_id}/items"
+    path = f"{PROJECT_V1}/conversations/{conversation_id}/items"
     for bad in MALFORMED + ("101",):
         _limit_refused(client.get(path, params={"limit": bad}, headers=API_HEADERS), bad)
     assert len(client.get(path, params={"limit": "100"}, headers=API_HEADERS).json()["data"]) == 3
@@ -100,8 +102,8 @@ def test_conversation_item_limits_are_bounded_decimals(client):
     assert _texts(client.get(path, params={"limit": "002"}, headers=API_HEADERS).json()) == ["item 2", "item 1"]
     # A missing conversation outranks a malformed query, and the order is checked before the limit.
     for query in ({"limit": "²"}, {"order": "sideways"}, {"after": "msg_absent"}):
-        missing = client.get(f"{V1}/conversations/conv_absent/items", params=query, headers=API_HEADERS)
-        assert missing.status_code == 404 and missing.json()["error"]["message"] == "Resource not found"
+        missing = client.get(f"{PROJECT_V1}/conversations/{ABSENT}/items", params=query, headers=API_HEADERS)
+        assert missing.status_code == 404 and missing.json()["error"]["code"] == "not_found"
     both = client.get(path, params={"order": "sideways", "limit": "²"}, headers=API_HEADERS)
     assert both.status_code == 400 and both.json()["error"]["param"] == "order"
     cursor = client.get(path, params={"limit": "²", "after": "msg_absent"}, headers=API_HEADERS)
@@ -111,7 +113,7 @@ def test_conversation_item_limits_are_bounded_decimals(client):
 @pytest.mark.contract("V1-CONVERSATIONS")
 def test_conversation_items_page_without_gaps_or_repeats(client):
     conversation_id = _conversation(client, 45)
-    path = f"{V1}/conversations/{conversation_id}/items"
+    path = f"{PROJECT_V1}/conversations/{conversation_id}/items"
     default = client.get(path, headers=API_HEADERS).json()
     assert len(default["data"]) == 20 and default["has_more"] is True
     assert _texts(default)[0] == "item 44"
@@ -146,8 +148,8 @@ def test_conversation_items_page_without_gaps_or_repeats(client):
     }
     missing = client.get(f"{path}/{item_id}", headers=API_HEADERS)
     assert missing.status_code == 404 and missing.json()["error"]["code"] == "item_not_found"
-    absent = client.get(f"{V1}/conversations/conv_absent/items/{item_id}", headers=API_HEADERS)
-    assert absent.status_code == 404 and absent.json()["error"]["message"] == "Resource not found"
+    absent = client.get(f"{PROJECT_V1}/conversations/{ABSENT}/items/{item_id}", headers=API_HEADERS)
+    assert absent.status_code == 404 and absent.json()["error"]["code"] == "not_found"
 
 
 def _response_with_inputs(client, count):

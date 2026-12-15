@@ -21,8 +21,8 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   `POST /openai/deployments/{deployment}/embeddings`
 - Foundry v1 routes (model routed by body): `POST /openai/v1/chat/completions`,
   `/openai/v1/embeddings`, `/openai/v1/responses`, `GET /openai/v1/models`,
-  Responses retrieval, input-item listing, cancellation, and deletion, and
-  `/openai/v1/conversations`
+  Responses retrieval, input-item listing, cancellation, and deletion, and,
+  under a project only, `/openai/v1/conversations`
 - Azure AI Model Inference routes: `POST /models/chat/completions`,
   `/models/embeddings` with `2024-05-01-preview` or no version, as live, and
   `extra-parameters` request-header handling (`error`/`drop`; unsupported
@@ -184,7 +184,7 @@ observation, with no new HTTP surface or hosted-agent capability.
   deployment held to; strict chat formats bypass the semantic cache. A token
   limit cuts it mid-JSON
 - Responses state: `previous_response_id` continues from a stored response,
-  and `/openai/v1/conversations` (create, read, update, delete, and item
+  and, through a project only, `/openai/v1/conversations` (create, read, update, delete, and item
   list, add, read, delete) holds items that a request with `conversation`
   reads and appends to. The earlier turns are in the prompt, so `input_tokens`
   grows, but the echo still answers only the last message. In memory only
