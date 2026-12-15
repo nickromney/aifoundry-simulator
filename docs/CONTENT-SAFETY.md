@@ -252,6 +252,12 @@ curl -s -X POST "http://localhost:8020/contentsafety/text/blocklists/my-list:add
   -d '{"blocklistItems":[{"text":"forbidden-term"}]}'
 ```
 
+`GET .../blocklists/{name}/blocklistItems/{id}` reads one item. The list takes
+`skip`, `top` (how many in all) and `maxpagesize`; when a page is not the last,
+`nextLink` is the URL of the next one. Without `maxpagesize` everything comes in
+one page. Azure's own default size, and its answer to a malformed value (400
+here), were not recorded.
+
 Every `/contentsafety/` route accepts the key in `Ocp-Apim-Subscription-Key`
 (the header Microsoft's reference lists for the API key scheme), `api-key`,
 or `Authorization: Bearer`.

@@ -14,10 +14,9 @@ transparent instead of pretend-neural (documented in docs/PII.md):
 Entities carry Python string indices (Unicode code points) internally, and
 ``redact`` works on those. The wire offsets and lengths are converted from
 them at the edge (``entity_payloads``) to the requested ``stringIndexType``:
-``UnicodeCodePoint`` as is, ``Utf16CodeUnit`` converted. ``TextElement_v8``,
-Azure's default, counts grapheme clusters; the simulator has no segmentation
-library, so it reports code points for it. The two agree for text without
-combining sequences or multi-code-point emoji (docs/PII.md).
+``UnicodeCodePoint`` as is, ``Utf16CodeUnit`` and ``TextElements_v8``
+converted. The last is Azure's default and counts what a reader sees as one
+character; ``text_elements`` says which rules are kept (docs/PII.md).
 
 Redaction follows the documented policy kinds: ``characterMask`` keeps the
 text the same length and only replaces entity characters (so a JSON body
@@ -28,6 +27,7 @@ stays valid JSON), ``entityMask`` substitutes ``[CATEGORY_N]`` and
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -57,9 +57,9 @@ CONFIDENCE = {
     "PhoneNumber": 0.8,
 }
 
-# ``stringIndexType`` values Azure documents. ``TextElement_v8`` is counted as code points here.
-STRING_INDEX_TYPES = ("TextElement_v8", "UnicodeCodePoint", "Utf16CodeUnit")
-DEFAULT_STRING_INDEX_TYPE = "TextElement_v8"
+# The ``stringIndexType`` values the live service took on 15 December 2026. It refused the singular ``TextElement_v8``.
+STRING_INDEX_TYPES = ("TextElements_v8", "UnicodeCodePoint", "Utf16CodeUnit")
+DEFAULT_STRING_INDEX_TYPE = "TextElements_v8"
 
 # Characters Azure documents as valid ``redactionCharacter`` values.
 REDACTION_CHARACTERS = frozenset("!#$%&*+-=?@^_~")
@@ -167,20 +167,51 @@ class PiiEntity:
         }
 
 
+def _regional(char: str) -> bool:
+    """One half of a flag."""
+    return "\U0001f1e6" <= char <= "\U0001f1ff"
+
+
+def text_elements(text: str) -> list[int]:
+    """How many text elements end by each position: ``found[i]`` counts those in ``text[:i]``.
+
+    The Unicode rules kept are the common ones: marks, variation selectors
+    and skin tones join the character before them, a zero-width joiner joins
+    its neighbours, two regional indicators make a flag, and CR LF is one.
+    Korean jamo and the Indic conjunct rules are left out.
+    """
+    found, flags, previous = [0], 0, ""
+    for char in text:
+        joined = previous != "" and (
+            char == "\u200d"
+            or unicodedata.category(char) in ("Mn", "Me", "Mc")
+            or "\U0001f3fb" <= char <= "\U0001f3ff"
+            or (previous == "\u200d" and unicodedata.category(char) == "So")
+            or (_regional(char) and flags % 2 == 1)
+            or previous + char == "\r\n"
+        )
+        flags = flags + 1 if _regional(char) else 0
+        found.append(found[-1] + (not joined))
+        previous = char
+    return found
+
+
 def entity_payloads(text: str, entities: list[PiiEntity], string_index_type: str) -> list[dict[str, object]]:
     """Wire entities with offsets and lengths in ``string_index_type`` units; ``entities`` hold code points."""
-    if string_index_type != "Utf16CodeUnit" or text.isascii():
+    if string_index_type == "UnicodeCodePoint" or not entities:
         return [entity.payload() for entity in entities]
-    # prefix[i] is the UTF-16 length of text[:i]; astral characters take two units.
-    prefix = [0]
-    for char in text:
-        prefix.append(prefix[-1] + (2 if ord(char) > 0xFFFF else 1))
+    # prefix[i] is the length of text[:i] in the requested unit.
+    if string_index_type == "Utf16CodeUnit":
+        prefix = [0]
+        for char in text:
+            prefix.append(prefix[-1] + (2 if ord(char) > 0xFFFF else 1))
+    else:
+        prefix = text_elements(text)
     payloads: list[dict[str, object]] = []
     for entity in entities:
-        end = entity.offset + entity.length
         payload = entity.payload()
         payload["offset"] = prefix[entity.offset]
-        payload["length"] = prefix[end] - prefix[entity.offset]
+        payload["length"] = prefix[entity.offset + entity.length] - prefix[entity.offset]
         payloads.append(payload)
     return payloads
 

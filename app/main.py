@@ -101,8 +101,19 @@ async def serve_openapi(request: Request) -> Response:
 
 
 async def _http_error(request: Request, exc: Exception) -> Response:
-    """No route for the URL (404) or the method (405, with Allow): answered in JSON, as FastAPI did."""
+    """No route for the URL (404) or the method (405, with Allow).
+
+    An unknown path outside the simulator's own ``/foundry`` gets an Azure
+    404: the one recorded for an unserved version or, under a project, the one
+    recorded for embeddings. Those were recorded for these bodies only, not
+    for every unknown path. A 405 was not recorded and stays plain JSON.
+    """
     assert isinstance(exc, HTTPException)
+    path = request.url.path
+    if exc.status_code == 404 and (path.startswith("/api/projects/") or errors.from_project(request)):
+        return errors.project_route_not_found()
+    if exc.status_code == 404 and path != "/foundry" and not path.startswith("/foundry/"):
+        return errors.unserved_api_version()
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
 
 
@@ -165,8 +176,8 @@ def create_app(config_path: str | Path | None = None) -> Starlette:
                     "content_safety_protected_material": (
                         "/contentsafety/text:detectProtectedMaterial?api-version=2024-09-01"
                     ),
-                    "model_inference_chat": "/models/chat/completions?api-version=2025-04-01",
-                    "model_inference_embeddings": "/models/embeddings?api-version=2025-04-01",
+                    "model_inference_chat": "/models/chat/completions?api-version=2024-05-01-preview",
+                    "model_inference_embeddings": "/models/embeddings?api-version=2024-05-01-preview",
                     "content_safety_analyze": "/contentsafety/text:analyze?api-version=2024-09-01",
                     "content_safety_shield_prompt": "/contentsafety/text:shieldPrompt?api-version=2024-09-01",
                     "content_safety_blocklists": "/contentsafety/text/blocklists?api-version=2024-09-01",

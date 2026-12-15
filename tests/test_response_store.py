@@ -262,46 +262,32 @@ def items(count):
 
 def test_a_page_is_read_in_either_order_with_more_flagged():
     listed = items(5)
-    assert (ids(page_of(listed, limit=2, order="asc")), page_of(listed, limit=2, order="asc").has_more) == (
+    assert (ids(must(page_of(listed, limit=2, order="asc"))), must(page_of(listed, limit=2, order="asc")).has_more) == (
         ["msg_0", "msg_1"],
         True,
     )
-    assert ids(page_of(listed, limit=2, order="desc")) == ["msg_4", "msg_3"]
-    exact = page_of(listed, limit=5, order="desc")
-    assert (ids(exact), exact.has_more, exact.missing) == (["msg_4", "msg_3", "msg_2", "msg_1", "msg_0"], False, None)
+    assert ids(must(page_of(listed, limit=2, order="desc"))) == ["msg_4", "msg_3"]
+    exact = must(page_of(listed, limit=5, order="desc"))
+    assert (ids(exact), exact.has_more) == (["msg_4", "msg_3", "msg_2", "msg_1", "msg_0"], False)
     assert page_of([], limit=20, order="asc") == Page([], has_more=False)
 
 
-def test_after_and_before_count_from_the_cursor_in_the_requested_order():
+def test_after_counts_from_the_cursor_in_the_requested_order():
     listed = items(6)
-    assert ids(page_of(listed, limit=2, order="asc", after="msg_1")) == ["msg_2", "msg_3"]
-    assert page_of(listed, limit=2, order="asc", after="msg_1").has_more is True
-    assert ids(page_of(listed, limit=2, order="desc", after="msg_4")) == ["msg_3", "msg_2"]
-    last = page_of(listed, limit=2, order="asc", after="msg_3")
+    assert ids(must(page_of(listed, limit=2, order="asc", after="msg_1"))) == ["msg_2", "msg_3"]
+    assert must(page_of(listed, limit=2, order="asc", after="msg_1")).has_more is True
+    assert ids(must(page_of(listed, limit=2, order="desc", after="msg_4"))) == ["msg_3", "msg_2"]
+    last = must(page_of(listed, limit=2, order="asc", after="msg_3"))
     assert (ids(last), last.has_more) == (["msg_4", "msg_5"], False)
     assert page_of(listed, limit=2, order="asc", after="msg_5") == Page([], has_more=False)
     assert page_of(listed, limit=2, order="desc", after="msg_0") == Page([], has_more=False)
-    # ``before`` gives the items nearest the cursor, still in the requested order.
-    nearest = page_of(listed, limit=2, order="asc", before="msg_4")
-    assert (ids(nearest), nearest.has_more) == (["msg_2", "msg_3"], True)
-    first = page_of(listed, limit=2, order="asc", before="msg_2")
-    assert (ids(first), first.has_more) == (["msg_0", "msg_1"], False)
-    assert ids(page_of(listed, limit=3, order="desc", before="msg_1")) == ["msg_4", "msg_3", "msg_2"]
-    assert page_of(listed, limit=2, order="asc", before="msg_0") == Page([], has_more=False)
-    # Both: the page between them, taken from the ``after`` side.
-    between = page_of(listed, limit=2, order="asc", after="msg_0", before="msg_5")
-    assert (ids(between), between.has_more) == (["msg_1", "msg_2"], True)
-    assert ids(page_of(listed, limit=9, order="asc", after="msg_0", before="msg_3")) == ["msg_1", "msg_2"]
-    assert page_of(listed, limit=2, order="asc", after="msg_4", before="msg_1") == Page([], has_more=False)
+    # A limit of nothing still says whether there is more.
+    assert page_of(listed, limit=0, order="desc") == Page([], has_more=True)
+    assert page_of([], limit=0, order="desc") == Page([], has_more=False)
 
 
-def test_a_cursor_that_is_not_there_is_named_and_the_first_match_wins():
-    listed = items(3)
-    assert page_of(listed, limit=2, order="asc", after="msg_9") == Page([], missing="after")
-    assert page_of(listed, limit=2, order="asc", before="msg_9").has_more is False
-    assert page_of(listed, limit=2, order="asc", before="msg_9") == Page([], missing="before")
-    assert page_of(listed, limit=2, order="asc", after="msg_9", before="msg_0") == Page([], missing="after")
-    assert page_of(listed, limit=2, order="asc", after="msg_0", before="msg_9") == Page([], missing="before")
+def test_a_cursor_that_is_not_there_gives_no_page_and_the_first_match_wins():
+    assert page_of(items(3), limit=2, order="asc", after="msg_9") is None
     twice = [
         {"id": "a", "n": 0},
         {"id": "dup", "n": 1},
@@ -309,10 +295,8 @@ def test_a_cursor_that_is_not_there_is_named_and_the_first_match_wins():
         {"id": "dup", "n": 3},
         {"id": "c", "n": 4},
     ]
-    assert [item["n"] for item in page_of(twice, limit=9, order="asc", after="dup").data] == [2, 3, 4]
-    assert [item["n"] for item in page_of(twice, limit=9, order="desc", after="dup").data] == [2, 1, 0]
-    assert [item["n"] for item in page_of(twice, limit=9, order="asc", before="dup").data] == [0]
-    assert [item["n"] for item in page_of(twice, limit=9, order="desc", before="dup").data] == [4]
+    assert [item["n"] for item in must(page_of(twice, limit=9, order="asc", after="dup")).data] == [2, 3, 4]
+    assert [item["n"] for item in must(page_of(twice, limit=9, order="desc", after="dup")).data] == [2, 1, 0]
 
 
 def test_a_page_copies_only_the_items_it_returns():
@@ -328,7 +312,7 @@ def test_a_page_copies_only_the_items_it_returns():
             return super().keys()
 
     listed = [Watched(id=f"msg_{n}") for n in range(1000)]
-    found = page_of(listed, limit=3, order="desc")
+    found = must(page_of(listed, limit=3, order="desc"))
     assert ids(found) == ["msg_999", "msg_998", "msg_997"] and found.has_more is True
     assert copied == ["msg_999", "msg_998", "msg_997"]
     assert all(
@@ -342,7 +326,7 @@ def test_conversation_pages_and_single_items_are_copies_read_under_the_lock():
     newest = must(store.page(conversation_id, limit=2, order="desc"))
     assert (ids(newest), newest.has_more) == (["msg_4", "msg_3"], True)
     assert ids(must(store.page(conversation_id, limit=9, order="asc", after="msg_2"))) == ["msg_3", "msg_4"]
-    assert must(store.page(conversation_id, limit=2, order="asc", after="msg_9")).missing == "after"
+    assert store.page(conversation_id, limit=2, order="asc", after="msg_9") is None
     newest.data[0]["id"] = "changed by a reader"
     assert ids(must(store.page(conversation_id, limit=1, order="desc"))) == ["msg_4"]
 
@@ -353,7 +337,7 @@ def test_conversation_pages_and_single_items_are_copies_read_under_the_lock():
 
     # A deleted item is no longer a cursor, and the items either side close up.
     store.delete_item(conversation_id, "msg_2")
-    assert must(store.page(conversation_id, limit=2, order="asc", after="msg_2")).missing == "after"
+    assert store.page(conversation_id, limit=2, order="asc", after="msg_2") is None
     assert ids(must(store.page(conversation_id, limit=9, order="asc", after="msg_1"))) == ["msg_3", "msg_4"]
     assert store.item(conversation_id, "msg_2") is None
     store.append(conversation_id, [entry("msg_5", "5")])
@@ -374,8 +358,7 @@ def test_a_responses_input_items_are_paged_from_the_stored_copy():
     rest = must(store.input_items("resp_1", limit=20, order="asc", after=first.data[-1]["id"]))
     assert (ids(rest), rest.has_more) == (["msg_20"], False)
     assert ids(must(store.input_items("resp_1", limit=1, order="desc"))) == ["msg_20"]
-    assert ids(must(store.input_items("resp_1", limit=1, order="desc", before="msg_19"))) == ["msg_20"]
-    assert must(store.input_items("resp_1", limit=1, order="asc", before="msg_x")).missing == "before"
+    assert store.input_items("resp_1", limit=1, order="asc", after="msg_x") is None
     first.data[0]["id"] = "changed by a reader"
     assert ids(must(store.input_items("resp_1", limit=1, order="asc"))) == ["msg_0"]
     assert store.input_items("resp_missing", limit=1, order="asc") is None

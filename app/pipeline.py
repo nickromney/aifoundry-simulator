@@ -17,7 +17,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
-from app import engine, model_rules, tools, wire
+from app import engine, errors, model_rules, tools, wire
 from app.config import Deployment
 from app.content_safety import FilterOutcome
 from app.generation import generate, latency_ms
@@ -387,6 +387,11 @@ async def run_chat_completion(
         effort, spent = model_rules.effort_for(deployment, reasoning_effort, messages, tool_call)
         reasoning_effort = effort if spent else None
 
+        if model_rules.budget_too_small(
+            deployment, max_tokens, tool_call=tool_call is not None, formatted=(response_format or {}).get("type")
+        ):
+            return errors.openai_error(400, model_rules.UNFINISHED)
+
     chat = _ChatWire(
         max_tokens=max_tokens,
         stop=stop,
@@ -421,7 +426,7 @@ async def run_chat_completion(
 _EMBEDDINGS_MAX_INPUTS = 2048
 
 
-def _embeddings_input_limits(inputs: list[str], *, is_list: bool) -> tuple[str, str] | None:
+def _embeddings_input_limits(inputs: list[str], *, is_list: bool) -> tuple[str, str | None] | None:
     """The message and param for the first input the OpenAI-compatible surfaces refuse, if any."""
     if len(inputs) > _EMBEDDINGS_MAX_INPUTS:
         return (
@@ -429,14 +434,9 @@ def _embeddings_input_limits(inputs: list[str], *, is_list: bool) -> tuple[str, 
             f"but got an array with length {len(inputs)} instead.",
             "input",
         )
-    for index, text in enumerate(inputs):
-        if not text:
-            param = f"input[{index}]" if is_list else "input"
-            return (
-                f"Invalid '{param}': empty string. Expected a string with minimum length 1, but got an empty string.",
-                param,
-            )
-    return None
+    # A lone empty string is embedded, for no tokens; one inside a list is refused.
+    empty = next((index for index, text in enumerate(inputs) if not text), None) if is_list else None
+    return None if empty is None else (f"Invalid 'input[{empty}]': input cannot be an empty string.", None)
 
 
 def _validate_embeddings_body(
@@ -467,6 +467,9 @@ def _validate_embeddings_body(
         if field not in supported:
             return wire.unsupported_parameter(field, body[field], model_inference=model_inference)
     raw_input = body.get("input")
+    if raw_input == []:
+        # Live answered this, and an empty string in a list, alike on all three routes, Model Inference included.
+        return errors.openai_error(400, "Invalid 'input': input cannot be an empty array.")
     if isinstance(raw_input, str):
         inputs = [raw_input]
     elif isinstance(raw_input, list) and raw_input and all(isinstance(item, str) for item in raw_input):
@@ -481,10 +484,9 @@ def _validate_embeddings_body(
         return wire.validation_error(
             "'input' is required (string or array of strings).", "input", model_inference=model_inference
         )
-    if not model_inference:
-        refused = _embeddings_input_limits(inputs, is_list=isinstance(raw_input, list))
-        if refused is not None:
-            return wire.validation_error(refused[0], refused[1], model_inference=False)
+    refused = _embeddings_input_limits(inputs, is_list=isinstance(raw_input, list))
+    if refused is not None:
+        return errors.openai_error(400, refused[0], param=refused[1])
     input_type = body.get("input_type", "text")
     if input_type != "text":
         return wire.unsupported_parameter("input_type", input_type, model_inference=model_inference)

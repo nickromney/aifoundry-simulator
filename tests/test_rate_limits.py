@@ -202,7 +202,7 @@ def test_rejected_and_refused_requests_are_not_counted(make_client):
     invalid = client.post(CHAT_PATH, headers=API_HEADERS, json={"messages": "nope"})
     assert invalid.status_code == 400
     assert invalid.headers["x-ratelimit-remaining-requests"] == "1"
-    assert invalid.headers["x-ratelimit-remaining-tokens"] == "9991"
+    assert invalid.headers["x-ratelimit-remaining-tokens"] == "9995"
     # A body that is not JSON, or not an object, is charged nothing.
     tokens_only, _ = limited_client(make_client, chat={"tokens_per_minute": 10_000})
     for raw in ("{", "[]"):

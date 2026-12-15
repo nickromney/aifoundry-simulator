@@ -9,6 +9,7 @@ read items.
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, replace
 from typing import Any
@@ -161,6 +162,69 @@ class _ResponsesRequest:
     conversation: str | None
 
 
+# Fields Azure's Responses API takes and the simulator does not. Any other unlisted field is one Azure refuses too.
+NOT_SIMULATED_FIELDS = frozenset(
+    "background context_management include max_tool_calls moderation prompt prompt_cache_key prompt_cache_retention"
+    " safety_identifier stream_options top_logprobs user".split()
+)
+NO_INPUT = "One of \"input\" or \"previous_response_id\" or 'prompt' or 'conversation' must be provided."
+# An id the service could have made. A project endpoint tells a malformed one from an unknown one.
+_SERVICE_ID = r"_[0-9A-Za-z]{16,}"
+
+
+def _missing_input(body: dict[str, Any], *, project: bool) -> JSONResponse | None:
+    """The live refusals of 15 December 2026 for an ``input`` that is absent, empty or of the wrong type."""
+    if "input" not in body:
+        return errors.surface_error(
+            400,
+            "Missing required parameter: 'input'.",
+            project=project,
+            param="input",
+            code="missing_required_parameter",
+        )
+    raw = body["input"]
+    if not isinstance(raw, str | list):
+        if project:
+            return errors.project_invalid_payload("Required discriminator 'input' is missing or not a string", "input")
+        return errors.openai_error(
+            400,
+            "Invalid type for 'input': expected one of a string or array of input items, "
+            f"but got {wire.json_kind(raw)} instead.",
+            param="input",
+            code="invalid_type",
+        )
+    if not raw and body.get("previous_response_id") is None and body.get("conversation") is None:
+        return errors.surface_error(400, NO_INPUT, project=project, code="missing_required_parameter")
+    return None
+
+
+# A project endpoint checks the effort itself, before the model does.
+PROJECT_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
+# The least a live Responses call took, recorded on 15 December 2026.
+MIN_OUTPUT_TOKENS = 16
+
+
+def _held_tools(
+    raw_tools: list[dict[str, Any]], declared: list[FunctionTool], *, project: bool
+) -> tuple[list[dict[str, Any]], list[FunctionTool]]:
+    """The checked tools as the service reports and uses them, which is not always as they were sent.
+
+    A tool that leaves ``strict`` out is made strict on the account endpoint,
+    where its schema allows, and is not strict on a project endpoint.
+    """
+    reported, used = [], []
+    for raw, tool in zip(raw_tools, declared, strict=True):
+        strict, parameters = raw.get("strict") is True, tool.parameters
+        if "strict" not in raw and not project and parameters is not None:
+            closed = tools.strict_by_default(parameters)
+            if closed is not None:
+                strict, parameters = True, closed
+        held = {"description": None, **raw, "parameters": parameters, "strict": strict}
+        reported.append(held if project else {"output_schema": None, **held})
+        used.append(replace(tool, parameters=parameters))
+    return reported, used
+
+
 def _validate_responses_body(  # noqa: C901 - one check per field
     body: dict[str, Any], rules: ReasoningModel | None = None, *, project: bool = False
 ) -> _ResponsesRequest | JSONResponse:
@@ -189,14 +253,25 @@ def _validate_responses_body(  # noqa: C901 - one check per field
         "truncation",
     }
     for field in body:
-        # Everything not listed is refused by name: background, include and prompt among them.
-        if field not in supported:
+        if field in NOT_SIMULATED_FIELDS:
             return wire.unsupported_parameter(field, body[field], model_inference=False)
+        if field not in supported:
+            return errors.surface_error(
+                400, f"Unknown parameter: '{field}'.", project=project, param=field, code="unknown_parameter"
+            )
     if "instructions" in body and not isinstance(body["instructions"], str):
         return wire.validation_error("'instructions' must be a string.", "instructions", model_inference=False)
     max_output_tokens = wire.positive_integer(body.get("max_output_tokens"), "max_output_tokens", model_inference=False)
     if isinstance(max_output_tokens, JSONResponse):
         return max_output_tokens
+    if max_output_tokens is not None and max_output_tokens < MIN_OUTPUT_TOKENS:
+        return errors.openai_error(
+            400,
+            f"Invalid 'max_output_tokens': integer below minimum value. Expected a value >= {MIN_OUTPUT_TOKENS}, "
+            f"but got {max_output_tokens} instead.",
+            param="max_output_tokens",
+            code="integer_below_min_value",
+        )
     for field in ("temperature", "top_p"):
         low, high = (0.0, 2.0) if field == "temperature" else (0.0, 1.0)
         value = wire.validate_range(body.get(field), field, low, high, model_inference=False)
@@ -222,15 +297,28 @@ def _validate_responses_body(  # noqa: C901 - one check per field
         # The verbosity every reply reports is taken, so a client can send it back.
         if text.get("verbosity", engine.TEXT_VERBOSITY) != engine.TEXT_VERBOSITY:
             return wire.unsupported_parameter("text.verbosity", text["verbosity"], model_inference=False)
-        text_format = wire.parse_format(text["format"], "text.format", nested=False)
+        sent = text["format"]
+        if sent.get("type") == "json_schema" and "strict" not in sent and not project:
+            # Live held an open schema that did not say ``strict`` to the strict rules, where a tool is closed instead.
+            sent = {**sent, "strict": True}
+        text_format = wire.parse_format(sent, "text.format", nested=False, project=project)
         if isinstance(text_format, JSONResponse):
             return text_format
+        if text_format is not None and "schema" in text_format and "schema" in sent:
+            # Reported as it is held: a project endpoint may have closed it, and the account names a description.
+            described = {} if project else {"description": None}
+            held = {**described, **sent, "schema": text_format["schema"]}
+            body = {**body, "text": {**text, "format": held}}
     truncation = body.get("truncation", "disabled")
     if truncation != "disabled":
         return wire.unsupported_parameter("truncation", truncation, model_inference=False)
-    parsed_tools = wire.parse_tools(body, nested=False)
+    parsed_tools = wire.parse_tools(body, nested=False, project=project)
     if isinstance(parsed_tools, JSONResponse):
         return parsed_tools
+    declared = parsed_tools[0]
+    if declared:
+        reported, declared = _held_tools(body["tools"], declared, project=project)
+        body = {**body, "tools": reported}
     service_tier = wire.parse_service_tier(body)
     if isinstance(service_tier, JSONResponse):
         return service_tier
@@ -249,7 +337,13 @@ def _validate_responses_body(  # noqa: C901 - one check per field
         # them. The values every reply reports are taken, so a client can send them back.
         if field != "effort" and value is not None and value != engine.REASONING_DEFAULTS.get(field):
             return wire.unsupported_parameter(f"reasoning.{field}", value, model_inference=False)
-    reasoning_effort = wire.parse_reasoning_effort(reasoning.get("effort"), "reasoning.effort", chat=False)
+    effort = reasoning.get("effort")
+    if project and effort is not None and effort not in PROJECT_EFFORTS:
+        # ``max`` among them, which the account endpoint takes.
+        return errors.project_invalid_payload(
+            "Required discriminator 'effort' is missing or not a string", "reasoning.effort"
+        )
+    reasoning_effort = wire.parse_reasoning_effort(effort, "reasoning.effort", chat=False)
     if isinstance(reasoning_effort, JSONResponse):
         return reasoning_effort
     previous = body.get("previous_response_id")
@@ -268,12 +362,19 @@ def _validate_responses_body(  # noqa: C901 - one check per field
         return wire.validation_error(
             "'conversation' must be a conversation id or an object with one.", "conversation", model_inference=False
         )
+    if project and conversation is not None and re.fullmatch(f"conv{_SERVICE_ID}", conversation) is None:
+        return errors.project_malformed_conversation(conversation)
     if previous is not None and conversation is not None:
-        return wire.validation_error(
-            "Send 'previous_response_id' or 'conversation', not both.", "conversation", model_inference=False
+        # The doubled quotes and the cut name are the live message's own.
+        return errors.surface_error(
+            400,
+            "Mutually exclusive parameters: ''. Ensure you are only providing one of: 'pre..._id' or 'conversation'.",
+            project=project,
+            code="mutually_exclusive_parameters",
         )
-    if project and "input" not in body:
-        return errors.project_missing_parameter("input")
+    refused = _missing_input(body, project=project)
+    if refused is not None:
+        return refused
     entries = response_input_entries(body.get("input"))
     if isinstance(entries, JSONResponse):
         return entries
@@ -282,7 +383,7 @@ def _validate_responses_body(  # noqa: C901 - one check per field
     return _ResponsesRequest(
         body=body,
         entries=entries,
-        declared=parsed_tools[0],
+        declared=declared,
         tool_choice=parsed_tools[1],
         text_format=text_format,
         service_tier=service_tier,
@@ -381,6 +482,11 @@ class _ResponsesWire:
             payload["incomplete_details"] = {"reason": "content_filter"}
 
 
+def _as_streamed(payload: dict[str, Any], body: dict[str, Any], *, project: bool) -> dict[str, Any]:
+    """A project's stream reports no ``tool_choice`` the request did not make, with tools declared or without."""
+    return {**payload, "tool_choice": None} if project and "tool_choice" not in body else payload
+
+
 def _stream(payload: dict[str, Any], headers: dict[str, str]) -> StreamingResponse:
     return StreamingResponse(
         wire.replay(engine.response_sse_chunks(payload)), media_type="text/event-stream", headers=headers
@@ -391,10 +497,10 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     body = await wire.read_json_body(request)
     if isinstance(body, JSONResponse):
         return body
-    refused = model_rules.refuse_responses(deployment, body)
+    project = errors.from_project(request)
+    refused = model_rules.refuse_responses(deployment, body, project=project)
     if refused is not None:
         return refused
-    project = errors.from_project(request)
     validated = _validate_responses_body(body, model_rules.reasoning_model(deployment), project=project)
     if isinstance(validated, JSONResponse):
         return validated
@@ -405,16 +511,25 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     if validated.previous_response_id is not None:
         previous = state.responses.get(validated.previous_response_id)
         if previous is None:
-            if project:
+            if project and re.fullmatch(f"resp{_SERVICE_ID}", validated.previous_response_id) is None:
                 return errors.project_invalid_payload(
                     f"Invalid previous_response_id '{validated.previous_response_id}'. The Agents Responses API"
                     " requires an ID returned by a previous Responses operation. See the Responses API"
                     " response-chaining documentation for your Azure cloud.",
                     "previous_response_id",
                 )
-            return errors.openai_error(
+            if not validated.previous_response_id.startswith("resp"):
+                return errors.openai_error(
+                    400,
+                    f"Invalid 'previous_response_id': '{validated.previous_response_id}'. "
+                    "Expected an ID that begins with 'resp'.",
+                    param="previous_response_id",
+                    code="invalid_value",
+                )
+            return errors.surface_error(
                 400,
                 f"Previous response with id '{validated.previous_response_id}' not found.",
+                project=project,
                 param="previous_response_id",
                 code="previous_response_not_found",
             )
@@ -422,6 +537,14 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     elif validated.conversation is not None:
         found = state.conversations.context(validated.conversation)
         if found is None:
+            if project:
+                return errors.surface_error(
+                    400,
+                    f"Conversation with id '{validated.conversation}' not found.",
+                    project=True,
+                    param="conversation",
+                    code="conversation_not_found",
+                )
             return errors.conversation_not_found(validated.conversation)
         before = found
     input_items = [item for item, _ in validated.entries]
@@ -453,7 +576,7 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
             return wire.prompt_blocked(request, generation.blocked, headers, responses=True)
         # Nothing is stored: the simulator keeps no record of a blocked turn.
         setattr(request.state, wire.PROMPT_BLOCKED, True)
-        return _stream(refusal, headers)
+        return _stream(_as_streamed(refusal, body, project=project), headers)
     payload = generation.payload
     assert payload is not None
     wire.note_tokens(request, payload)
@@ -464,5 +587,5 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     if validated.conversation is not None:
         state.conversations.append(validated.conversation, [*validated.entries, *output_entries])
     if stream:
-        return _stream(payload, headers)
+        return _stream(_as_streamed(payload, body, project=project), headers)
     return JSONResponse(content=payload, headers=headers)

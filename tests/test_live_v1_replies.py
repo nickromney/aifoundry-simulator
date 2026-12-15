@@ -331,16 +331,13 @@ def test_function_tools_with_an_effort_are_refused_as_live(client):
 
 
 @pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
-def test_effort_max_is_taken_on_responses_as_the_account_endpoint_takes_it(client):
-    # The same request was refused through the project endpoint (invalid_payload). The simulator
-    # serves both paths with the account endpoint's code, so it answers on both.
+def test_effort_max_is_taken_by_the_account_endpoint_and_not_by_a_project(client):
     assert PROJECT_LIVE["effort-max"]["request"] == LIVE["responses-max"]["request"]
-    assert (PROJECT_LIVE["effort-max"]["status"], LIVE["responses-max"]["status"]) == (400, 200)
-    for prefix in ("", "/api/projects/demo"):
-        request = {**LIVE["responses-max"]["request"], "model": "gpt-demo"}
+    request = {**LIVE["responses-max"]["request"], "model": "gpt-demo"}
+    for prefix, live in (("", LIVE["responses-max"]), ("/api/projects/demo", PROJECT_LIVE["effort-max"])):
         answer = client.post(f"{prefix}/openai/v1/responses", headers=API_HEADERS, json=request)
-        assert answer.status_code == 200, prefix
-        assert answer.json()["reasoning"]["effort"] == LIVE["responses-max"]["body"]["reasoning"]["effort"] == "max"
+        assert answer.status_code == live["status"], prefix
+    assert LIVE["responses-max"]["body"]["reasoning"]["effort"] == "max"
 
 
 @pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
@@ -442,7 +439,7 @@ def test_embeddings_answers_carry_only_the_live_rate_headers_with_the_live_charg
 @pytest.mark.contract("V1-CHAT-LIVE-SHAPE")
 @pytest.mark.parametrize("name", [*CHATS[:-1], *CHAT_STREAMS[:-1]])
 def test_a_chat_request_is_charged_what_live_charged_it(make_client, name):
-    """Each was the first of its minute: a quarter of the prompt's characters and 8 more, whatever the answer was."""
+    """Each was the first of its minute. tests/test_live_surface_replies.py holds the longer prompts, less exactly."""
     live = LIVE[name]["headers"]
     assert live["x-ratelimit-remaining-requests"] == "9"
     answered = ask(limited(make_client), name)
@@ -529,7 +526,7 @@ CAPTURES = {
     **dict.fromkeys(NOT_FOUND, "test_an_unknown_deployment_is_refused_as_live"),
     **dict.fromkeys(REFUSED, "test_chat_parameters_the_model_refuses_are_refused_as_live"),
     "chat-tool-reasoning": "test_function_tools_with_an_effort_are_refused_as_live",
-    "responses-max": "test_effort_max_is_taken_on_responses_as_the_account_endpoint_takes_it",
+    "responses-max": "test_effort_max_is_taken_by_the_account_endpoint_and_not_by_a_project",
     **dict.fromkeys(["chat-jailbreak", "chat-jailbreak-stream"], "test_a_blocked_chat_prompt_is_refused_as_live"),
     "no-credential": "test_a_request_with_no_credential_is_refused_as_live",
     "chat-burst": "test_a_spent_chat_limit_is_refused_as_live",

@@ -46,8 +46,8 @@ def smoke_api_version_required() -> None:
             headers=API_HEADERS,
             json={"messages": [{"role": "user", "content": "hi"}]},
         )
-    require(response.status_code == 400, f"expected 400 without api-version, got {response.status_code}")
-    require(response.json()["error"]["code"] == "MissingApiVersionParameter", "unexpected api-version error code")
+    require(response.status_code == 404, f"expected 404 without api-version, got {response.status_code}")
+    require(response.json()["error"]["message"] == "Resource not found", "unexpected api-version error")
 
 
 def smoke_v1() -> None:

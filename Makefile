@@ -15,7 +15,7 @@ BENCHMARK_ENTRIES ?= 128
 
 # `make help` is generated from the ## comments, under the ##@ headings. Keep targets
 # sorted within each heading, and the verification skill last: its targets are in the include.
-.PHONY: benchmark build compose-config diagrams down fmt golden-check help hooks lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc restart scan smoke smoke-cache smoke-foundry smoke-safety test up up-keyless
+.PHONY: benchmark build compose-config diagrams down fmt fuzz golden-check help hooks lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc replay restart scan smoke smoke-cache smoke-foundry smoke-safety test up up-keyless
 
 ##@ Stack lifecycle
 
@@ -72,6 +72,9 @@ diagrams: ## Draw the README diagram (needs D2)
 
 fmt: ## Format Python with ruff
 	$(UV_RUN) --extra dev ruff format .
+
+fuzz: ## Random requests and schemas, 5,000 new ones per check (the gate runs the same 150 each time)
+	HYPOTHESIS_PROFILE=long $(UV_RUN) --extra dev pytest -q tests/test_fuzz.py tests/test_schema_oracle.py
 
 golden-check: ## Verify deterministic embeddings/cache behaviour against saved outputs
 	mkdir -p .run
@@ -132,6 +135,9 @@ prereqs: ## Check that the tools you need are installed
 profile: ## Write a CPU profile to .run/foundry.prof
 	mkdir -p .run
 	$(UV_RUN) --extra dev python scripts/benchmark_foundry.py --scenario $(BENCHMARK_SCENARIO) --requests $(BENCHMARK_REQUESTS) --entries $(BENCHMARK_ENTRIES) --profile .run/foundry.prof
+
+replay: build ## Send the recorded live requests to the built image and compare the answers
+	./scripts/replay_container.sh aifoundry-simulator:latest
 
 test: ## Run pytest with branch coverage
 	$(UV_RUN) --extra dev pytest -q --cov=app --cov-branch --cov-report=term-missing --cov-report=xml

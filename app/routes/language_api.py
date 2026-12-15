@@ -15,7 +15,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app import errors
+from app import errors, json_body
 from app.auth import authorize
 from app.pii import (
     CATEGORIES,
@@ -29,13 +29,17 @@ from app.pii import (
     detect,
     entity_payloads,
     redact,
+    text_elements,
 )
 from app.routing import RouteTable
 from app.state import AppState
 
 router = RouteTable(prefix="/language")
 
-LANGUAGE_API_VERSIONS = frozenset({"2026-05-01", "2025-11-15-preview"})
+LANGUAGE_API_VERSIONS = frozenset({"2026-05-01", "2025-11-15-preview", "2025-11-01"})
+# Not in the 2025-11-01 reference. What live does with one there is not recorded; it is refused here because
+# ignoring it would redact something other than what the caller asked for.
+LATER_OPTIONS = {"2025-11-01": ("redactionPolicies", "excludePiiCategories")}
 # Microsoft's Language data limits for synchronous preconfigured features.
 MAX_DOCUMENT_TEXT_ELEMENTS = 5_120
 MAX_DOCUMENTS = 5
@@ -76,6 +80,10 @@ async def _gates(request: Request) -> JSONResponse | None:
             f"{', '.join(sorted(LANGUAGE_API_VERSIONS))}.",
         )
     return None
+
+
+def _known(names: list[str]) -> set[str]:
+    return {found for name in names if (found := canonical_category(name.strip())) is not None}
 
 
 def _parse_policies(raw: Any) -> list[RedactionPolicy] | JSONResponse:
@@ -119,7 +127,7 @@ async def analyze_text(request: Request) -> Response:
     if (gate := await _gates(request)) is not None:
         return gate
     try:
-        body = await request.json()
+        body = await json_body.read(request)
     except Exception:
         return _invalid("Request body must be valid JSON.", "InvalidRequestBodyFormat")
     if not isinstance(body, dict):
@@ -130,6 +138,10 @@ async def analyze_text(request: Request) -> Response:
     parameters = body.get("parameters", {})
     if not isinstance(parameters, dict):
         return _invalid("'parameters' must be an object.")
+    version = request.query_params["api-version"]
+    for option in LATER_OPTIONS.get(version, ()):
+        if parameters.get(option) is not None:
+            return _invalid(f"'{option}' is not part of api-version {version}. Use 2026-05-01.")
     model_version = parameters.get("modelVersion", "latest")
     if model_version not in ("latest", MODEL_VERSION):
         return _invalid(f"Unsupported modelVersion '{model_version}'. Use 'latest' or '{MODEL_VERSION}'.")
@@ -138,33 +150,27 @@ async def analyze_text(request: Request) -> Response:
     if pii_categories is not None:
         if not isinstance(pii_categories, list) or not all(isinstance(item, str) for item in pii_categories):
             return _invalid("'piiCategories' must be a list of strings.")
-        categories = set()
-        for item in pii_categories:
-            canonical = canonical_category(item.strip())
-            if canonical is None:
-                return _invalid(
-                    f"Unsupported piiCategories value '{item}'. The simulator detects {', '.join(CATEGORIES)}."
-                )
-            categories.add(canonical)
+        # A name the service does not know was ignored live, here and in the exclusions: no error, no entity.
+        categories = _known(pii_categories)
     string_index_type = parameters.get("stringIndexType", DEFAULT_STRING_INDEX_TYPE)
     if not isinstance(string_index_type, str) or string_index_type not in STRING_INDEX_TYPES:
-        return _invalid(
-            f"Unsupported stringIndexType {string_index_type!r}. Use one of {', '.join(STRING_INDEX_TYPES)}."
+        # Live sent no x-ms-error-code here, and worded the outer and inner errors differently.
+        inner = (
+            "Invalid value for parameter 'stringIndexType'. Check the API documentation for valid task parameters "
+            "aka.ms/language-service"
         )
+        error = {
+            "code": "InvalidRequest",
+            "message": "Invalid parameter in request",
+            "innererror": {"code": "InvalidParameterValue", "message": inner},
+        }
+        return JSONResponse(status_code=400, content={"error": error})
     excluded = parameters.get("excludePiiCategories")
     if excluded is not None:
         if not isinstance(excluded, list) or not all(isinstance(item, str) for item in excluded):
             return _invalid("'excludePiiCategories' must be a list of strings.")
-        removed: set[str] = set()
-        for item in excluded:
-            canonical = canonical_category(item.strip())
-            if canonical is None:
-                return _invalid(
-                    f"Unsupported excludePiiCategories value '{item}'. The simulator detects {', '.join(CATEGORIES)}."
-                )
-            removed.add(canonical)
         # An exclusion wins over an inclusion, and is applied before overlaps are resolved and before redaction.
-        categories = (set(CATEGORIES) if categories is None else categories) - removed
+        categories = (set(CATEGORIES) if categories is None else categories) - _known(excluded)
     policies = _parse_policies(parameters.get("redactionPolicies"))
     if isinstance(policies, JSONResponse):
         return policies
@@ -203,7 +209,7 @@ async def analyze_text(request: Request) -> Response:
         if text.strip() == "":
             document_errors.append(_document_error(document_id, "Document text is empty."))
             continue
-        if len(text) > MAX_DOCUMENT_TEXT_ELEMENTS:
+        if len(text) > MAX_DOCUMENT_TEXT_ELEMENTS and text_elements(text)[-1] > MAX_DOCUMENT_TEXT_ELEMENTS:
             document_errors.append(
                 _document_error(
                     document_id,

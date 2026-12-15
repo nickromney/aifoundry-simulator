@@ -17,7 +17,7 @@ same service here.
 | Entra ID bearer token | `Authorization: Bearer <jwt>` validated against `auth.entra` when enabled; otherwise the bearer value is checked as a key | RS256 only, issuer keys from JWKS or a PEM file — see [Keyless auth](#keyless-auth-managed-identity) |
 | Azure RBAC data-plane role assignment | `auth.entra.role_assignments` (principal `oid`/`sub` → role names) | flat per-resource map; no scope inheritance, groups or deny assignments |
 | `disableLocalAuth` resource property | `auth.disable_local_auth: true` | rejects `api-key`, `Ocp-Apim-Subscription-Key` and key-as-bearer; requires `auth.entra.enabled` |
-| `api-version` query parameter | enforced on deployment-scoped, `/models`, and `/contentsafety` routes | deployment-scoped and Content Safety routes check presence only; `/models` implements `2025-04-01` plus the legacy `2024-05-01-preview`; absence returns Azure's `MissingApiVersionParameter` error |
+| `api-version` query parameter | enforced on deployment-scoped, `/models`, and `/contentsafety` routes | deployment-scoped and Content Safety routes answer 404 `Resource not found` when it is absent or older than the first version, and check nothing else; `/models` takes `2024-05-01-preview` and `2025-04-01` (the second not tried live), and answers absence with `MissingApiVersionParameter` |
 | Azure OpenAI data-plane (`/openai/deployments/...`) | `app/routes/inference.py` azure_router | chat completions + embeddings |
 | Foundry v1 API (`/openai/v1/...`) | v1_router | model in body routes to a deployment; no api-version required |
 | Azure AI Model Inference (`/models/...`) | models_router | the route non-OpenAI models use in Foundry |
@@ -90,8 +90,8 @@ token endpoint here.
 | `/foundry/management` | none: admin keys only (management plane) |
 
 - Failures are all `401`, with distinct bodies: an invalid token returns
-  code `401` with the Azure OpenAI "Access token is missing, invalid,
-  audience is incorrect…" message; a valid token without a role returns
+  `{"statusCode": 401, "message": ...}` with the "Access token is missing,
+  invalid, audience is incorrect…" message; a valid token without a role returns
   code `PermissionDenied` naming the principal and the data action.
   Microsoft Learn's managed identity troubleshooting table lists a missing
   role as "403 Forbidden or PermissionDenied" and documents no body; the

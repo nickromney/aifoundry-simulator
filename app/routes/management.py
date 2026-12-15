@@ -10,7 +10,6 @@ process-local and lost when the app is recreated.
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Callable
 from typing import Any
@@ -18,7 +17,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app import SERVICE_NAME, SERVICE_VERSION
+from app import SERVICE_NAME, SERVICE_VERSION, json_body
 from app import management_resources as resources
 from app.auth import is_admin
 from app.config import ConfigError
@@ -47,8 +46,8 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
 
 async def _body(request: Request) -> Any:
     try:
-        return json.loads(await request.body() or b"null")
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        return json_body.parse(await request.body() or b"null")
+    except ValueError as exc:
         raise ManagementError(422, "InvalidRequestBody", f"The request body is not valid JSON: {exc}") from exc
 
 

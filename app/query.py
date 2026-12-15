@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 
-def parse_limit(raw: str, maximum: int) -> int | None:
-    """``raw`` as a whole number from 1 to ``maximum``, or None.
+def parse_limit(raw: str, maximum: int, *, minimum: int = 1) -> int | None:
+    """``raw`` as a whole number from ``minimum`` to ``maximum``, or None.
 
     Only ASCII decimal digits count: ``str.isdigit`` alone accepts a
     superscript two, which ``int`` then refuses. Leading zeros are allowed, and
@@ -17,4 +17,4 @@ def parse_limit(raw: str, maximum: int) -> int | None:
     if len(digits) > len(str(maximum)):
         return None
     value = int(digits or "0")
-    return value if 1 <= value <= maximum else None
+    return value if minimum <= value <= maximum else None

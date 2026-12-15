@@ -27,9 +27,7 @@ class Page:
     """One page of a list: copies of the items returned, and whether more lie beyond them."""
 
     data: list[dict[str, Any]]
-    has_more: bool = False
-    # The cursor parameter ("after" or "before") whose item was not in the list.
-    missing: str | None = None
+    has_more: bool
 
 
 def _itself(item: Any) -> Any:
@@ -43,39 +41,25 @@ def page_of[T](
     limit: int,
     order: str,
     after: str | None = None,
-    before: str | None = None,
-) -> Page:
-    """A page of ``entries`` read in ``order`` ("asc" is as stored), copying only the items returned.
+) -> Page | None:
+    """Up to ``limit`` of ``entries`` in ``order`` ("asc" is as stored), copying only the items returned.
 
-    ``after`` and ``before`` name items by ID; each is found by scanning in the
-    requested order, so with repeated IDs the first one met is the cursor. The
-    page holds up to ``limit`` items following ``after``, or, given only
-    ``before``, the ``limit`` items nearest it, still in the requested order.
+    ``after`` names the item the page follows; with repeated IDs it is the
+    first one met in the requested order. None when no item has that ID.
     """
     count = len(entries)
 
     def at(position: int) -> dict[str, Any]:
         return item_of(entries[position if order == "asc" else count - 1 - position])
 
-    def find(cursor: str) -> int | None:
-        return next((position for position in range(count) if at(position)["id"] == cursor), None)
-
-    start, stop = 0, count
+    start = 0
     if after is not None:
-        found = find(after)
+        found = next((position for position in range(count) if at(position)["id"] == after), None)
         if found is None:
-            return Page([], missing="after")
+            return None
         start = found + 1
-    if before is not None:
-        found = find(before)
-        if found is None:
-            return Page([], missing="before")
-        stop = found
-    first = max(0, stop - limit) if after is None and before is not None else start
-    return Page(
-        [dict(at(position)) for position in range(first, min(stop, first + limit))],
-        has_more=stop - start > limit,
-    )
+    stop = min(count, start + limit)
+    return Page([dict(at(position)) for position in range(start, stop)], has_more=stop < count)
 
 
 class Context:
@@ -177,15 +161,11 @@ class ResponseStore:
         with self._lock:
             return response_id in self._responses
 
-    def input_items(
-        self, response_id: str, *, limit: int, order: str, after: str | None = None, before: str | None = None
-    ) -> Page | None:
-        """A page of the response's input items, or None when there is no such response."""
+    def input_items(self, response_id: str, *, limit: int, order: str, after: str | None = None) -> Page | None:
+        """A page of the response's input items, or None when there is no such response or ``after`` item."""
         with self._lock:
             record = self._responses.get(response_id)
-            if record is None:
-                return None
-            return page_of(record.input_items, limit=limit, order=order, after=after, before=before)
+            return None if record is None else page_of(record.input_items, limit=limit, order=order, after=after)
 
     def delete(self, response_id: str) -> bool:
         with self._lock:
@@ -260,7 +240,7 @@ class ConversationStore:
             return self._conversations.pop(conversation_id, None) is not None
 
     def page(self, conversation_id: str, *, limit: int, order: str, after: str | None = None) -> Page | None:
-        """A page of the conversation's items, or None when there is no such conversation."""
+        """A page of the conversation's items, or None when there is no such conversation or ``after`` item."""
         with self._lock:
             found = self._conversations.get(conversation_id)
             return None if found is None else page_of(found.entries, _listed, limit=limit, order=order, after=after)

@@ -157,10 +157,15 @@ The complete supported/adapted/deferred boundary is kept in
 
 ## Surfaces
 
+An Azure URL keeps its path and query string here: replace
+`https://<resource>.services.ai.azure.com` (or `.openai.azure.com`,
+`.cognitiveservices.azure.com`) with `http://localhost:8020`. Only `/foundry/...`,
+`/openapi.json` and the index at `/` are the simulator's own.
+
 | Surface | Path | Notes |
 | --- | --- | --- |
 | Azure AI Language PII | `POST /language/:analyze-text?api-version=2026-05-01` | `PiiEntityRecognition` only; accepts `Ocp-Apim-Subscription-Key` |
-| Azure AI Model Inference | `POST /models/chat/completions`, `/embeddings` (+`?api-version=2025-04-01`) | legacy: Azure retired its SDK and points callers to `/openai/v1`. Text-only model serving; `extra-parameters` is an explicit request header |
+| Azure AI Model Inference | `POST /models/chat/completions`, `/embeddings` (+`?api-version=2024-05-01-preview`) | legacy: Azure retired its SDK and points callers to `/openai/v1`. Text-only model serving; `extra-parameters` is an explicit request header |
 | Azure OpenAI deployment-scoped | `POST /openai/deployments/{d}/chat/completions`, `/embeddings` (+`?api-version=`) | SSE streaming supported |
 | Content Safety | `POST /contentsafety/text:analyze`, `text:shieldPrompt`, `text:detectProtectedMaterial`; blocklist CRUD (+`?api-version=`) | 2024-09-01 shapes |
 | Deployment rate limits | `tokens_per_minute`, `requests_per_minute` on a deployment; `GET /foundry/management/rate-limits` | 429 with `Retry-After` and `x-ratelimit-*` headers; off unless set ([docs/RATE-LIMITS.md](docs/RATE-LIMITS.md)) |
@@ -283,9 +288,11 @@ Docker, [gitleaks](https://github.com/gitleaks/gitleaks) and
 | Command | Does |
 | --- | --- |
 | `make diagrams` | Draws the README diagram. Needs [D2](https://d2lang.com/) |
+| `make fuzz` | Sends random requests to every route and random schemas through structured output, 5,000 new cases per check. `make test` runs the same 150 each time |
 | `make hooks` | Installs the pre-commit and pre-push hooks. Needs [lefthook](https://lefthook.dev/) |
 | `make lint` | Runs [ruff](https://docs.astral.sh/ruff/) (format and lint checks), [ty](https://docs.astral.sh/ty/), shellcheck and yamllint |
 | `make local-ci` | Runs gitleaks, then `lint`, `test`, `compose-config`, `provider-check` and `verify-test` |
+| `make replay` | Builds the image, starts it on a free port and checks that it answers the recorded live requests as Azure did. Needs Docker; not part of `local-ci` |
 | `make scan` | Builds the image and scans it and the Dockerfile with [Trivy](https://trivy.dev); fails on a HIGH or CRITICAL vulnerability that has a fix, a secret in the image or a Dockerfile misconfiguration. Writes the full report and a CycloneDX SBOM to `.run/scan/`. Needs Trivy and network access; not part of `local-ci` |
 | `make mutation-gate` | Runs [mutmut](https://mutmut.readthedocs.io/) over the tool-calling, rate-limit, response-store and request-log modules and fails if a mutant survives. Takes several minutes; not part of `local-ci` |
 | `make test` | Runs [pytest](https://docs.pytest.org/) and fails below 75% branch coverage |

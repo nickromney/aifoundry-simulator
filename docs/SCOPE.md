@@ -24,8 +24,8 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   Responses retrieval, input-item listing, cancellation, and deletion, and
   `/openai/v1/conversations`
 - Azure AI Model Inference routes: `POST /models/chat/completions`,
-  `/models/embeddings` with the documented `2025-04-01` version (the legacy
-  `2024-05-01-preview` version is accepted too) and
+  `/models/embeddings` with `2024-05-01-preview`, the version a live resource
+  answered, or `2025-04-01`, which has not been tried live, and
   `extra-parameters` request-header handling (`error`/`drop`; unsupported
   pass-through is reported rather than silently ignored). Azure treats this
   surface as legacy: the `azure-ai-inference` SDK is retired and its
@@ -36,9 +36,10 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   error envelopes, `DeploymentNotFound` (on deployment paths and, in the live
   v1 body, for an unknown `model`), `model_not_found` (Model Inference and
   `/openai/v1/models/{id}`),
-  `MissingApiVersionParameter` (the deployment-scoped and Content Safety
-  routes check only that `api-version` is present; the Model Inference routes
-  check its value)
+  404 `Resource not found` for an `api-version` that is absent or older than the
+  first one (deployment-scoped and Content Safety routes; later values are not
+  checked), and `MissingApiVersionParameter` on the Model Inference routes, which
+  check its value
 - Content Safety service surface (2024-09-01 shapes): `text:analyze`,
   `text:shieldPrompt`, text blocklist CRUD and matching; keys in
   `Ocp-Apim-Subscription-Key` or `api-key`; documented blocklist limits
@@ -46,7 +47,7 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   1,024-character description, 64-character item id) on the data plane,
   with the violation error code adapted rather than Azure-verified
 - Azure AI Language PII entity recognition: `POST /language/:analyze-text`
-  (`2026-05-01`, `2025-11-15-preview`) with `piiCategories`,
+  (`2026-05-01`, `2025-11-15-preview`, `2025-11-01`) with `piiCategories`,
   `characterMask`/`entityMask`/`noMask` redaction policies, the 5-document
   and 5,120-character limits, and `Ocp-Apim-Subscription-Key` auth (see
   [PII.md](PII.md))
@@ -181,9 +182,9 @@ observation, with no new HTTP surface or hosted-agent capability.
   `json_schema` returns the smallest value that fits the schema (required
   properties, first `enum` value, `minimum` for numbers, the first `anyOf`
   branch), with properties in schema order. Malformed nested schemas are a
-  400 in every mode, and `strict: true` enforces the documented strict
-  subset; strict chat formats bypass the semantic cache. `max_tokens` does
-  not cut it short
+  400 in every mode, and `strict: true` enforces the strict subset a live
+  deployment held to; strict chat formats bypass the semantic cache. A token
+  limit cuts it mid-JSON
 - Responses state: `previous_response_id` continues from a stored response,
   and `/openai/v1/conversations` (create, read, update, delete, and item
   list, add, read, delete) holds items that a request with `conversation`
@@ -208,7 +209,7 @@ observation, with no new HTTP surface or hosted-agent capability.
   is answered by the first chat deployment, whose name is the response's
   `model`, unless a deployment is itself named `auto`
 - The Foundry project endpoint, `/api/projects/{project}/openai/v1/...`,
-  serves the same v1 API. Projects are not modelled: every project name
+  serves the same v1 API, without embeddings. Projects are not modelled: every project name
   reaches the one resource
 - `text:detectProtectedMaterial` answers `detected: true` only for text that
   carries `[simulate:protected-material]`; there is no corpus of protected text
@@ -238,8 +239,8 @@ observation, with no new HTTP surface or hosted-agent capability.
   scores as harmful. `output-jailbreak` is ignored
 - PII entities come from regex detectors (Email, PhoneNumber, Luhn-checked
   CreditCardNumber, USSocialSecurityNumber, UKNationalInsuranceNumber,
-  IPv4 IPAddress) and `[simulate:pii=Person:<name>]` triggers; offsets count
-  code points rather than Azure's default text elements (see [PII.md](PII.md))
+  IPv4 IPAddress) and `[simulate:pii=Person:<name>]` triggers; offsets in
+  Azure's default text elements leave out two joining rules (see [PII.md](PII.md))
 - `EightSeverityLevels` output returns the same 0–7 value the trigger or
   lexicon produced; lexicon bands only emit 2/4/6
 - Gateway pairing (`PAIRING-APIM-FRAGMENTS`): `tests/test_gateway_pairing_contract.py`
@@ -270,8 +271,8 @@ observation, with no new HTTP surface or hosted-agent capability.
 - Embeddings formats beyond `float` and `base64`, token-array input, and
   model-specific embedding task modes
 - Durable Responses state and cross-instance response sharing (a stored
-  response's input items page in memory: default 20, `limit` 1–100, `order`,
-  `after` and `before`)
+  response's input items page in memory: default 20, `limit` 0–100, `order`
+  and `after`)
 - Semantic caching for the Responses/embeddings surfaces (chat completions
   only, matching the APIM policy's target)
 - External cache/vector stores (Redis/RediSearch) and cross-instance state —

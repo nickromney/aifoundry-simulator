@@ -28,9 +28,10 @@ filesystem, tmpfs runtime configuration, dropped capabilities and
 This fixture forwards deployment and v1 chat/embeddings, the v1 model list,
 Responses create/retrieve/input-items/delete, Model Inference chat/embeddings,
 Content Safety analyze/shield, and Language PII `:analyze-text`. It injects the
-backend key after validating the gateway subscription (for Language, it
-overrides the `Ocp-Apim-Subscription-Key` header the client used for the
-gateway subscription with the Foundry key). Foundry management is not published through APIM.
+backend key after validating the gateway subscription (for Content Safety and
+Language, it overrides the `Ocp-Apim-Subscription-Key` header the client used for
+the gateway subscription: APIM forwards that header, and those services read it
+before `api-key`). Foundry management is not published through APIM.
 It demonstrates forwarding and service ownership; it does not configure token
 metering or claim Responses token-policy accounting. Use the sibling stack
 below for the gateway token-budget demonstration.

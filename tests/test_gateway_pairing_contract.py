@@ -254,3 +254,13 @@ def test_completion_echoes_an_email_address_for_the_response_screen(shipped):
     echoed = _completion(shipped, f"Please write to {email} soon")
     assert email in echoed
     assert "Please write to" in echoed and "soon" in echoed
+
+
+@pytest.mark.parametrize("name", ["apim.json", "apim.shared-network.json"])
+def test_the_lab_replaces_the_callers_key_where_foundry_reads_that_header(name):
+    """APIM forwards a subscription key to the backend, and these surfaces read its header before ``api-key``."""
+    lab = Path(__file__).resolve().parents[1] / "examples" / "apim-integration" / name
+    apis = json.loads(lab.read_text())["apis"]
+    for api in ("content-safety-api", "language-api"):
+        policy = apis[api]["policies_xml"]
+        assert '<set-header name="Ocp-Apim-Subscription-Key" exists-action="override">' in policy, api

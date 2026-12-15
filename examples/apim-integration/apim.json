@@ -74,7 +74,7 @@
       "upstream_path_prefix": "/contentsafety",
       "backend": "aifoundry-simulator",
       "products": ["ai-workloads"],
-      "policies_xml": "<policies><inbound><set-header name=\"api-key\" exists-action=\"override\"><value>local-foundry-key-alpha</value></set-header></inbound><backend /><outbound /><on-error /></policies>",
+      "policies_xml": "<policies><inbound><set-header name=\"Ocp-Apim-Subscription-Key\" exists-action=\"override\"><value>local-foundry-key-alpha</value></set-header></inbound><backend /><outbound /><on-error /></policies>",
       "operations": {
         "text-analyze": {
           "name": "Text Analyze",

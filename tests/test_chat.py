@@ -66,8 +66,20 @@ def test_api_version_required(client):
     response = client.post(
         "/openai/deployments/gpt-demo/chat/completions", headers=API_HEADERS, json=chat_body("hello")
     )
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "MissingApiVersionParameter"
+    assert response.status_code == 404
+    assert response.json() == {"error": {"code": "404", "message": "Resource not found"}}
+    # A version is taken if it is a date Azure OpenAI could have had; the released ones are not listed here.
+    for version, status in {
+        "2024-10-21": 200,
+        "2025-04-01-preview": 200,
+        "2022-12-01": 200,
+        "2022-11-30": 404,
+        "1999-01-01": 404,
+        "v1": 404,
+        "2024-10-21-beta": 404,
+    }.items():
+        path = f"/openai/deployments/gpt-demo/chat/completions?api-version={version}"
+        assert client.post(path, headers=API_HEADERS, json=chat_body("hello")).status_code == status, version
 
 
 @pytest.mark.contract("AOAI-DEPLOYMENT-NOT-FOUND")
@@ -312,7 +324,7 @@ def test_v1_responses_streaming(client):
     incomplete = client.post(
         "/openai/v1/responses",
         headers=API_HEADERS,
-        json={"model": "gpt-demo", "input": "hi", "stream": True, "max_output_tokens": 1},
+        json={"model": "gpt-demo", "input": "hi", "stream": True, "max_output_tokens": 16},
     )
     assert "event: response.incomplete" in incomplete.text
     assert "event: response.completed" not in incomplete.text

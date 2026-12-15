@@ -141,8 +141,10 @@ A deployment with no limits sends none of these headers.
   OpenAI, Foundry v1, Model Inference) share a deployment's limits.
 - **Tokens.** A request is charged when it arrives, for an estimate of its
   prompt, as a live deployment charged it: the characters of its `input`,
-  `messages` and `instructions` text divided by four and rounded down, plus 8 on
-  chat. Tools, a schema, the output limit and the answer cost nothing, so what
+  `messages` and `instructions` text divided by four and rounded down. Chat adds
+  4, and 4 for each message, 110 if it has tools, and a quarter of a
+  `json_schema` format's JSON less 28. On Responses tools and a schema cost
+  nothing, and the output limit and the answer cost nothing anywhere, so what
   `usage` then reports is not what was charged. A request whose estimate is
   more than the window has left is refused before it runs, and takes nothing;
   so is any request once nothing is left. A blocked prompt and a request that
@@ -151,13 +153,14 @@ A deployment with no limits sends none of these headers.
   replaces the answer before the limiter runs, so an injected failure is not
   counted.
 
-The estimate reproduces every charge in the recordings: 3 tokens for "Return
-pong." on Responses, 16 for a 33-character chat message, 1 then 2 and 2 for the
-three embeddings calls. Those were all single short messages. What live charges
-for several messages, for a function call's output or for the turns of a
-previous response was not recorded: here every message's text counts, the 8 is
-added once per chat request, and earlier turns the request does not send count
-for nothing.
+The estimate reproduces the charges recorded on 11 December 2026 for short plain
+prompts: 3 tokens for "Return pong." on Responses, 16 for a 33-character chat
+message, 1 then 2 and 2 for the three embeddings calls. On chat, live charged the
+model's own count of the prompt. The simulator has no tokenizer, so the chat
+additions are fitted to the recordings and come within 8 tokens of each one:
+one to four messages, one tool, and small schemas. Larger tools and schemas were
+not recorded. Earlier turns that a request does not send count for nothing here;
+what live charges for them was not recorded either.
 
 ## What differs from Azure
 

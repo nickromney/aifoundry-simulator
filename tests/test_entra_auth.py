@@ -136,7 +136,7 @@ def bearer(token: str) -> dict[str, str]:
 
 def assert_invalid_token(response: httpx.Response) -> None:
     assert response.status_code == 401
-    assert response.json() == {"error": {"code": "401", "message": INVALID_TOKEN_MESSAGE}}
+    assert response.json() == {"statusCode": 401, "message": INVALID_TOKEN_MESSAGE}
 
 
 @pytest.mark.contract("AOAI-ENTRA-AUTH")

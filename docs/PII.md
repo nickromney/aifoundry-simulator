@@ -69,13 +69,13 @@ with only entity characters replaced by `*`, so it is still valid JSON:
 | Part | Accepted |
 | --- | --- |
 | Path | `POST /language/:analyze-text` |
-| `api-version` | `2026-05-01` or `2025-11-15-preview`; missing → 400 `MissingApiVersionParameter`, other values → 400 `InvalidApiVersionParameter` |
+| `api-version` | `2026-05-01`, `2025-11-15-preview` or `2025-11-01`; missing → 400 `MissingApiVersionParameter` (the simulator's own; not recorded), other values → 400 `InvalidApiVersionParameter` |
 | Auth | `Ocp-Apim-Subscription-Key`, `api-key` or `Authorization: Bearer`, checked against `auth.api_keys`; failure → 401 |
 | `kind` | `PiiEntityRecognition` only; other kinds → 400 |
 | `parameters.modelVersion` | `latest` (default) or `2026-05-01` |
 | `parameters.piiCategories` | optional list of the categories below (case-insensitive); absent means all |
-| `parameters.excludePiiCategories` | optional list of the categories below (case-insensitive), removed from whatever `piiCategories` selects; an exclusion wins over an inclusion. An unknown name → 400, like `piiCategories` |
-| `parameters.stringIndexType` | `TextElement_v8` (default), `UnicodeCodePoint` or `Utf16CodeUnit`; any other value → 400. See [Offsets](#offsets-and-stringindextype) |
+| `parameters.excludePiiCategories` | optional list of the categories below (case-insensitive), removed from whatever `piiCategories` selects; an exclusion wins over an inclusion. As live does, an unknown name in either list is ignored |
+| `parameters.stringIndexType` | `TextElements_v8` (default), `UnicodeCodePoint` or `Utf16CodeUnit`; any other value → 400, the singular `TextElement_v8` included, as live answered it. See [Offsets](#offsets-and-stringindextype) |
 | `parameters.redactionPolicies` | optional object, or list of objects, with `policyKind` `characterMask` (default), `entityMask` or `noMask`, `redactionCharacter` (default `*`) and optional `entityTypes` to scope a policy |
 | `analysisInput.documents` | 1–5 documents, each with a unique string `id`, string `text` and optional `language` |
 
@@ -91,6 +91,11 @@ Redaction policies:
   small fixed set of reserved values (documentation domains and address ranges,
   test card numbers). The entity's text picks one, so the same value is always
   replaced the same way; Azure picks at random.
+
+`redactionPolicies` and `excludePiiCategories` are not in Microsoft's
+[2025-11-01 reference](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2025-11-01).
+With that version each is a 400 here, so that a caller is not given a different
+redaction from the one it asked for. What Azure does with them was not recorded.
 
 ## Detection
 
@@ -133,18 +138,17 @@ edge, per `parameters.stringIndexType`:
 | --- | --- |
 | `UnicodeCodePoint` | code points, as found |
 | `Utf16CodeUnit` | UTF-16 code units: an astral character such as an emoji counts 2, so `"😀 a@example.com"` gives the email offset 3, not 2 |
-| `TextElement_v8` (the default) | **code points**, not grapheme clusters |
+| `TextElements_v8` (the default) | text elements (grapheme clusters), closely but not exactly |
 
-`TextElement_v8` is Azure's default and counts grapheme clusters under
-Unicode 8. The simulator ships no segmentation library, so it does not
-implement that: for the default, text containing combining sequences
-(`"e\u0301"` is one text element in Azure, two code points here) or
-multi-code-point emoji (flags, ZWJ sequences, skin tones) reports offsets
-later than Azure's. Send `UnicodeCodePoint` or `Utf16CodeUnit` explicitly when
-the unit matters; those are exact. Redaction is unaffected by the choice:
-`redactedText` is built from the code-point spans and is the same whichever unit
-is requested, and `characterMask` writes one mask character per code point.
-The 5,120-element size limit is also counted in code points.
+`TextElements_v8` counts what a reader sees as one character. The simulator ships
+no segmentation library. It joins combining marks, skin tones, emoji joined by a
+zero-width joiner, flags and CR LF, and matches the live offsets recorded on 15
+December 2026 for an emoji, a combining mark, a joined emoji and a flag. Korean
+jamo and Indic conjuncts are not joined, so offsets after them can be later than
+Azure's. Send `UnicodeCodePoint` or `Utf16CodeUnit` when the unit matters; those
+are exact. Redaction is unaffected by the choice: `redactedText` is built from
+the code-point spans, and `characterMask` writes one mask character per code
+point. The 5,120-element size limit is counted in text elements.
 
 ### Exclusions
 
@@ -171,10 +175,8 @@ the document is in `results.errors` and `results.documents` is empty.
 
 ## Differences from Azure
 
-- `TextElement_v8`, Azure's default `stringIndexType`, is counted in code
-  points rather than grapheme clusters; `UnicodeCodePoint` and `Utf16CodeUnit`
-  follow Azure's definitions. Other values are refused. See
-  [Offsets](#offsets-and-stringindextype).
+- `TextElements_v8`, the default `stringIndexType`, does not join Korean jamo or
+  Indic conjuncts. See [Offsets](#offsets-and-stringindextype).
 - Azure's sample responses sometimes report IP addresses as category `IP`;
   the simulator always returns `IPAddress`, the `piiCategories` name.
 - Unsupported `api-version` values return 400 here; Azure returns 404.

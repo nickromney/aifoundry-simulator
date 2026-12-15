@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import re
 import sys
 from collections.abc import Iterator
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from hypothesis import HealthCheck, settings
 from starlette.applications import Starlette
 from starlette.routing import Mount, Route
 from starlette.testclient import TestClient
@@ -33,6 +35,16 @@ EMBEDDINGS_PATH = "/openai/deployments/text-embedding-demo/embeddings?api-versio
 ANALYZE_PATH = "/contentsafety/text:analyze?api-version=2024-09-01"
 SHIELD_PATH = "/contentsafety/text:shieldPrompt?api-version=2024-09-01"
 CS_VERSION = "api-version=2024-09-01"
+
+
+# The gate runs the same random cases every time, so it never fails on a change that is not at fault.
+# ``make fuzz`` draws new ones, and more of them, and remembers in .hypothesis/ any that failed.
+_SLOW = [HealthCheck.too_slow, HealthCheck.data_too_large, HealthCheck.filter_too_much]
+settings.register_profile(
+    "gate", derandomize=True, database=None, deadline=None, max_examples=150, suppress_health_check=_SLOW
+)
+settings.register_profile("long", deadline=None, max_examples=5_000, suppress_health_check=_SLOW)
+settings.load_profile(os.getenv("HYPOTHESIS_PROFILE", "gate"))
 
 
 def base_config() -> dict[str, Any]:
@@ -118,6 +130,14 @@ def make_client(tmp_path):
         return TestClient(create_app(config_path))
 
     return _make
+
+
+@pytest.fixture(scope="session")
+def shared_client(tmp_path_factory) -> TestClient:
+    """One client for a run of random requests. A 500 is returned, not raised; a test that changes state resets it."""
+    path = tmp_path_factory.mktemp("shared") / "foundry.json"
+    path.write_text(json.dumps(base_config()), encoding="utf-8")
+    return TestClient(create_app(path), raise_server_exceptions=False)
 
 
 @pytest.fixture
