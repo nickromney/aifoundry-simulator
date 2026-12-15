@@ -298,7 +298,7 @@ def test_another_model_keeps_every_parameter(reasoner):
         assert reasoner.post(f"{V1}/responses", headers=API_HEADERS, json={**plain, **extra}).status_code == 200
     for extra in ({"max_tokens": 8}, {"reasoning": {"effort": "low", "summary": "auto"}}):
         refused = error(reasoner.post(f"{V1}/responses", headers=API_HEADERS, json={**plain, **extra}))
-        assert refused["code"] == "parameter_not_supported"
+        assert refused["code"] == ("unknown_parameter" if "max_tokens" in extra else "parameter_not_supported")
     weather = {"type": "function", "function": {"name": "get_weather"}}
     for extra in (
         {"max_tokens": 8},

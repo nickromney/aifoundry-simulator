@@ -46,6 +46,9 @@ testers rely on most.
    prompt's characters (8 more on chat) and nothing for its answer, so charging
    reported usage made `x-ratelimit-remaining-tokens` wrong on every answer and
    let through the one request Azure refuses.
+   **Amended 2026-12-15:** the 8 on chat was one message's share. More
+   recordings showed that chat is also charged for each message, its tools and
+   its schema ([RATE-LIMITS.md](../RATE-LIMITS.md#what-differs-from-azure)).
 4. A refused request gets 429 with `Retry-After`, `retry-after-ms` and the
    `x-ratelimit-*` headers; an answered one gets the `x-ratelimit-*` headers.
 5. The contract is labelled **adapted** where admission differs from Azure

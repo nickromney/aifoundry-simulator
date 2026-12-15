@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from app.pii import RedactionPolicy, detect, redact
+from app.pii import RedactionPolicy, detect, redact, text_elements
 from tests.conftest import API_KEY, base_config
 
 PII_PATH = "/language/:analyze-text?api-version=2026-05-01"
@@ -135,8 +135,7 @@ def test_pii_categories_filter(client):
     assert [entity["category"] for entity in document["entities"]] == ["Email", "IPAddress"]
     assert "078-05-1120" in document["redactedText"]
     unknown = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body(text, piiCategories=["Unicorn"]))
-    assert unknown.status_code == 400
-    assert unknown.json()["error"]["innererror"]["code"] == "InvalidParameterValue"
+    assert unknown.status_code == 200 and unknown.json()["results"]["documents"][0]["entities"] == []
     bad_type = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body(text, piiCategories="Email"))
     assert bad_type.status_code == 400
 
@@ -318,8 +317,8 @@ def _span(entity: dict[str, Any]) -> tuple[int, int]:
 @pytest.mark.parametrize(
     ("index_type", "expected"),
     [
-        (None, (2, 13)),  # the default is counted in code points here (see docs/PII.md)
-        ("TextElement_v8", (2, 13)),
+        (None, (2, 13)),
+        ("TextElements_v8", (2, 13)),
         ("UnicodeCodePoint", (2, 13)),
         ("Utf16CodeUnit", (3, 13)),
     ],
@@ -344,7 +343,7 @@ def test_utf16_length_counts_an_astral_character_inside_the_entity(client):
 
 
 @pytest.mark.contract("LANG-PII-ANALYZE")
-@pytest.mark.parametrize("index_type", ["UnicodeCodePoint", "Utf16CodeUnit", "TextElement_v8", None])
+@pytest.mark.parametrize("index_type", ["UnicodeCodePoint", "Utf16CodeUnit"])
 def test_offsets_slice_back_to_the_entity_in_the_requested_unit(client, index_type):
     text = "\U0001f600\U0001f600 jane@contoso.com é \U0001f468 10.0.0.1 \U0001f600 078-05-1120"
     parameters = {} if index_type is None else {"stringIndexType": index_type}
@@ -360,12 +359,38 @@ def test_offsets_slice_back_to_the_entity_in_the_requested_unit(client, index_ty
 
 
 @pytest.mark.contract("LANG-PII-ANALYZE")
-def test_combining_text_is_counted_in_code_points_not_graphemes(client):
-    # Azure's default counts text elements, which would give 2; the simulator documents counting 3.
+def test_combining_text_is_one_text_element_and_two_code_points(client):
     [entity] = _entities(client, "é a@example.com")
-    assert _span(entity) == (3, 13)
+    assert _span(entity) == (2, 13)
     [entity] = _entities(client, "é a@example.com", stringIndexType="Utf16CodeUnit")
     assert _span(entity) == (3, 13)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", 0),
+        ("abc", 3),
+        ("\u0301a", 2),  # a mark with nothing before it stands alone
+        ("e\u0301\u0327x", 2),
+        ("\U0001f44d\U0001f3fd!", 2),  # a skin tone
+        ("\u2764\ufe0f", 1),
+        ("\U0001f468\u200d\U0001f469\u200d\U0001f467", 1),
+        ("a\u200db", 2),  # a joiner joins only a symbol to what is before it
+        ("\U0001f1ec\U0001f1e7\U0001f1eb\U0001f1f7\U0001f1e9", 3),  # two flags and a half
+        ("\r\n\n\r", 3),
+    ],
+)
+def test_text_elements_are_what_a_reader_sees_as_one_character(text, expected):
+    counted = text_elements(text)
+    assert counted[-1] == expected and len(counted) == len(text) + 1
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+def test_the_document_limit_is_counted_in_text_elements(client):
+    for count, refused in ((5_100, 0), (5_121, 1)):
+        results = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body("e\u0301" * count)).json()["results"]
+        assert len(results["errors"]) == refused
 
 
 @pytest.mark.contract("LANG-PII-ANALYZE")
@@ -405,12 +430,12 @@ def test_redaction_is_unaffected_by_the_index_type(client, index_type):
 
 
 @pytest.mark.contract("LANG-PII-VALIDATION")
-@pytest.mark.parametrize("value", ["Grapheme", "utf16codeunit", "", 8, None, ["UnicodeCodePoint"]])
+@pytest.mark.parametrize("value", ["TextElement_v8", "Grapheme", "utf16codeunit", "", 8, None, ["UnicodeCodePoint"]])
 def test_unsupported_string_index_types_are_refused(client, value):
     response = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body("hi", stringIndexType=value))
     assert response.status_code == 400
     assert response.json()["error"]["innererror"]["code"] == "InvalidParameterValue"
-    assert "stringIndexType" in response.json()["error"]["message"]
+    assert "stringIndexType" in response.json()["error"]["innererror"]["message"]
 
 
 @pytest.mark.contract("LANG-PII-CATEGORIES")
@@ -456,7 +481,7 @@ def test_exclusion_applies_to_every_policy_and_to_the_no_mask_answer(client):
 
 
 @pytest.mark.contract("LANG-PII-VALIDATION")
-@pytest.mark.parametrize("value", ["Email", [1], ["Unicorn"], {"Email": 1}])
+@pytest.mark.parametrize("value", ["Email", [1], {"Email": 1}])
 def test_bad_exclude_pii_categories_are_refused(client, value):
     response = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body("hi", excludePiiCategories=value))
     assert response.status_code == 400

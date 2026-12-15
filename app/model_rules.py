@@ -6,8 +6,9 @@ efforts, and so on. A deployment is a reasoning model when its ``model`` is
 listed here; any other deployment has no rules and takes every parameter its
 wire format does, an effort included.
 
-The one entry was read from a live deployment's refusals of 11 December 2026
-(docs/LIVE-COMPARISON-2026-12-11.md), and the messages are the ones it sent.
+The entries were read from live deployments' refusals of 11 and 15 December
+2026 (docs/LIVE-COMPARISON-2026-12-11.md, tests/fixtures/live_surfaces.json),
+and the messages are the ones they sent.
 The Model Inference routes were not recorded and are not checked.
 
 A reasoning model also has a default effort, used when a request names none.
@@ -39,8 +40,11 @@ class ReasoningModel:
     # The effort of a request that names none.
     default_effort: str
     # What a Responses reply reports for a sampling setting the request left out.
-    temperature: float
-    top_p: float
+    temperature: float = 1.0
+    top_p: float = 0.98
+    # Whether chat completions takes a temperature other than 1, and function tools while reasoning.
+    chat_temperature: bool = False
+    chat_tools_reason: bool = False
 
 
 REASONING_MODELS: dict[str, ReasoningModel] = {
@@ -50,8 +54,16 @@ REASONING_MODELS: dict[str, ReasoningModel] = {
         chat_efforts=("none", "low", "medium", "high", "xhigh"),
         auto_summary="detailed",
         default_effort="medium",
-        temperature=1.0,
-        top_p=0.98,
+    ),
+    "gpt-5.6-luna": ReasoningModel(
+        version="2026-07-09",
+        responses_efforts=("none", "low", "medium", "high", "xhigh", "max"),
+        chat_efforts=("none", "low", "medium", "high", "xhigh"),
+        # Not recorded for this model: gpt-6.1-terra's.
+        auto_summary="detailed",
+        default_effort="medium",
+        chat_temperature=True,
+        chat_tools_reason=True,
     ),
 }
 
@@ -102,26 +114,44 @@ def _refused_effort(effort: Any, supported: tuple[str, ...]) -> bool:
     return isinstance(effort, str) and effort in engine.REASONING_TOKENS and effort not in supported
 
 
-def refuse_responses(deployment: Deployment, body: dict[str, Any]) -> JSONResponse | None:
+UNFINISHED = (
+    "Could not finish the message because max_tokens or model output limit was reached. "
+    "Please try again with higher max_tokens."
+)
+# The largest chat budgets live refused instead of cutting the answer short: 8 and 12 were
+# answered for a format and a call. Plain text was tried only at 1 and 16.
+UNFINISHED_PLAIN, UNFINISHED_FORMAT, UNFINISHED_CALL = 1, 4, 8
+
+
+def budget_too_small(deployment: Deployment, budget: int | None, *, tool_call: bool, formatted: str | None) -> bool:
+    """Whether a reasoning model's chat budget cannot start the answer; ``formatted`` is the response format's type."""
+    if budget is None or reasoning_model(deployment) is None:
+        return False
+    if tool_call:
+        return budget <= UNFINISHED_CALL
+    return budget <= (UNFINISHED_FORMAT if formatted == "json_schema" else UNFINISHED_PLAIN)
+
+
+def refuse_responses(deployment: Deployment, body: dict[str, Any], *, project: bool = False) -> JSONResponse | None:
     """The refusal a reasoning model gives a Responses body, before the body is otherwise checked."""
     rules = reasoning_model(deployment)
     if rules is None:
         return None
-    if "max_tokens" in body:
-        return errors.openai_error(
-            400, "Unknown parameter: 'max_tokens'.", param="max_tokens", code="unknown_parameter"
-        )
     if body.get("temperature") is not None:
-        return errors.openai_error(
-            400, "Unsupported parameter: 'temperature' is not supported with this model.", param="temperature"
+        return errors.surface_error(
+            400,
+            "Unsupported parameter: 'temperature' is not supported with this model.",
+            project=project,
+            param="temperature",
         )
     reasoning = body.get("reasoning")
     effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
     if _refused_effort(effort, rules.responses_efforts):
-        return errors.openai_error(
+        return errors.surface_error(
             400,
             f"Unsupported value: '{effort}' is not supported with the '{served_model(deployment)}' model. "
             f"Supported values are: {_listed(rules.responses_efforts)}.",
+            project=project,
             param="reasoning.effort",
             code="unsupported_value",
         )
@@ -142,7 +172,7 @@ def refuse_chat(deployment: Deployment, body: dict[str, Any], *, tools: bool) ->
             code="unsupported_parameter",
         )
     temperature = body.get("temperature")
-    if temperature is not None and temperature != 1:
+    if temperature is not None and temperature != 1 and not rules.chat_temperature:
         return errors.openai_error(
             400,
             f"Unsupported value: 'temperature' does not support {json.dumps(temperature)} with this model. "
@@ -161,7 +191,7 @@ def refuse_chat(deployment: Deployment, body: dict[str, Any], *, tools: bool) ->
             param="reasoning_effort",
             code="unsupported_value",
         )
-    if tools and effort in rules.chat_efforts and effort != "none":
+    if tools and not rules.chat_tools_reason and effort in rules.chat_efforts and effort != "none":
         return errors.openai_error(
             400,
             f"Function tools with reasoning_effort are not supported for {deployment.model} in "

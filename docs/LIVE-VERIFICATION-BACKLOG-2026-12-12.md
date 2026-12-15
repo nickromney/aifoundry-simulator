@@ -1,7 +1,8 @@
 # Live verification backlog, 12 December 2026
 
 The fixes for the [12 December review](FOUNDRY-REVIEW-2026-12-12.md) were made
-with no access to a live Foundry resource. Each choice below follows recorded
+with no access to a live Foundry resource. Sections 3 to 7 were recorded on 15
+December. Sections 1 and 2 are still to do: they change a live deployment. Each choice below follows recorded
 evidence where it exists, and Microsoft's documentation or the OpenAI SDK
 where it does not. This page batches what a single approved capture session
 should record to confirm or correct them. Follow [LIVE-CAPTURE.md](LIVE-CAPTURE.md)
@@ -36,84 +37,115 @@ item matching the completion and resend at 0 s, 30 s, 2 min and 5 min.
 
 ## 3. Structured output and schema validation (C4, F6)
 
-Send each to chat `response_format`, Responses `text.format`, a chat function
-tool and a Responses function tool, on the account and the project endpoint.
+**Recorded on 15 December 2026** from `gpt-6.1-terra`, with 102 requests from
+`scripts/live_schema_probes.py`. The replies are in
+`tests/fixtures/live_schema.json`, `tests/test_live_schema_replies.py` holds the
+simulator to them, and the simulator was corrected where it differed.
 
-| Question | Simulator now |
+| Question | Live | Simulator before |
+| --- | --- | --- |
+| **Priority.** Are `pattern`, `format`, `minimum`, `minItems` refused under strict? | No: accepted on all four surfaces, on the account and the project | Refused |
+| Other keywords in Microsoft's unsupported table | `minLength`, `maxLength`, `maximum`, `multipleOf`, `maxItems`, `patternProperties` accepted; the rest refused as `'allOf' is not permitted.` | All refused |
+| An unknown `format` | 400 `'no-such-format' is not a valid format.` | Refused as a keyword |
+| Missing `additionalProperties: false`, or a property not in `required` | 400, in the simulator's wording | Same, but see the code below |
+| Error code on chat `response_format` | `null`; on Responses `invalid_json_schema` | `invalid_json_schema` on both |
+| Root `anyOf` or a non-object root | 400 `schema must be a JSON Schema of 'type: "object"', got 'type: "None"'.` | Own wording |
+| Level limit | 6 accepted, 11 refused: `11 levels of nesting exceeds limit of 10.` Arrays add no level | 5 |
+| Property limit | 101 accepted, in one object or split with `$defs` | 100 |
+| `required: [{}]` when not strict | 400 `{} is not of type 'string'.` | Own wording |
+| A `$ref` that resolves to nothing, or loops, when not strict | Accepted | 400 |
+| Non-boolean `strict` | 400 `invalid_type` | 400, code `null` |
+| Strict tool with `parallel_tool_calls: true` | Accepted | Same |
+| Does Responses default a tool's `strict` to true? | On the account, yes: it closes the schema, requires every property and reports `true`. On the project, no (recorded 11 December) | No |
+| Strict `text.format` missing `additionalProperties: false` on the project | Accepted: the project closes it. A tool is still refused | 400 |
+| Budget of 16 on a strict format or forced strict call | Cut mid-JSON. Chat `length`; Responses `incomplete`, and the item too | Answered in full |
+| Reasoning that uses the whole budget | Chat: empty content, 64 of 64 tokens. Responses: only a reasoning item, 62 of 64 | Same shape |
+| Budget of 1 | Responses: 400 `integer_below_min_value`, minimum 16. Chat: 400 `Could not finish the message because max_tokens...` | Answered |
+
+No reply reported more completion tokens than its cap.
+
+A second set of probes the same day settled most of what that left:
+
+| Question | Live |
 | --- | --- |
-| Status, code, param and message for a strict schema missing `additionalProperties: false` | 400 `invalid_json_schema` / `invalid_function_parameters`, message `Invalid schema for <subject>: In context=(...), ...` |
-| Same for a property not in `required`, root `anyOf`, non-object root | as above, naming the rule |
-| **Priority.** Are `pattern`, `format`, `minimum`, `minItems` refused under strict? | Refused (Microsoft's table); current OpenAI accepts some of these. Pydantic models with `datetime`, `UUID` or `Field(ge=...)` sent through the SDK's `.parse()` hit this, so if live accepts them, drop them from `app/tools.py:STRICT_UNSUPPORTED` |
-| How are the 5-level and 100-property limits counted (arrays, `$defs`)? | Arrays add no level, each `$defs` entry starts at 1, definitions count toward 100 |
-| Is a malformed nested shape (e.g. `required: [{}]`) refused when not strict? | 400 in every mode |
-| A local `$ref` that resolves to nothing, or loops, when not strict | 400 |
-| Non-boolean `strict` | 400 |
-| Strict tool with `parallel_tool_calls: true` | Accepted |
-| Does Responses default a tool's `strict` to true? | No: absent means legacy (matches recorded `strict: false`) |
+| Smallest chat budget | Refused at 1 for text, 2 and 4 for a format, 2 to 8 for a call. Answered at 8 and 12 for a format, 12 for a call |
+| A `$defs` entry's levels | 10 levels accepted, inline or in `$defs` |
+| A tool that leaves `strict` out and cannot be made strict | Answered |
+| `not` beside a `type` | 400 `Unsupported keywords ('not',).` |
+| A cut stream, and a GET of a cut response | Recorded; both `incomplete` |
 
-### Completion budgets (F6 part 2, not implemented)
-
-Needed before the simulator can signal incomplete structured output:
-
-- Strict `json_schema` with `max_completion_tokens` / `max_output_tokens` of 1, 16
-  and just under the full answer, on a plain and a reasoning model. Record
-  `finish_reason`, or `status` with `incomplete_details.reason`, the partial
-  content and `usage` including `reasoning_tokens`.
-- The same budgets with a forced strict function call, non-streamed and
-  streamed. Record the raw SSE to the terminal event: whether argument deltas
-  stop mid-JSON, whether `response.function_call_arguments.done` or
-  `response.output_item.done` arrives, and final item and response status.
-- A GET of a stored response that the budget cut off.
-- Whether reported completion tokens ever exceed the cap, and how a request is
-  charged when reasoning uses the whole budget.
+Still open: the property limit, and chat budgets of 2 to 15 for text, 5 to 7 for
+a format and 9 to 11 for a call.
 
 ## 4. Responses state and paging (F4, F5)
 
-Create a response with 45 input items.
+**Recorded on 15 December 2026.** The replies for sections 4 to 7 are in
+`tests/fixtures/live_surfaces.json`, and `tests/test_live_surface_replies.py`
+holds the simulator to them.
 
-| Question | Simulator now | Test |
+| Question | Live | Simulator before |
 | --- | --- | --- |
-| Default order of `GET /responses/{id}/input_items` | `desc` (OpenAI SDK docstring) | `tests/test_paging.py` |
-| Default page size | 20 | same |
-| Is `before` accepted? | Yes | same |
-| `before` and `after` together | The page between them, filled from the `after` side; empty if reversed | same |
-| Unknown cursor, malformed `limit` | 400, `param` names the cursor or `limit` | same |
-| Project endpoint: empty or wrong-typed `input`, unsupported parameter, chat or embeddings under the project prefix, conversation errors | Account endpoint's errors; only missing input, unknown previous ID and unknown deployment are mapped | `tests/test_live_replies.py` |
-| Account endpoint wording for missing `input` and unknown `previous_response_id` | Simulator's own | — |
-| Project stream `tool_choice` when tools are declared but not required | `"auto"` (project streams without tools recorded `null`) | named exclusion |
-| Effort `max` on a non-trivial prompt with a small output budget | Reasoning spends the budget, response incomplete | partial compare |
+| Default order and page size of `input_items` | `desc`, 20 | Same |
+| `before` | Ignored, an unknown one included | Honoured |
+| Unknown `after` | 404 `No item found with id '…'` | 400 |
+| `limit` | 0 gives an empty page with `has_more: true`; 101 and text are 400 | 0 refused |
+| Empty `input`, or `[]` | 400 `One of "input" or "previous_response_id" or 'prompt' or 'conversation' must be provided.` | Own wording |
+| Unknown response or conversation | `Response with id '…' not found.`; 404, but 400 for a conversation through a project | Own wording |
+| Unknown field | 400 `unknown_parameter` | `parameter_not_supported` |
+| Errors through a project | Mostly the account's with a `request_id`; `invalid_payload` for effort `max`, a wrong-typed `input` and a malformed previous id | Three mapped |
+| Project stream `tool_choice` with tools declared | `null` | `"auto"` |
+| Embeddings through a project | 404: no such route | Answered |
+| Effort `max` with a small budget | Spends it; `incomplete` | Same |
+
+Not recorded: errors on listing a conversation's items, and a negative `limit`.
 
 ## 5. Embeddings (F3)
 
-| Question | Simulator now | Test |
+**Recorded on 15 December 2026.**
+
+| Question | Live | Simulator before |
 | --- | --- | --- |
-| Error for `input: ""` and `["a", ""]` | 400, code null, `param` `input` / `input[1]`, OpenAI-style message | `tests/test_embeddings_api.py` |
-| Error for 2,049 inputs | 400, `param` `input`, message names 2048 | same |
-| Same refusals on `/openai/deployments/{d}/embeddings` | Refused there too | same |
-| Model Inference `/models/embeddings` | Unchanged, accepts both | same |
-| Per-input token limits | Not modelled | — |
-| Model Inference with a non-string `model` | 422 `invalid_parameter` | `tests/test_wire_types.py` |
-| Embeddings 429 shape | Not recorded | — |
+| `input: ""` | 200 with a vector, 0 tokens, on v1 and deployment routes. `/models` answers 400 | 400 |
+| `[]` and `["a", ""]` | 400 `Invalid 'input': input cannot be an empty array.` and `Invalid 'input[1]': input cannot be an empty string.`, `param` null, on all three routes | Own wording; accepted on `/models` |
+| Model Inference with a non-string `model` | 404 `DeploymentNotFound` | 422 |
+| 429 shape | `RateLimitReached`. It also names the region and tier | Own wording |
+
+Not recorded: the error for 2,049 inputs (the probe met the rate limit first) and
+per-input token limits.
 
 ## 6. Language PII (F7)
 
-Send "😀 a@example.com", a combining sequence ("é"), a ZWJ emoji and a
-flag before an email, once per `stringIndexType`.
+**Recorded on 15 December 2026** with an emoji, a combining sequence, a joined
+emoji and a flag before an email address.
 
-| Question | Simulator now |
-| --- | --- |
-| `TextElement_v8` offsets for combining marks, ZWJ and flags | Counted as code points: a known difference |
-| `Utf16CodeUnit` and `UnicodeCodePoint` accepted on `/language/:analyze-text` | Yes |
-| Invalid `stringIndexType` | 400 `InvalidParameterValue` |
-| Unknown name in `excludePiiCategories` | 400 (Azure may ignore it) |
+| Question | Live | Simulator before |
+| --- | --- | --- |
+| Name of the default `stringIndexType` | `TextElements_v8`. The singular is refused | `TextElement_v8` |
+| Its offsets | Each of the four counts as one | Code points |
+| `Utf16CodeUnit`, `UnicodeCodePoint` | Accepted | Same |
+| Any other value | 400 `InvalidParameterValue` | Same code, own wording |
+| Unknown name in `piiCategories` or `excludePiiCategories` | Ignored | 400 |
+
+Not recorded: the errors for a missing or unknown `api-version`.
 
 ## 7. Identity, headers and versions (F1, F2)
 
-| Question | Simulator now |
-| --- | --- |
-| `x-ms-error-code` on a role refusal | Not sent (matches both no-role captures) |
-| `x-ms-error-code` on an invalid or expired token | Sent: confirm |
-| `system_fingerprint` on chat | `fp_aifoundry_simulator` for the APIM pairing contract; live sent null (strict xfail) |
-| Unsupported `api-version` on deployment chat and Content Safety | Presence checked only, so 200 |
-| `x-ms-served-model` and model rules on models other than the recorded one | Follow `app/model_rules.py` |
-| `usage` against the simulator's estimate (floor(chars / 4) + 8 on chat) over multiple turns | Estimated |
+**Recorded on 15 December 2026**, the second model being `gpt-5.6-luna`.
+
+| Question | Live | Simulator before |
+| --- | --- | --- |
+| Token for the wrong audience | 401 `{"statusCode": 401, "message": ...}`, no `x-ms-error-code` | `{"error": ...}` with the header |
+| Opaque token | 401, the body sent for a bad key | Same body, with the header |
+| `api-version` absent or `1999-01-01` on deployment chat and Content Safety | 404 `Resource not found` | 400 when absent, 200 when old |
+| `gpt-5.6-luna` | Chat takes a `temperature`, and tools with an effort. Otherwise refuses as `gpt-6.1-terra` does | No rules |
+| What a chat request is charged | The model's count of the prompt: 9, 18 and 40 for one, two and four turns, 108 to 118 more with one tool | A quarter of the characters and 8 |
+
+Still open:
+
+- `system_fingerprint` on chat: live sends null, the simulator a string that the
+  APIM pairing contract depends on (strict xfail).
+- The oldest version each route takes. The simulator uses the first documented
+  one; only an absent version and `1999-01-01` were tried.
+- The `/models` route's version errors.
+- `usage.prompt_tokens` is still estimated from characters alone, so it is lower
+  than live's for several messages, tools or a schema.

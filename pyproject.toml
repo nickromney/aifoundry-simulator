@@ -15,6 +15,10 @@ dependencies = [
 dev = [
     # Starlette's TestClient, the smoke scripts and the tests are built on it; the app is not.
     "httpx>=0.28.1",
+    # tests/test_fuzz.py: random requests, shrunk to the smallest that fails.
+    "hypothesis>=6.140.0",
+    # tests/test_schema_oracle.py: a second opinion on whether a generated answer fits its schema.
+    "jsonschema[format-nongpl]>=4.25.0",
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
     "coverage[toml]>=7.6.0",
@@ -101,4 +105,7 @@ pytest_add_cli_args = [
     # Sends thousands of wrong-typed bodies, checking only each route's refusal
     # codes: minutes of run time on every mutant its requests reach.
     "--ignore=tests/test_wire_types.py",
+    # Hundreds of random cases each, likewise on every mutant.
+    "--ignore=tests/test_fuzz.py",
+    "--ignore=tests/test_schema_oracle.py",
 ]

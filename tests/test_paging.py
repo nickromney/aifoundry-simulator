@@ -1,7 +1,7 @@
 """Query limits and cursors on the list routes, over HTTP.
 
 Conversation items and a response's input items page the same way (default
-20, 1 to 100, ``order``, cursors); the request log's limit runs to the log's
+20, 0 to 100, ``order``, ``after``); the request log's limit runs to the log's
 capacity and answers in the management envelope. A malformed limit is a
 named client error on every one of them, never a 500.
 """
@@ -17,7 +17,7 @@ V1 = "/openai/v1"
 REQUESTS = "/foundry/management/requests"
 # Malformed limits: blank, a superscript digit (str.isdigit says yes, int says no),
 # more digits than int() will read, signed, fractional, spaced and out of range.
-MALFORMED = ("", "²", "1" * 5000, "0" * 4999 + "1001", "-1", "+5", "1.5", " 5", "ten", "0", "00")
+MALFORMED = ("", "²", "1" * 5000, "0" * 4999 + "1001", "-1", "+5", "1.5", " 5", "ten")
 
 
 @pytest.mark.parametrize(
@@ -44,16 +44,29 @@ def test_parse_limit_reads_bounded_ascii_decimals(raw, maximum, expected):
     assert parse_limit(raw, maximum) == expected
 
 
-def _limit_refused(response):
-    assert response.status_code == 400, response.text
+def _limit_refused(response, sent):
+    if sent.isascii() and sent.lstrip("-").isdecimal():
+        code, bound, number = (
+            "integer_above_max_value",
+            "above maximum value. Expected a value <= 100",
+            sent.lstrip("0"),
+        )
+        if sent.startswith("-"):
+            code, bound, number = "integer_below_min_value", "below minimum value. Expected a value >= 0", sent
+        message = f"Invalid 'limit': integer {bound}, but got {number} instead."
+    else:
+        code = "invalid_type"
+        message = (
+            "Invalid type for 'limit': expected an integer, but got a string value that could not be converted "
+            "into an integer."
+        )
+    assert response.status_code == 400, response.text[:200]
     assert response.json() == {
-        "error": {
-            "message": "'limit' must be between 1 and 100.",
-            "type": "invalid_request_error",
-            "param": "limit",
-            "code": None,
-        }
+        "error": {"message": message, "type": "invalid_request_error", "param": "limit", "code": code}
     }
+
+
+NO_ROOM = {"object": "list", "data": [], "has_more": True, "first_id": None, "last_id": None}
 
 
 def _conversation(client, count):
@@ -80,13 +93,15 @@ def test_conversation_item_limits_are_bounded_decimals(client):
     conversation_id = _conversation(client, 3)
     path = f"{V1}/conversations/{conversation_id}/items"
     for bad in MALFORMED + ("101",):
-        _limit_refused(client.get(path, params={"limit": bad}, headers=API_HEADERS))
+        _limit_refused(client.get(path, params={"limit": bad}, headers=API_HEADERS), bad)
     assert len(client.get(path, params={"limit": "100"}, headers=API_HEADERS).json()["data"]) == 3
+    for none in ("0", "000", "-0"):
+        assert client.get(path, params={"limit": none}, headers=API_HEADERS).json() == NO_ROOM
     assert _texts(client.get(path, params={"limit": "002"}, headers=API_HEADERS).json()) == ["item 2", "item 1"]
     # A missing conversation outranks a malformed query, and the order is checked before the limit.
     for query in ({"limit": "²"}, {"order": "sideways"}, {"after": "msg_absent"}):
         missing = client.get(f"{V1}/conversations/conv_absent/items", params=query, headers=API_HEADERS)
-        assert missing.status_code == 404 and missing.json()["error"]["code"] == "conversation_not_found"
+        assert missing.status_code == 404 and missing.json()["error"]["message"].startswith("Conversation with id")
     both = client.get(path, params={"order": "sideways", "limit": "²"}, headers=API_HEADERS)
     assert both.status_code == 400 and both.json()["error"]["param"] == "order"
     cursor = client.get(path, params={"limit": "²", "after": "msg_absent"}, headers=API_HEADERS)
@@ -123,8 +138,8 @@ def test_conversation_items_page_without_gaps_or_repeats(client):
     assert client.get(f"{path}/{item_id}", headers=API_HEADERS).json() == last["data"][10]
     client.delete(f"{path}/{item_id}", headers=API_HEADERS)
     gone = client.get(path, params={"after": item_id}, headers=API_HEADERS)
-    assert gone.status_code == 400 and gone.json()["error"] == {
-        "message": f"No item with id '{item_id}' in this conversation.",
+    assert gone.status_code == 404 and gone.json()["error"] == {
+        "message": f"No item found with id '{item_id}'",
         "type": "invalid_request_error",
         "param": "after",
         "code": None,
@@ -132,7 +147,7 @@ def test_conversation_items_page_without_gaps_or_repeats(client):
     missing = client.get(f"{path}/{item_id}", headers=API_HEADERS)
     assert missing.status_code == 404 and missing.json()["error"]["code"] == "item_not_found"
     absent = client.get(f"{V1}/conversations/conv_absent/items/{item_id}", headers=API_HEADERS)
-    assert absent.status_code == 404 and absent.json()["error"]["code"] == "conversation_not_found"
+    assert absent.status_code == 404 and absent.json()["error"]["message"].startswith("Conversation with id")
 
 
 def _response_with_inputs(client, count):
@@ -171,13 +186,13 @@ def test_response_input_items_page_like_the_documented_list(client):
     every = client.get(path, params={"order": "asc", "limit": "100"}, headers=API_HEADERS).json()
     ids = [item["id"] for item in every["data"]]
     assert len(set(ids)) == 21 and every["has_more"] is False
-    before = client.get(path, params={"order": "asc", "limit": "2", "before": ids[5]}, headers=API_HEADERS).json()
-    assert (_texts(before), before["has_more"]) == (["input 3", "input 4"], True)
-    edge = client.get(path, params={"order": "asc", "before": ids[0]}, headers=API_HEADERS).json()
-    assert edge == {"object": "list", "data": [], "has_more": False, "first_id": None, "last_id": None}
     assert client.get(path, params={"order": "desc", "after": ids[0]}, headers=API_HEADERS).json()["data"] == []
-    between = client.get(path, params={"order": "asc", "after": ids[1], "before": ids[4]}, headers=API_HEADERS)
-    assert _texts(between.json()) == ["input 2", "input 3"]
+    # Live took ``before`` and paged as though it were not there, whatever it named and beside ``after`` too.
+    for before in (ids[0], ids[5], "msg_absent"):
+        for rest in ({}, {"after": ids[1]}):
+            params = {"order": "asc", "limit": "2", **rest}
+            plain = client.get(path, params=params, headers=API_HEADERS).json()
+            assert client.get(path, params={**params, "before": before}, headers=API_HEADERS).json() == plain
 
 
 @pytest.mark.contract("V1-RESPONSES-LIFECYCLE")
@@ -185,34 +200,33 @@ def test_response_input_items_refuse_a_bad_query_after_the_missing_response(clie
     response_id = _response_with_inputs(client, 2)
     path = f"{V1}/responses/{response_id}/input_items"
     for bad in MALFORMED + ("101",):
-        _limit_refused(client.get(path, params={"limit": bad}, headers=API_HEADERS))
+        _limit_refused(client.get(path, params={"limit": bad}, headers=API_HEADERS), bad)
     assert len(client.get(path, params={"limit": "100"}, headers=API_HEADERS).json()["data"]) == 2
     order = client.get(path, params={"order": "newest"}, headers=API_HEADERS)
     assert order.status_code == 400 and order.json()["error"] == {
-        "message": "'order' must be 'asc' or 'desc'.",
+        "message": "Invalid value: 'newest'. Supported values are: 'asc' and 'desc'.",
         "type": "invalid_request_error",
         "param": "order",
+        "code": "invalid_value",
+    }
+    unknown = client.get(path, params={"after": "msg_absent"}, headers=API_HEADERS)
+    assert unknown.status_code == 404 and unknown.json()["error"] == {
+        "message": "No item found with id 'msg_absent'",
+        "type": "invalid_request_error",
+        "param": "after",
         "code": None,
     }
-    for cursor in ("after", "before"):
-        unknown = client.get(path, params={cursor: "msg_absent"}, headers=API_HEADERS)
-        assert unknown.status_code == 400 and unknown.json()["error"] == {
-            "message": "No item with id 'msg_absent' in this response's input items.",
-            "type": "invalid_request_error",
-            "param": cursor,
-            "code": None,
-        }
     for query in ({}, {"limit": "²"}, {"order": "newest"}, {"after": "msg_absent"}):
         missing = client.get(f"{V1}/responses/resp_absent/input_items", params=query, headers=API_HEADERS)
         assert missing.status_code == 404, query
-        assert missing.json()["error"]["code"] == "response_not_found"
+        assert missing.json()["error"]["message"] == "Response with id 'resp_absent' not found."
     client.delete(f"{V1}/responses/{response_id}", headers=API_HEADERS)
     assert client.get(path, headers=API_HEADERS).status_code == 404
 
 
 @pytest.mark.contract("MGMT-REQUEST-LOG")
 def test_request_log_limits_are_bounded_decimals(client):
-    for bad in MALFORMED + ("1001",):
+    for bad in MALFORMED + ("0", "00", "1001"):
         refused = client.get(REQUESTS, params={"limit": bad}, headers=ADMIN_HEADERS)
         assert refused.status_code == 422, bad[-8:]
         assert refused.json()["error"] == {

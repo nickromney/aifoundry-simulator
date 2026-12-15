@@ -152,9 +152,15 @@ REFUSALS: dict[tuple[str, str], set[tuple[int, str | None]]] = {
     ("POST", "/openai/deployments/{deployment_name}/embeddings"): {(400, None), (400, "parameter_not_supported")},
     ("POST", "/openai/v1/chat/completions"): {(400, None), (400, "parameter_not_supported")},
     ("POST", "/openai/v1/embeddings"): {(400, None), (400, "parameter_not_supported")},
-    ("POST", "/openai/v1/responses"): {(400, None), (400, "parameter_not_supported")},
+    ("POST", "/openai/v1/responses"): {
+        (400, None),
+        (400, "parameter_not_supported"),
+        (400, "unknown_parameter"),
+        (400, "invalid_type"),
+        (400, "missing_required_parameter"),
+    },
     # Nothing is stored under the id, so the body is never read.
-    ("POST", "/openai/v1/responses/{response_id}/cancel"): {(404, "response_not_found")},
+    ("POST", "/openai/v1/responses/{response_id}/cancel"): {(404, None)},
     ("POST", "/openai/v1/conversations"): {(400, None), (400, "parameter_not_supported")},
     ("POST", "/openai/v1/conversations/{conversation_id}"): {(400, None)},
     ("POST", "/openai/v1/conversations/{conversation_id}/items"): {(400, None), (400, "parameter_not_supported")},
@@ -163,8 +169,14 @@ REFUSALS: dict[tuple[str, str], set[tuple[int, str | None]]] = {
         (422, "parameter_not_supported"),
         (422, "invalid_parameter"),
         (422, "missing_required_parameter"),
+        (404, "DeploymentNotFound"),
     },
-    ("POST", "/models/embeddings"): {(422, "parameter_not_supported"), (422, "invalid_parameter")},
+    ("POST", "/models/embeddings"): {
+        (422, "parameter_not_supported"),
+        (422, "invalid_parameter"),
+        (404, "DeploymentNotFound"),
+        (400, None),
+    },
     ("POST", "/contentsafety/text:analyze"): {(400, "InvalidRequestBody")},
     ("POST", "/contentsafety/text:shieldPrompt"): {(400, "InvalidRequestBody")},
     ("PATCH", "/contentsafety/text/blocklists/{name}"): {(400, "InvalidRequestBody")},
@@ -356,10 +368,10 @@ def test_a_model_inference_model_that_is_not_a_string_is_refused(client):
     chat = client.post(
         "/models/chat/completions?api-version=2025-04-01", headers=API_HEADERS, json={**CHAT, "model": True}
     )
-    assert (chat.status_code, _error_code(chat)) == (422, "invalid_parameter")
+    assert (chat.status_code, _error_code(chat)) == (404, "DeploymentNotFound")
     body = {"input": "hello", "model": True}
     response = client.post("/models/embeddings?api-version=2025-04-01", headers=API_HEADERS, json=body)
-    assert (response.status_code, _error_code(response)) == (422, "invalid_parameter")
+    assert (response.status_code, _error_code(response)) == (404, "DeploymentNotFound")
     # An empty name is still read as no model, as before: the one embeddings deployment answers.
     blank = client.post(
         "/models/embeddings?api-version=2025-04-01", headers=API_HEADERS, json={"input": "hello", "model": ""}

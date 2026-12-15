@@ -7,6 +7,7 @@ handle the same failure bodies they would see in Azure.
 
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Any
 
@@ -42,6 +43,24 @@ def missing_api_version() -> JSONResponse:
         "MissingApiVersionParameter",
         "The api-version query parameter (?api-version=) is required for all requests.",
     )
+
+
+def unserved_api_version() -> JSONResponse:
+    """The 404 deployment routes and Content Safety gave an absent or unknown api-version on 15 December 2026."""
+    return JSONResponse(status_code=404, content={"error": {"code": "404", "message": "Resource not found"}})
+
+
+_DATED_VERSION = re.compile(r"(\d{4}-\d{2}-\d{2})(-preview)?")
+
+
+def api_version_unserved(version: str | None, earliest: str) -> bool:
+    """Whether ``version`` is absent, not a date, or older than the surface's first.
+
+    Azure keeps a list of versions per surface. The simulator does not copy
+    it, so a later date that was never released is taken.
+    """
+    dated = _DATED_VERSION.fullmatch(version or "")
+    return dated is None or dated.group(1) < earliest
 
 
 def deployment_not_found(deployment: str) -> JSONResponse:
@@ -85,20 +104,14 @@ def from_project(request: Request) -> bool:
     return bool(getattr(request.state, PROJECT_ROUTE, False))
 
 
-def project_missing_parameter(param: str) -> JSONResponse:
-    """The project's 400 for a Responses body without ``input``: a code, and a request id in the error."""
-    return JSONResponse(
-        status_code=400,
-        content={
-            "error": {
-                "message": f"Missing required parameter: '{param}'.",
-                "type": "invalid_request_error",
-                "param": param,
-                "code": "missing_required_parameter",
-                "request_id": uuid.uuid4().hex,
-            }
-        },
-    )
+def surface_error(
+    status_code: int, message: str, *, project: bool, param: str | None = None, code: str | None = None
+) -> JSONResponse:
+    """A Responses refusal both endpoints word alike; the project's carries a request id in the error."""
+    if not project:
+        return openai_error(status_code, message, param=param, code=code)
+    error = {"message": message, "type": "invalid_request_error", "param": param, "code": code}
+    return JSONResponse(status_code=status_code, content={"error": {**error, "request_id": uuid.uuid4().hex}})
 
 
 def project_invalid_payload(message: str, param: str) -> JSONResponse:
@@ -122,30 +135,48 @@ def project_invalid_payload(message: str, param: str) -> JSONResponse:
     )
 
 
-def project_deployment_not_found() -> JSONResponse:
-    """The project's Responses 404: the account's code and message, with a null param and a request id."""
+def project_malformed_conversation(conversation_id: str) -> JSONResponse:
+    """The project's 400 for a conversation id it cannot read."""
+    request_id = uuid.uuid4().hex
     return JSONResponse(
-        status_code=404,
+        status_code=400,
+        media_type="application/json; charset=utf-8",
         content={
             "error": {
-                "message": V1_DEPLOYMENT_NOT_FOUND,
+                "code": "bad_request",
+                "message": (
+                    f"Invalid conversation id '{conversation_id}', Malformed identifier. [Request ID: {request_id}]"
+                ),
                 "type": "invalid_request_error",
-                "param": None,
-                "code": "DeploymentNotFound",
-                "request_id": uuid.uuid4().hex,
+                "details": [],
+                "additionalInfo": {"request_id": request_id},
             }
         },
     )
 
 
-def unauthorized() -> JSONResponse:
-    # The wording a live /openai/v1 route returned on 11 December 2026 for a request with no credential.
-    return azure_resource_error(
-        401,
-        "401",
-        "Access denied due to invalid subscription key or wrong API endpoint. Make sure to provide a "
-        "valid key for an active subscription and use a correct regional API endpoint for your resource.",
+def project_route_not_found() -> JSONResponse:
+    """What a project endpoint answers on a route it does not have: embeddings, on 15 December 2026."""
+    return JSONResponse(
+        status_code=404,
+        media_type="application/problem+json; charset=utf-8",
+        content={
+            "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+            "title": "Not Found",
+            "status": 404,
+            "traceId": f"00-{uuid.uuid4().hex}-{uuid.uuid4().hex[:16]}-00",
+        },
     )
+
+
+def unauthorized() -> JSONResponse:
+    # What a live /openai/v1 route returned for no credential (11 December 2026) and for a token that is
+    # not a JWT (15 December). Neither sent x-ms-error-code.
+    message = (
+        "Access denied due to invalid subscription key or wrong API endpoint. Make sure to provide a "
+        "valid key for an active subscription and use a correct regional API endpoint for your resource."
+    )
+    return JSONResponse(status_code=401, content={"error": {"code": "401", "message": message}})
 
 
 def responses_content_filter_error(content_filter_result: dict[str, Any]) -> JSONResponse:
@@ -188,7 +219,8 @@ def auth_failure(failure: Any) -> JSONResponse:
     if failure.kind == "role":
         # Live role refusals (tests/fixtures/live_v1.json, no-role captures) sent no x-ms-error-code.
         return JSONResponse(status_code=401, content={"error": {"code": failure.code, "message": failure.message}})
-    return azure_resource_error(401, failure.code, failure.message)
+    # A live Responses route answered a malformed token this way on 15 December 2026, with no x-ms-error-code.
+    return JSONResponse(status_code=401, content={"statusCode": 401, "message": failure.message})
 
 
 def content_filter_error(content_filter_result: dict[str, Any], *, model_inference: bool = False) -> JSONResponse:
@@ -270,19 +302,12 @@ def model_inference_error(
 def response_not_found(response_id: str) -> JSONResponse:
     return openai_error(
         404,
-        f"No response found with id '{response_id}'.",
-        code="response_not_found",
-        error_type="invalid_request_error",
+        f"Response with id '{response_id}' not found.",
     )
 
 
 def conversation_not_found(conversation_id: str) -> JSONResponse:
-    return openai_error(
-        404,
-        f"Conversation with id '{conversation_id}' not found.",
-        code="conversation_not_found",
-        error_type="invalid_request_error",
-    )
+    return openai_error(404, f"Conversation with id '{conversation_id}' not found.")
 
 
 def injected_fault(fault: Any) -> JSONResponse:
@@ -308,12 +333,32 @@ def rate_limit_exceeded(admission: Any, *, surface: str | None = None, model: st
     """The 429 a deployment answers once its tokens-per-minute or requests-per-minute limit is spent.
 
     ``surface`` "responses" and "v1_chat" give the bodies a live Responses and
-    v1 chat completions route returned on 11 December 2026; neither sent
-    x-ms-error-code. Live embeddings and deployment-route refusals are not recorded.
+    v1 chat completions route returned on 11 December 2026, and "embeddings"
+    the one v1 embeddings returned on 15 December, which also named the region
+    and tier; none sent x-ms-error-code. Deployment-route refusals are not recorded.
     """
     kind = "token" if admission.exceeded == "tokens" else "request"
     retry_after = admission.retry_after_seconds
     retry = {"Retry-After": str(retry_after), "retry-after-ms": str(retry_after * 1000), **admission.headers()}
+    if surface == "embeddings":
+        return JSONResponse(
+            status_code=429,
+            content={
+                "error": {
+                    "code": "RateLimitReached",
+                    "message": (
+                        f"Your requests to {model} for {model} have exceeded the call rate limit. This request was for "
+                        "Creates an embedding vector representing the input text. under OpenAI Language Model Instance "
+                        f"API. Please retry after {retry_after} seconds."
+                    ),
+                }
+            },
+            headers={
+                "Retry-After": str(retry_after),
+                "x-ratelimit-reset-tokens": str(retry_after),
+                **{k: v for k, v in admission.headers().items() if k == "x-ratelimit-limit-tokens"},
+            },
+        )
     if surface == "v1_chat":
         return JSONResponse(
             status_code=429,

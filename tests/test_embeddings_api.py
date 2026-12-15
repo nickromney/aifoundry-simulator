@@ -99,23 +99,37 @@ def _small_embeddings_client(make_client):
     return make_client(config)
 
 
+EMBEDDING_PATHS = ["/openai/v1/embeddings", EMBEDDINGS_PATH, "/models/embeddings?api-version=2025-04-01"]
+
+
 def _decode(encoded: str) -> list[float]:
     return list(struct.unpack("<8f", base64.b64decode(encoded)))
 
 
 @pytest.mark.contract("V1-EMBEDDINGS")
-@pytest.mark.parametrize("path", ["/openai/v1/embeddings", EMBEDDINGS_PATH])
+@pytest.mark.parametrize("path", EMBEDDING_PATHS)
 @pytest.mark.parametrize(
     ("value", "index"),
-    [("", None), ([""], 0), (["a", "", "c"], 1), (["a", "b", ""], 2)],
+    [([""], 0), (["a", "", "c"], 1), (["a", "b", ""], 2)],
 )
 def test_embeddings_reject_empty_text_with_its_index(make_client, path, value, index):
     client = _small_embeddings_client(make_client)
     response = client.post(path, headers=API_HEADERS, json={"model": "text-embedding-demo", "input": value})
     assert response.status_code == 400
     error = response.json()["error"]
-    assert error["param"] == ("input" if index is None else f"input[{index}]")
-    assert "empty" in error["message"]
+    assert error["message"] == f"Invalid 'input[{index}]': input cannot be an empty string."
+    assert error["param"] is None
+    nothing = client.post(path, headers=API_HEADERS, json={"model": "text-embedding-demo", "input": []})
+    assert nothing.json()["error"]["message"] == "Invalid 'input': input cannot be an empty array."
+
+
+@pytest.mark.contract("V1-EMBEDDINGS")
+@pytest.mark.parametrize("path", EMBEDDING_PATHS)
+def test_a_lone_empty_string_is_embedded_for_no_tokens(make_client, path):
+    client = _small_embeddings_client(make_client)
+    response = client.post(path, headers=API_HEADERS, json={"model": "text-embedding-demo", "input": ""})
+    assert response.status_code == 200
+    assert response.json()["usage"] == {"prompt_tokens": 0, "total_tokens": 0}
 
 
 @pytest.mark.contract("V1-EMBEDDINGS")
@@ -136,18 +150,6 @@ def test_embeddings_accept_2048_inputs_in_order_and_reject_2049(make_client, enc
     assert refused.status_code == 400
     assert refused.json()["error"]["param"] == "input"
     assert "2048" in refused.json()["error"]["message"]
-
-
-@pytest.mark.contract("V1-EMBEDDINGS")
-def test_embeddings_models_surface_is_not_held_to_the_openai_limits(make_client):
-    client = _small_embeddings_client(make_client)
-    response = client.post(
-        "/models/embeddings?api-version=2025-04-01",
-        headers=API_HEADERS,
-        json={"model": "text-embedding-demo", "input": ["", "x"]},
-    )
-    assert response.status_code == 200
-    assert len(response.json()["data"]) == 2
 
 
 def test_the_embedder_still_maps_empty_text_to_a_unit_vector():

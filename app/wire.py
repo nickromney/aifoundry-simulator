@@ -9,6 +9,7 @@ app/responses.py build on it.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -16,7 +17,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app import engine, errors, tools
+from app import engine, errors, json_body, tools
 from app.content_safety import FilterOutcome
 from app.tools import FunctionTool
 
@@ -35,8 +36,23 @@ def note_tokens(request: Request, payload: dict[str, Any], *, cached: bool = Fal
     setattr(request.state, TOKENS_USED, 0 if cached else int(payload["usage"]["total_tokens"]))
 
 
-# What a live chat request was charged on top of its text; Responses and embeddings were charged none.
-CHAT_ARRIVAL_TOKENS = 8
+# What a live chat request was charged on top of a quarter of its text. Live charged the prompt's own token
+# count; these are fitted to the replies recorded on 11 and 15 December 2026 and come within 8 of each.
+CHAT_TOKENS = 4
+MESSAGE_TOKENS = 4
+TOOLS_TOKENS = 110
+# A quarter of a schema's JSON, less this.
+SCHEMA_DISCOUNT = 28
+
+
+def _chat_overhead(body: dict[str, Any]) -> int:
+    messages, described = body.get("messages"), body.get("response_format")
+    found = CHAT_TOKENS + MESSAGE_TOKENS * (len(messages) if isinstance(messages, list) else 0)
+    if body.get("tools"):
+        found += TOOLS_TOKENS
+    if isinstance(described, dict) and described.get("type") == "json_schema":
+        found += max(0, len(json.dumps(described, separators=(",", ":"))) // 4 - SCHEMA_DISCOUNT)
+    return found
 
 
 def _characters(value: Any) -> int:
@@ -53,19 +69,20 @@ def _characters(value: Any) -> int:
 async def arrival_tokens(request: Request) -> int:
     """Azure's estimate of a request's tokens when it arrives, which is what its rate limit is charged.
 
-    A live deployment charged a quarter of the prompt's characters, rounded
-    down, whatever the model later counted: nothing for tools, a schema, the
-    output limit or the answer. Chat was charged 8 more. A body that cannot
-    be read is charged nothing; its runner refuses it.
+    Responses and embeddings were charged a quarter of the prompt's
+    characters, rounded down, and nothing for tools, a schema, the output
+    limit or the answer. Chat was charged for its messages, tools and schema
+    too (``_chat_overhead``). A body that cannot be read is charged nothing;
+    its runner refuses it.
     """
     try:
-        body = await request.json()
+        body = await json_body.read(request)
     except Exception:
         return 0
     if not isinstance(body, dict):
         return 0
     characters = sum(_characters(body.get(field)) for field in ("input", "messages", "instructions"))
-    return characters // 4 + (CHAT_ARRIVAL_TOKENS if "messages" in body else 0)
+    return characters // 4 + (_chat_overhead(body) if "messages" in body else 0)
 
 
 def base_headers() -> dict[str, str]:
@@ -74,7 +91,7 @@ def base_headers() -> dict[str, str]:
 
 async def read_json_body(request: Request, *, model_inference: bool = False) -> dict[str, Any] | JSONResponse:
     try:
-        body = await request.json()
+        body = await json_body.read(request)
     except Exception:
         if model_inference:
             return errors.model_inference_error(400, "invalid_request", "Request body must be valid JSON.")
@@ -126,7 +143,9 @@ def unsupported_parameter(
 ToolChoice = tuple[str, str | None]
 
 
-def parse_tools(body: dict[str, Any], *, nested: bool) -> tuple[list[FunctionTool], ToolChoice] | JSONResponse:
+def parse_tools(
+    body: dict[str, Any], *, nested: bool, project: bool = False
+) -> tuple[list[FunctionTool], ToolChoice] | JSONResponse:
     """Check ``tools``, ``tool_choice`` and ``parallel_tool_calls``; return the tools and the choice.
 
     ``nested`` is chat completions' shape, ``{"type": "function", "function": {...}}``;
@@ -170,6 +189,7 @@ def parse_tools(body: dict[str, Any], *, nested: bool) -> tuple[list[FunctionToo
                     subject=f"function '{name}'",
                     param=f"{field}.function.parameters" if nested else f"{field}.parameters",
                     code="invalid_function_parameters",
+                    project=project,
                 )
                 if refused is not None:
                     return refused
@@ -206,8 +226,11 @@ def parse_tools(body: dict[str, Any], *, nested: bool) -> tuple[list[FunctionToo
     return declared, (choice, None)
 
 
-def parse_format(raw: Any, field: str, *, nested: bool) -> dict[str, Any] | None | JSONResponse:
-    """Check a chat ``response_format`` or a Responses ``text.format``; return ``{"type", "schema"?}``."""
+def parse_format(raw: Any, field: str, *, nested: bool, project: bool = False) -> dict[str, Any] | None | JSONResponse:
+    """Check a chat ``response_format`` or a Responses ``text.format``; return ``{"type", "schema"?}``.
+
+    ``project`` is set on a project endpoint, which closes a strict schema's open objects instead of refusing them.
+    """
     if raw is None:
         return None
     kind = raw.get("type") if isinstance(raw, dict) else None
@@ -226,12 +249,16 @@ def parse_format(raw: Any, field: str, *, nested: bool) -> dict[str, Any] | None
     strict = _strict(described, f"{field}.json_schema" if nested else field)
     if isinstance(strict, JSONResponse):
         return strict
+    if project and strict:
+        schema = tools.closed_schema(schema, require_all=False)
     refused = _schema_refused(
         schema,
         strict=strict,
-        subject=f"{field} '{described['name']}'",
+        # Live says response_format on both surfaces, and gives a code only on Responses.
+        subject=f"response_format '{described['name']}'",
         param=field if nested else f"{field}.schema",
-        code="invalid_json_schema",
+        code=None if nested else "invalid_json_schema",
+        project=project,
     )
     if refused is not None:
         return refused
@@ -243,18 +270,33 @@ def _strict(described: dict[str, Any], field: str) -> bool | JSONResponse:
     """A schema's ``strict`` flag: absent or null is the legacy, unchecked mode."""
     strict = described.get("strict")
     if strict is not None and not isinstance(strict, bool):
-        return validation_error(f"'{field}.strict' must be a boolean.", f"{field}.strict", model_inference=False)
+        param = f"{field}.strict"
+        return errors.openai_error(
+            400,
+            f"Invalid type for '{param}': expected a boolean, but got {json_kind(strict)} instead.",
+            param=param,
+            code="invalid_type",
+        )
     return strict is True
 
 
+def json_kind(value: Any) -> str:
+    """A JSON value's type with its article, as an invalid_type message names it."""
+    kinds = {str: "a string", int: "an integer", float: "a decimal", list: "an array", dict: "an object"}
+    return {**kinds, bool: "a boolean", type(None): "null"}[type(value)]
+
+
 def _schema_refused(
-    schema: dict[str, Any], *, strict: bool, subject: str, param: str, code: str
+    schema: dict[str, Any], *, strict: bool, subject: str, param: str, code: str | None, project: bool = False
 ) -> JSONResponse | None:
     """The 400 for a schema a request may not carry (app/tools.py:check_schema), before anything is generated."""
     try:
         tools.check_schema(schema, strict=strict)
     except tools.SchemaProblem as problem:
-        return errors.openai_error(400, f"Invalid schema for {subject}: {problem}", param=param, code=code)
+        message = f"Invalid schema for {subject}: {problem}"
+        if project and code is not None:
+            return errors.surface_error(400, message, project=True, param=param, code=code)
+        return errors.openai_error(400, message, param=param, code=code)
     return None
 
 

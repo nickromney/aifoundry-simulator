@@ -31,12 +31,15 @@ KEPT_HEADERS = re.compile(
     r"content-type|retry-after|retry-after-ms|x-ms-served-model|openai-processing-ms|x-ms-error-code"
     r"|x-ratelimit-(limit|remaining|reset|renewalperiod)-(requests|tokens)"
 )
-ID = re.compile(r"\b(resp|msg|rs|fc|call)_[0-9A-Za-z]{16,}\b")
+ID = re.compile(r"\b(resp|msg|rs|fc|call|conv)_[0-9A-Za-z]{16,}\b")
 CHAT_ID = re.compile(r"\bchatcmpl-[0-9A-Za-z]{16,}\b")
 PRINCIPAL = re.compile(r"principal `[^`]+`")
 REQUEST_ID = re.compile(r"\b[0-9a-f]{32}\b|\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")
+TRACE = re.compile(r"\b00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}\b")
 # Azure region names, as error messages spell them.
-REGION = re.compile(r"\b(?:in )[a-z]+(?:central|north|south|east|west)[a-z0-9]*\b")
+REGION = re.compile(
+    r"\b(?:in )(?:[a-z]+(?:central|north|south|east|west)[a-z0-9]*|[A-Z][a-z]+ (?:Central|North|South|East|West))\b"
+)
 REPLACED = {
     "encrypted_content": "encrypted",
     "obfuscation": "padding",
@@ -56,6 +59,9 @@ class Pseudonyms:
 
     def __call__(self, match: re.Match[str]) -> str:
         found = match.group(0)
+        if set(found.partition("_")[2]) == {"0"}:
+            # An id a probe made up, whose full length decides how the service answers.
+            return found
         if found not in self.seen:
             kind = match.group(1) if match.re is ID else "chatcmpl"
             self.counts[kind] = self.counts.get(kind, 0) + 1
@@ -70,6 +76,7 @@ def clean(value: Any, ids: Pseudonyms | None = None) -> Any:
     if isinstance(value, list):
         return [clean(item, ids) for item in value]
     if isinstance(value, str):
+        value = TRACE.sub("trace-id", value)
         if ids is None:
             value = CHAT_ID.sub("chatcmpl-id", ID.sub(r"\1_id", value))
         else:
@@ -93,10 +100,18 @@ def capture(folder: Path, name: str, ids: Pseudonyms | None = None, *, keep_fram
     lines = (folder / f"{name}.headers").read_text().splitlines()
     headers = dict(line.split(": ", 1) for line in lines if ": " in line)
     text = (folder / f"{name}.body").read_text()
+    request = json.loads((folder / f"{name}.request.json").read_text())
+    path = (folder / f"{name}.path").read_text().strip() if (folder / f"{name}.path").exists() else None
+    place = next((place for place in ("project", "root") if (folder / f"{name}.{place}").exists()), None)
+    if ids is not None:
+        # A request that names an earlier reply's id has to go on naming the same one.
+        request, path = clean(request, ids), clean(path, ids)
     found: dict[str, Any] = {
-        "request": json.loads((folder / f"{name}.request.json").read_text()),
+        "request": request,
         "status": int(lines[0].split()[1]),
-        **({"path": (folder / f"{name}.path").read_text().strip()} if (folder / f"{name}.path").exists() else {}),
+        **({"path": path} if path else {}),
+        **({"method": (folder / f"{name}.method").read_text().strip()} if (folder / f"{name}.method").exists() else {}),
+        **({"endpoint": place} if place else {}),
         "headers": {k.lower(): v for k, v in headers.items() if KEPT_HEADERS.fullmatch(k.lower())},
     }
     if found["headers"].get("content-type", "").startswith("text/event-stream"):
@@ -106,6 +121,16 @@ def capture(folder: Path, name: str, ids: Pseudonyms | None = None, *, keep_fram
     else:
         found["body"] = clean(json.loads(text), ids)
     return found
+
+
+def shorten_vectors(seen: dict[str, Any]) -> None:
+    """Keep three numbers of each embedding, and the length of a list of inputs too long to read."""
+    body = seen.get("body")
+    for item in body.get("data") or [] if isinstance(body, dict) else []:
+        if isinstance(item.get("embedding"), list):
+            item["embedding"] = item["embedding"][:3]
+    if isinstance(sent := (seen["request"] or {}).get("input"), list) and len(sent) > 100 and isinstance(sent[0], str):
+        seen["request"]["input"] = f"<{len(sent)} strings>"
 
 
 ARM_ID = re.compile(r"/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.CognitiveServices/accounts/[^/']+")
@@ -159,6 +184,8 @@ def main() -> int:
     for name, group in bursts.items():
         if captures[name]["status"] == 429:
             kept.setdefault(group, captures[name])
+    for seen in kept.values():
+        shorten_vectors(seen)
     if "tokens" in kept:
         kept["tokens"]["request"]["input"] = f"<{len(kept['tokens']['request']['input'])} characters>"
     target.parent.mkdir(parents=True, exist_ok=True)

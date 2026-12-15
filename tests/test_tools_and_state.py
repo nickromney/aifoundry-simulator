@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 import httpx
 import pytest
@@ -165,9 +166,13 @@ def test_responses_call_a_function_and_take_its_output(client):
     item = called["output"][0]
     assert item["type"] == "function_call" and item["status"] == "completed"
     assert item["name"] == "get_weather" and item["call_id"].startswith("call_")
-    assert json.loads(item["arguments"]) == {"city": "", "unit": "celsius", "days": 1}
+    assert json.loads(item["arguments"]) == {"city": "", "unit": "celsius", "days": 1, "note": ""}
     assert called["output_text"] == "" and called["status"] == "completed"
-    assert called["tools"] == RESPONSE_TOOLS and called["tool_choice"] == "required"
+    # As live reports a tool that did not say strict: closed, with every property required.
+    sent: Any = WEATHER["parameters"]
+    held = {**sent, "required": ["city", "unit", "days", "note"], "additionalProperties": False}
+    assert called["tools"] == [{**RESPONSE_TOOLS[0], "parameters": held, "strict": True, "output_schema": None}]
+    assert called["tool_choice"] == "required"
 
     answered = respond(
         client,
@@ -206,7 +211,12 @@ def test_responses_stream_a_function_call_and_structured_text(client):
     done = seen[-3]
     assert "".join(e["delta"] for e in seen if e["type"].endswith("arguments.delta")) == done["arguments"]
 
-    schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+    schema = {
+        "type": "object",
+        "properties": {"ok": {"type": "boolean"}},
+        "required": ["ok"],
+        "additionalProperties": False,
+    }
     structured = respond(
         client, input="x", text={"format": {"type": "json_schema", "name": "check", "schema": schema}}
     ).json()
@@ -223,16 +233,19 @@ SCHEMA_FIELDS = {
             client, response_format={"type": "json_schema", "json_schema": {"name": "s", "schema": schema}}, **extra
         ),
         "response_format",
-        "invalid_json_schema",
+        None,  # live names no code on chat
         "response_format 's'",
     ),
     "responses text.format": (
         lambda client, schema, **extra: respond(
-            client, input="x", text={"format": {"type": "json_schema", "name": "s", "schema": schema}}, **extra
+            client,
+            input="x",
+            text={"format": {"type": "json_schema", "name": "s", "strict": False, "schema": schema}},
+            **extra,
         ),
         "text.format.schema",
         "invalid_json_schema",
-        "text.format 's'",
+        "response_format 's'",
     ),
     "chat tool": (
         lambda client, schema, **extra: chat(
@@ -262,8 +275,8 @@ SCHEMA_FIELDS = {
 OBJECT = {"type": "object", "properties": {"a": {"type": "string"}}}
 MALFORMED_SCHEMAS = [
     # The 500 the review found: an object inside 'required'.
-    ({**OBJECT, "required": [{}]}, "()", "'required' must be an array of strings"),
-    ({**OBJECT, "required": "a"}, "()", "'required' must be an array of strings"),
+    ({**OBJECT, "required": [{}]}, None, "{} is not of type 'string'"),
+    ({**OBJECT, "required": "a"}, None, "'a' is not of type 'array'"),
     ({"type": "object", "properties": {"a": 1}}, "('properties', 'a')", "must be a JSON Schema object"),
     ({"type": "object", "properties": ["a"]}, "()", "'properties' must be an object"),
     ({"type": "array", "items": 3}, "('items',)", "must be a JSON Schema object"),
@@ -274,15 +287,8 @@ MALFORMED_SCHEMAS = [
     # Nested members are checked as deeply as the top ones.
     (
         {"type": "object", "properties": {"a": {"type": "array", "items": {"type": "object", "required": [1]}}}},
-        "('properties', 'a', 'items')",
-        "'required' must be an array of strings",
-    ),
-    # A local reference must name a schema, and a chain of them must end.
-    ({**OBJECT, "properties": {"a": {"$ref": "#/$defs/missing"}}}, "('properties', 'a')", "does not resolve"),
-    (
-        {**OBJECT, "properties": {"a": {"$ref": "#/$defs/x"}}, "$defs": {"x": {"$ref": "#/$defs/x"}}},
-        "('properties', 'a')",
-        "is circular",
+        None,
+        "1 is not of type 'string'",
     ),
 ]
 
@@ -299,7 +305,8 @@ def test_a_malformed_nested_schema_is_a_named_400_before_any_answer(client, fiel
     error = refused.json()["error"]
     assert error["type"] == "invalid_request_error"
     assert error["param"] == param and error["code"] == code
-    assert error["message"].startswith(f"Invalid schema for {name}: In context={context}, ")
+    where = "" if context is None else f"In context={context}, "
+    assert error["message"].startswith(f"Invalid schema for {name}: {where}")
     assert complaint in error["message"]
 
 
@@ -327,8 +334,12 @@ def test_a_loose_schema_is_still_answered_when_not_strict(client, field):
             "a": {"type": "array", "items": True, "minItems": 9},
             "me": {"$ref": "#"},
             "far": {"$ref": "https://example.com/schema.json"},
+            # Live took references that name nothing, or only each other.
+            "none": {"$ref": "#/$defs/missing"},
+            "loop": {"$ref": "#/$defs/x"},
         },
-        "required": ["a", "z"],
+        "$defs": {"x": {"$ref": "#/$defs/x"}},
+        "required": ["a", "z", "none", "loop"],
         "additionalProperties": True,
     }
     assert send(client, loose).status_code == 200
@@ -384,14 +395,14 @@ STRICT_REFUSALS = [
     ({"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}, "()", "'additionalProperties'"),
     (closed({"a": {"type": "string"}}, additionalProperties=True), "()", "'additionalProperties'"),
     ({**closed({"a": {"type": "string"}, "b": {"type": "string"}}), "required": ["a"]}, "()", "Missing 'b'"),
-    (closed({"a": {"type": "array", "items": {"type": "string"}, "minItems": 9}}), "('properties', 'a')", "'minItems'"),
-    (closed({"a": {"type": "string", "pattern": "^x$"}}), "('properties', 'a')", "'pattern'"),
+    (closed({"a": {"type": "array", "uniqueItems": True}}), "('properties', 'a')", "'uniqueItems'"),
+    (closed({"a": {"type": "string", "format": "uri"}}), "('properties', 'a')", "'uri' is not a valid format"),
     (closed({"a": {"oneOf": [{"type": "string"}]}}), "('properties', 'a')", "'oneOf'"),
     (closed({"a": {"$ref": "https://example.com/a.json"}}), "('properties', 'a')", "local"),
     (closed({"a": {"type": "object"}}), "('properties', 'a')", "'additionalProperties'"),
     (closed({"a": True}), "('properties', 'a')", "must be a JSON Schema object"),
-    ({"anyOf": [closed({"a": {"type": "string"}})]}, "()", "root schema"),
-    ({"type": "array", "items": {"type": "string"}}, "()", "root schema"),
+    ({"anyOf": [closed({"a": {"type": "string"}})]}, None, "got 'type: \"None\"'"),
+    ({"type": "array", "items": {"type": "string"}}, None, "got 'type: \"array\"'"),
     (closed({"a": {"type": "date"}}), "('properties', 'a')", "'date' is not supported"),
 ]
 
@@ -421,7 +432,8 @@ def test_a_strict_schema_outside_the_supported_subset_is_refused_by_name(client,
     assert strict.status_code == 400, strict.text
     error = strict.json()["error"]
     assert error["param"] == param and error["code"] == code
-    assert error["message"].startswith(f"Invalid schema for {name}: In context={context}, ")
+    where = "" if context is None else f"In context={context}, "
+    assert error["message"].startswith(f"Invalid schema for {name}: {where}")
     assert complaint in error["message"]
     # The same schema without strict is the legacy mode: answered with the smallest fitting value.
     assert send(client, schema).status_code == 200
@@ -435,21 +447,21 @@ def test_strict_schemas_keep_to_the_documented_size_limits(client):
             schema = closed({"inner": schema})
         return schema
 
-    assert chat(client, response_format=strict_format(nest(5))).status_code == 200
-    deep = chat(client, response_format=strict_format(nest(6)))
-    assert deep.status_code == 400 and "more than 5 levels" in deep.json()["error"]["message"]
+    assert chat(client, response_format=strict_format(nest(10))).status_code == 200
+    deep = chat(client, response_format=strict_format(nest(11)))
+    assert deep.status_code == 400 and "11 levels of nesting exceeds limit of 10." in deep.json()["error"]["message"]
     # Arrays do not add a level; objects inside them do.
-    listed = closed({"rows": {"type": "array", "items": nest(4)}})
+    listed = closed({"rows": {"type": "array", "items": nest(9)}})
     assert chat(client, response_format=strict_format(listed)).status_code == 200
 
-    wide = closed({f"p{n}": {"type": "string"} for n in range(100)})
+    wide = closed({f"p{n}": {"type": "string"} for n in range(5000)})
     assert chat(client, response_format=strict_format(wide)).status_code == 200
     over = closed(
-        {f"p{n}": {"type": "string"} for n in range(99)},
+        {f"p{n}": {"type": "string"} for n in range(4999)},
         **{"$defs": {"d": closed({"x": {"type": "string"}, "y": {"type": "string"}})}},
     )
     refused = chat(client, response_format=strict_format(over))
-    assert refused.status_code == 400 and "more than 100 object properties" in refused.json()["error"]["message"]
+    assert refused.status_code == 400 and "more than 5000 object properties" in refused.json()["error"]["message"]
 
 
 @pytest.mark.contract("AOAI-CHAT-STRUCTURED")
@@ -468,7 +480,8 @@ def test_strict_must_be_a_boolean(client):
     ):
         assert refused.status_code == 400, refused.text
         error = refused.json()["error"]
-        assert error["message"] == f"'{error['param']}' must be a boolean."
+        assert error["message"].startswith(f"Invalid type for '{error['param']}': expected a boolean, but got a")
+        assert error["code"] == "invalid_type"
         assert error["param"].endswith(".strict")
     # The SDKs send null for an unset strict; it is the legacy mode.
     loose = {"type": "object"}
@@ -693,8 +706,8 @@ def test_conversation_lifecycle_and_items(client):
     assert call("GET", f"/{conversation_id}/items/{item_id}").status_code == 404
     assert len(call("GET", f"/{conversation_id}/items").json()["data"]) == 2
 
-    for bad in ("?order=sideways", "?limit=0", "?after=msg_absent"):
-        assert call("GET", f"/{conversation_id}/items{bad}").status_code == 400, bad
+    for bad, status in (("?order=sideways", 400), ("?limit=101", 400), ("?after=msg_absent", 404)):
+        assert call("GET", f"/{conversation_id}/items{bad}").status_code == status, bad
     assert (
         call("POST", f"/{conversation_id}/items", json={"items": [{"role": "user", "content": "x"}] * 21}).status_code
         == 400
@@ -708,7 +721,7 @@ def test_conversation_lifecycle_and_items(client):
     }
     for method, path in (("GET", ""), ("DELETE", ""), ("GET", "/items"), ("POST", "/items"), ("POST", "")):
         gone = call(method, f"/{conversation_id}{path}", json={"items": [{"role": "user", "content": "x"}]})
-        assert gone.status_code == 404 and gone.json()["error"]["code"] == "conversation_not_found"
+        assert gone.status_code == 404 and gone.json()["error"]["message"].endswith("not found.")
 
 
 @pytest.mark.contract("V1-CONVERSATIONS")
@@ -724,7 +737,7 @@ def test_responses_read_and_extend_a_conversation(client):
     assert items[1]["id"] == first["output"][0]["id"]
 
     missing = respond(client, input="x", conversation="conv_absent")
-    assert missing.status_code == 404 and missing.json()["error"]["code"] == "conversation_not_found"
+    assert missing.status_code == 404 and missing.json()["error"]["message"].endswith("not found.")
     # A blocked prompt adds nothing.
     assert respond(client, input="[simulate:violence=6]", conversation=conversation_id).status_code == 400
     assert len(client.get(f"{V1}/conversations/{conversation_id}/items", headers=API_HEADERS).json()["data"]) == 4
@@ -787,7 +800,7 @@ def test_protected_material_is_detected_only_by_its_trigger(client, make_client)
     found = client.post(path, headers=API_HEADERS, json={"text": "Lyrics here [simulate:protected-material]"})
     assert found.json() == {"protectedMaterialAnalysis": {"detected": True}}
     assert client.post(path, headers=API_HEADERS, json={}).status_code == 400
-    assert client.post(path.split("?")[0], headers=API_HEADERS, json={"text": "x"}).status_code == 400
+    assert client.post(path.split("?")[0], headers=API_HEADERS, json={"text": "x"}).status_code == 404
     assert client.post(path, json={"text": "x"}).status_code == 401
 
     document = base_config()

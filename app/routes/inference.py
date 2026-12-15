@@ -14,6 +14,7 @@ Foundry exposes model deployments:
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -24,7 +25,6 @@ from starlette.responses import JSONResponse, Response
 from app import errors, model_rules, pipeline, responses, wire
 from app.auth import authorize
 from app.config import Deployment
-from app.query import parse_limit
 from app.request_log import outcome_for
 from app.response_store import Page, StoredResponse
 from app.routing import RouteTable
@@ -55,8 +55,8 @@ async def _auth_or_error(request: Request) -> JSONResponse | None:
 
 
 def _api_version_or_error(request: Request) -> JSONResponse | None:
-    if not request.query_params.get("api-version"):
-        return errors.missing_api_version()
+    if errors.api_version_unserved(request.query_params.get("api-version"), "2022-12-01"):
+        return errors.unserved_api_version()
     return None
 
 
@@ -121,9 +121,8 @@ async def _model_from_body(
             if body.get("model") in (None, ""):
                 return None
             # Only Model Inference makes the model optional; one that is sent still has to be a name.
-            return errors.model_inference_error(
-                422, "invalid_parameter", "The model parameter must be a string.", location=["model"]
-            )
+            # Live embeddings looked a number up as a name and found no deployment; chat was not recorded.
+            return errors.v1_deployment_not_found(embeddings=True)
         if model_inference:
             return errors.model_inference_error(
                 422,
@@ -184,6 +183,8 @@ async def _answer(
         surface = "responses" if runner is responses.run_responses else None
         if surface is None and runner is pipeline.run_chat_completion and request.url.path.startswith("/openai/v1/"):
             surface = "v1_chat"
+        if runner is pipeline.run_embeddings and request.url.path.startswith("/openai/v1/"):
+            surface = "embeddings"
         return errors.rate_limit_exceeded(admission, surface=surface, model=deployment.name), False
     response = await runner(state, deployment, request, **options)
     # The request was charged its estimate when it arrived. A semantic-cache hit used no model, so it gets that back.
@@ -271,7 +272,7 @@ async def _v1_dispatch(
         if model_inference:
             return _model_not_found(model)
         if runner is responses.run_responses and errors.from_project(request):
-            return errors.project_deployment_not_found()
+            return errors.surface_error(404, errors.V1_DEPLOYMENT_NOT_FOUND, project=True, code="DeploymentNotFound")
         return errors.v1_deployment_not_found(embeddings=kind == "embeddings")
     wrong_kind = _wrong_kind(deployment, kind)
     if wrong_kind is not None:
@@ -288,6 +289,8 @@ async def v1_chat_completions(request: Request) -> Response:
 
 @v1_router.post("/embeddings")
 async def v1_embeddings(request: Request) -> Response:
+    if errors.from_project(request):
+        return await _auth_or_error(request) or errors.project_route_not_found()
     return await _v1_dispatch(request, "embeddings", pipeline.run_embeddings)
 
 
@@ -307,17 +310,17 @@ async def v1_response_input_items(request: Request) -> Response:
     if (gate := await _v1_gates(request)) is not None:
         return gate
     responses_store = _state(request).responses
+    if not responses_store.has(response_id):
+        return errors.response_not_found(response_id)
     query = request.query_params
     options = _list_options(query)
     if isinstance(options, JSONResponse):
-        return options if responses_store.has(response_id) else errors.response_not_found(response_id)
+        return options
     order, limit = options
-    page = responses_store.input_items(
-        response_id, limit=limit, order=order, after=query.get("after"), before=query.get("before")
+    # ``before`` is taken and changes nothing, as it did live, alone or with ``after``.
+    return _page_response(
+        responses_store.input_items(response_id, limit=limit, order=order, after=query.get("after")), query
     )
-    if page is None:
-        return errors.response_not_found(response_id)
-    return _page_response(page, query, "this response's input items")
 
 
 @v1_router.post("/responses/{response_id}/cancel")
@@ -387,21 +390,55 @@ def _conversation_entries(body: dict[str, Any], *, required: bool) -> list[respo
     return responses.response_input_entries(items, "items") if items else []
 
 
+MAX_PAGE = 100
+
+
 def _list_options(query: Mapping[str, str]) -> tuple[str, int] | JSONResponse:
-    """A list route's ``order`` (default newest first) and ``limit`` (default 20, at most 100), checked in that order."""
+    """A list route's ``order`` (default newest first) and ``limit`` (default 20, 0 to 100), checked in that order.
+
+    The refusals are a live response's input_items replies of 15 December 2026,
+    but for a negative limit, which follows the API's wording for other fields.
+    """
     order = query.get("order", "desc")
     if order not in ("asc", "desc"):
-        return errors.openai_error(400, "'order' must be 'asc' or 'desc'.", param="order")
-    limit = parse_limit(query.get("limit", "20"), 100)
-    if limit is None:
-        return errors.openai_error(400, "'limit' must be between 1 and 100.", param="limit")
-    return order, limit
+        return errors.openai_error(
+            400,
+            f"Invalid value: '{order}'. Supported values are: 'asc' and 'desc'.",
+            param="order",
+            code="invalid_value",
+        )
+    raw = query.get("limit", "20")
+    if re.fullmatch(r"-?[0-9]+", raw) is None:
+        return errors.openai_error(
+            400,
+            "Invalid type for 'limit': expected an integer, but got a string value that could not be converted "
+            "into an integer.",
+            param="limit",
+            code="invalid_type",
+        )
+    digits = raw.lstrip("-").lstrip("0") or "0"
+    if raw.startswith("-") and digits != "0":
+        return errors.openai_error(
+            400,
+            f"Invalid 'limit': integer below minimum value. Expected a value >= 0, but got -{digits} instead.",
+            param="limit",
+            code="integer_below_min_value",
+        )
+    # Compared by length first: int() refuses a very long run of digits.
+    if len(digits) > len(str(MAX_PAGE)) or int(digits) > MAX_PAGE:
+        return errors.openai_error(
+            400,
+            f"Invalid 'limit': integer above maximum value. Expected a value <= {MAX_PAGE}, but got {digits} instead.",
+            param="limit",
+            code="integer_above_max_value",
+        )
+    return order, int(digits)
 
 
-def _page_response(page: Page, query: Mapping[str, str], where: str) -> JSONResponse:
-    if page.missing is not None:
-        cursor = query[page.missing]
-        return errors.openai_error(400, f"No item with id '{cursor}' in {where}.", param=page.missing)
+def _page_response(page: Page | None, query: Mapping[str, str]) -> JSONResponse:
+    """A page as a list; None is a page whose ``after`` named no item."""
+    if page is None:
+        return errors.openai_error(404, f"No item found with id '{query['after']}'", param="after")
     return _item_list(page.data, has_more=page.has_more)
 
 
@@ -469,16 +506,17 @@ async def v1_list_conversation_items(request: Request) -> Response:
     if (gate := await _v1_gates(request)) is not None:
         return gate
     conversations = _state(request).conversations
+    # A missing conversation outranks a malformed query.
+    if conversations.get(conversation_id) is None:
+        return errors.conversation_not_found(conversation_id)
     query = request.query_params
     options = _list_options(query)
-    # A missing conversation outranks a malformed query.
     if isinstance(options, JSONResponse):
-        return errors.conversation_not_found(conversation_id) if conversations.get(conversation_id) is None else options
+        return options
     order, limit = options
-    page = conversations.page(conversation_id, limit=limit, order=order, after=query.get("after"))
-    if page is None:
-        return errors.conversation_not_found(conversation_id)
-    return _page_response(page, query, "this conversation")
+    return _page_response(
+        conversations.page(conversation_id, limit=limit, order=order, after=query.get("after")), query
+    )
 
 
 @v1_router.post("/conversations/{conversation_id}/items")

@@ -15,7 +15,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app import errors
+from app import errors, json_body
 from app.auth import authorize
 from app.pii import (
     CATEGORIES,
@@ -29,6 +29,7 @@ from app.pii import (
     detect,
     entity_payloads,
     redact,
+    text_elements,
 )
 from app.routing import RouteTable
 from app.state import AppState
@@ -78,6 +79,10 @@ async def _gates(request: Request) -> JSONResponse | None:
     return None
 
 
+def _known(names: list[str]) -> set[str]:
+    return {found for name in names if (found := canonical_category(name.strip())) is not None}
+
+
 def _parse_policies(raw: Any) -> list[RedactionPolicy] | JSONResponse:
     if raw is None:
         return [RedactionPolicy()]
@@ -119,7 +124,7 @@ async def analyze_text(request: Request) -> Response:
     if (gate := await _gates(request)) is not None:
         return gate
     try:
-        body = await request.json()
+        body = await json_body.read(request)
     except Exception:
         return _invalid("Request body must be valid JSON.", "InvalidRequestBodyFormat")
     if not isinstance(body, dict):
@@ -138,33 +143,27 @@ async def analyze_text(request: Request) -> Response:
     if pii_categories is not None:
         if not isinstance(pii_categories, list) or not all(isinstance(item, str) for item in pii_categories):
             return _invalid("'piiCategories' must be a list of strings.")
-        categories = set()
-        for item in pii_categories:
-            canonical = canonical_category(item.strip())
-            if canonical is None:
-                return _invalid(
-                    f"Unsupported piiCategories value '{item}'. The simulator detects {', '.join(CATEGORIES)}."
-                )
-            categories.add(canonical)
+        # A name the service does not know was ignored live, here and in the exclusions: no error, no entity.
+        categories = _known(pii_categories)
     string_index_type = parameters.get("stringIndexType", DEFAULT_STRING_INDEX_TYPE)
     if not isinstance(string_index_type, str) or string_index_type not in STRING_INDEX_TYPES:
-        return _invalid(
-            f"Unsupported stringIndexType {string_index_type!r}. Use one of {', '.join(STRING_INDEX_TYPES)}."
+        # Live sent no x-ms-error-code here, and worded the outer and inner errors differently.
+        inner = (
+            "Invalid value for parameter 'stringIndexType'. Check the API documentation for valid task parameters "
+            "aka.ms/language-service"
         )
+        error = {
+            "code": "InvalidRequest",
+            "message": "Invalid parameter in request",
+            "innererror": {"code": "InvalidParameterValue", "message": inner},
+        }
+        return JSONResponse(status_code=400, content={"error": error})
     excluded = parameters.get("excludePiiCategories")
     if excluded is not None:
         if not isinstance(excluded, list) or not all(isinstance(item, str) for item in excluded):
             return _invalid("'excludePiiCategories' must be a list of strings.")
-        removed: set[str] = set()
-        for item in excluded:
-            canonical = canonical_category(item.strip())
-            if canonical is None:
-                return _invalid(
-                    f"Unsupported excludePiiCategories value '{item}'. The simulator detects {', '.join(CATEGORIES)}."
-                )
-            removed.add(canonical)
         # An exclusion wins over an inclusion, and is applied before overlaps are resolved and before redaction.
-        categories = (set(CATEGORIES) if categories is None else categories) - removed
+        categories = (set(CATEGORIES) if categories is None else categories) - _known(excluded)
     policies = _parse_policies(parameters.get("redactionPolicies"))
     if isinstance(policies, JSONResponse):
         return policies
@@ -203,7 +202,7 @@ async def analyze_text(request: Request) -> Response:
         if text.strip() == "":
             document_errors.append(_document_error(document_id, "Document text is empty."))
             continue
-        if len(text) > MAX_DOCUMENT_TEXT_ELEMENTS:
+        if len(text) > MAX_DOCUMENT_TEXT_ELEMENTS and text_elements(text)[-1] > MAX_DOCUMENT_TEXT_ELEMENTS:
             document_errors.append(
                 _document_error(
                     document_id,

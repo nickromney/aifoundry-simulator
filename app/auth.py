@@ -55,7 +55,7 @@ JWKS_FETCH_TIMEOUT_SECONDS = 5.0
 # https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/managed-identity
 INVALID_TOKEN_MESSAGE = (
     "Unauthorized. Access token is missing, invalid, audience is incorrect "
-    "(https://cognitiveservices.azure.com), or have expired."
+    "(urn:ms.scopedToken or urn:ms.faceSessionToken), or have expired."
 )
 
 

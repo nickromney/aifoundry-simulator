@@ -30,7 +30,7 @@ from starlette.testclient import TestClient
 
 from app import errors
 from app.main import ProjectEndpointAlias
-from app.responses import _validate_responses_body, response_input_entries
+from app.responses import response_input_entries
 from scripts import live_fixture
 from scripts.live_fixture import KEPT_HEADERS, clean
 from tests.conftest import ADMIN_HEADERS, API_HEADERS, base_config, reasoning_config, sse_data_events
@@ -82,13 +82,6 @@ SIMULATOR_ONLY = {
 # The caller's own JSON, sent back with defaults filled in, and reasoning, compared on its own.
 NOT_COMPARED = {".tools", ".text.format.schema", ".text.format.strict", ".reasoning"}
 EVENT_PARTS = {".response": "", ".item": ".output", ".part": ".output.content"}
-# Where a recorded value and the simulator's may be of different JSON kinds, and why. The field is still
-# required on both sides; only its kind is not compared.
-PROJECT_STREAM_KIND_GAPS = {
-    # The project's streams (no tools declared) sent tool_choice null, while its JSON replies and the account
-    # endpoint's stream (tests/test_live_v1_replies.py) sent "auto". The simulator follows the account endpoint.
-    ".tool_choice": "project streams sent null without tools; the account stream and every JSON reply sent 'auto'",
-}
 # Headers the recorded replies carried that the simulator never sends.
 HEADERS_NOT_SIMULATED = {"openai-processing-ms": "the live service's own timing"}
 # The project endpoint the recordings were made through; any project name reaches the one resource.
@@ -344,7 +337,7 @@ def test_answers_have_the_live_shape(client, name):
 def test_streams_have_the_live_events(client, name):
     ours = assert_responses_framing(ask(client, name).text)
     # The number of pieces in a run of deltas differs; everything else is event for event.
-    differences = stream_differences(LIVE[name]["events"], ours, kind_gaps=PROJECT_STREAM_KIND_GAPS)
+    differences = stream_differences(LIVE[name]["events"], ours)
     assert differences == [], differences
 
 
@@ -390,19 +383,15 @@ def test_the_comparators_reject_the_planted_mismatches():
 @pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
 @pytest.mark.parametrize("name", REFUSED)
 def test_parameters_the_model_refuses_are_refused_as_live(client, name):
-    live = {field: value for field, value in LIVE[name]["body"]["error"].items() if field != "request_id"}
     refused = ask(client, name)
-    assert refused.json() == {"error": live}
+    assert clean(refused.json()) == LIVE[name]["body"]
     assert_same_header_names(LIVE[name]["headers"], refused.headers)
 
 
 @pytest.mark.contract("V1-RESPONSES-LIVE-SHAPE")
-def test_an_effort_nobody_knows_is_refused_for_the_same_field(client):
-    # The project endpoint's own check answered this one (invalid_payload), so only what an account shares is held.
-    live, ours = LIVE["bad-effort"]["body"]["error"], ask(client, "bad-effort").json()["error"]
-    assert (
-        (ours["type"], ours["param"]) == (live["type"], live["param"]) == ("invalid_request_error", "reasoning.effort")
-    )
+@pytest.mark.parametrize("name", ["bad-effort", "effort-max"])
+def test_an_effort_the_project_does_not_know_is_refused_as_live(client, name):
+    assert clean(ask(client, name).json()) == LIVE[name]["body"]
 
 
 def test_the_listed_gaps_are_real(client):
@@ -530,8 +519,7 @@ def test_the_request_limit_headers_are_the_live_ones(make_client):
 # its own shape. The simulator maps exactly those on a request sent under a
 # project prefix (app/main.py:ProjectEndpointAlias marks it, app/errors.py builds
 # the bodies) and keeps the account endpoint's shape everywhere else. Other
-# project errors are unrecorded, so they keep the account shape; the effort-max
-# exception stays (tests/test_live_v1_replies.py).
+# project errors recorded on 15 December are in tests/test_live_surface_replies.py.
 PROJECT_ERRORS = ["missing-input", "unknown-previous", "unknown-model"]
 
 
@@ -569,12 +557,12 @@ def test_a_project_answers_its_recorded_errors_as_recorded(client, name):
 
 
 ACCOUNT_ERRORS = {
-    # No account-endpoint capture of these two: the simulator's own wording, not a recorded one.
+    # Recorded at the account endpoint on 15 December 2026 (tests/fixtures/live_surfaces.json).
     "missing-input": {
-        "message": "'input' is required (string or array).",
+        "message": "Missing required parameter: 'input'.",
         "type": "invalid_request_error",
         "param": "input",
-        "code": None,
+        "code": "missing_required_parameter",
     },
     "unknown-previous": {
         "message": "Previous response with id 'resp_absent' not found.",
@@ -604,9 +592,6 @@ def test_only_the_recorded_project_errors_are_mapped(client):
     for prefix in ("", PROJECT):
         refused = client.post(f"{prefix}/openai/v1/chat/completions", headers=API_HEADERS, json=chat)
         assert refused.json() == body_of(errors.v1_deployment_not_found()), prefix
-    # An empty input is refused, but the project's answer to it was not recorded.
-    empty = client.post(f"{PROJECT}/openai/v1/responses", headers=API_HEADERS, json={"model": "gpt-demo", "input": []})
-    assert empty.json()["error"]["code"] is None
     # A refused parameter is still named first, before a missing input.
     first = client.post(
         f"{PROJECT}/openai/v1/responses", headers=API_HEADERS, json={"model": "gpt-demo", "background": True}
@@ -636,47 +621,28 @@ def test_the_alias_marks_project_requests_before_dropping_the_prefix():
 
 
 @pytest.mark.contract("V1-PROJECT-ENDPOINT")
-def test_input_checks_differ_only_for_a_missing_input_on_a_project():
-    for project in (False, True):
-        absent = _validate_responses_body({"model": "gpt-demo"}, project=project)
-        assert body_of(absent)["error"]["code"] == ("missing_required_parameter" if project else None)
-        for value in ([], 3):
-            refused = _validate_responses_body({"model": "gpt-demo", "input": value}, project=project)
-            assert body_of(refused)["error"] == {
-                "message": "'input' is required (string or array).",
-                "type": "invalid_request_error",
-                "param": "input",
-                "code": None,
-            }
-    # The input reader is shared with the conversation routes, which name their own field: never mapped.
+def test_the_input_reader_names_the_field_it_was_given():
+    # It is shared with the conversation routes.
     assert body_of(response_input_entries(None, "items"))["error"]["param"] == "items"
 
 
-# --- Every capture is compared or excluded --------------------------------
+# --- Every capture is compared ---------------------------------------------
 #
-# Each recorded case names the test that holds the simulator to it, or why none can.
+# Each recorded case names the test that holds the simulator to it.
 CAPTURES = {
     **dict.fromkeys(COMPARED[:-1], "test_answers_have_the_live_shape"),
     "jailbreak": "test_a_blocked_prompt_is_an_error_but_streams_a_refusal",
     **dict.fromkeys(STREAMED, "test_streams_have_the_live_events"),
     **dict.fromkeys(REFUSED, "test_parameters_the_model_refuses_are_refused_as_live"),
-    "bad-effort": "test_an_effort_nobody_knows_is_refused_for_the_same_field",
+    **dict.fromkeys(["bad-effort", "effort-max"], "test_an_effort_the_project_does_not_know_is_refused_as_live"),
     **dict.fromkeys(["burst", "tokens"], "test_a_spent_limit_is_refused_in_the_live_shape"),
     **dict.fromkeys(PROJECT_ERRORS, "test_a_project_answers_its_recorded_errors_as_recorded"),
 }
-EXCLUDED = {
-    # The simulator serves effort max on both endpoints with the account endpoint's rules on purpose;
-    # tests/test_live_v1_replies.py::test_effort_max_is_taken_on_responses_as_the_account_endpoint_takes_it
-    # holds that exception against this recording.
-    "effort-max": "deliberately answered as the account endpoint answered it",
-}
 
 
-def test_every_capture_is_compared_or_excluded_with_a_reason():
-    assert CAPTURES.keys() | EXCLUDED.keys() == LIVE.keys()
-    assert not CAPTURES.keys() & EXCLUDED.keys()
+def test_every_capture_is_compared():
+    assert CAPTURES.keys() == LIVE.keys()
     assert all(callable(globals().get(test)) for test in CAPTURES.values())
-    assert all(reason for reason in EXCLUDED.values())
 
 
 def test_the_capture_parser_can_keep_ids_apart_and_the_framing(tmp_path):

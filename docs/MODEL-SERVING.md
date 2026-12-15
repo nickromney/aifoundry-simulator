@@ -29,14 +29,15 @@ deployment name.
 
 | Surface | Implemented behavior |
 | --- | --- |
-| Azure OpenAI deployment routes | Text chat completions and text embeddings; `api-version` is required (only its presence is checked, not its value). |
+| Azure OpenAI deployment routes | Text chat completions and text embeddings; `api-version` is required. Without one, or with one before `2022-12-01`, the answer is live's 404 `Resource not found`; later values are not checked. |
 | Foundry v1 | Chat completions, embeddings, text-only Responses, conversations, and model catalog; `api-version` is optional and accepts `v1` or `preview` when supplied. |
 | Azure AI Model Inference | Chat and embeddings at `api-version=2025-04-01` (the legacy `2024-05-01-preview` version is also accepted); request `model` may be omitted only when exactly one compatible deployment exists. |
 
 Chat supports text messages, stop sequences, token limits, deterministic
 sampling-field validation, and OpenAI-style SSE. Embeddings support string or
 string-array input, configured-dimension reductions, and `float` or `base64`
-encoding. Token arrays and other embedding encodings are rejected explicitly.
+encoding. As live does, an empty string on its own is embedded for 0 tokens; an
+empty array, or an empty string in an array, is a 400. Token arrays and other embedding encodings are rejected explicitly.
 
 ## Responses
 
@@ -44,7 +45,9 @@ Responses supports text input, `instructions`, metadata, token limits,
 `store`, and synchronous or streaming output. Stored responses can be:
 
 - retrieved with `GET /openai/v1/responses/{id}`;
-- inspected with `GET /openai/v1/responses/{id}/input_items`;
+- inspected with `GET /openai/v1/responses/{id}/input_items`, newest first, 20 at
+  a time, with `limit` up to 100, `order` and `after`. Live ignored `before`, and
+  so does the simulator;
 - deleted with `DELETE /openai/v1/responses/{id}`.
 
 Cancellation is exposed for contract completeness. Since this simulator has
@@ -57,14 +60,16 @@ events, text deltas, and `response.completed`) and does not use chat's
 
 A response can continue from an earlier one. `previous_response_id` names a
 stored response, and its turns and answer go in front of the new input; an
-unknown id is a 400 `previous_response_not_found` on the account endpoint. Through
-a project endpoint the simulator answers as recorded: 400 `invalid_payload` with a
-`ValidationError` detail. A missing `input` there is
-`missing_required_parameter`, and an unknown deployment carries `param: null` and
-a `request_id`. No other project error is mapped. A conversation is the named
-form: create one at `POST /openai/v1/conversations`, send `conversation` with
+unknown id is a 400 `previous_response_not_found`, and one that is not an id at all
+is a 400 too. A conversation is the named form: create one at `POST /openai/v1/conversations`, send `conversation` with
 each request, and the request's input and output are appended to it. Send one
 or the other, not both. `instructions` are never carried over.
+
+Through a project endpoint most errors are the account's with a `request_id`.
+Recorded exceptions: effort `max`, an `input` of the wrong type and a malformed
+previous id are 400 `invalid_payload`, a malformed conversation id is
+`bad_request`, an unknown conversation is 400 instead of 404, and embeddings is a
+404 because a project has no such route.
 
 ## Function calling and structured output
 
@@ -81,7 +86,8 @@ called only when the request makes it certain:
 
 Without arguments in the trigger, the arguments are the smallest value that
 fits the function's `parameters` schema: required properties only, `""` for a
-string, the first `enum` value, `minimum` or `0` for a number. Send the tool's
+string (or a sample of its `format`, or enough of `x` for its `minLength`), the
+first `enum` value, `minimum` or `0` for a number. A `pattern` is not met. Send the tool's
 result back (a `tool` message on chat, a `function_call_output` item on
 Responses) and the next answer is `The tool returned: "<result>"`.
 
@@ -110,16 +116,43 @@ which returns `{"simulated":true,"model":...,"prompt":...}`, and `json_schema`,
 which returns the smallest value that fits the schema, with properties in the
 order the schema lists them. A schema whose nested shape is wrong (a
 `required` that is not a list of strings, a `properties` that is not an
-object of schemas, a local `$ref` that resolves to nothing or loops) is a 400
-`invalid_json_schema`, or `invalid_function_parameters` for a function tool,
-before any output, streamed or not. With `strict: true` the schema must also
-fit the strict subset in Microsoft's structured output guide: an object root,
-`additionalProperties: false` and every property required on each object,
-only the listed types and keywords, at most 5 object levels and 100
-properties, and local refs only. Each refusal names the rule. Strict chat
-formats are never served from the semantic cache, because its key sorts JSON
-keys and would alias two property orders. The exact live wording of these
-errors has not been recorded.
+object of schemas) is a 400 before any output, streamed or not. Its code is
+`invalid_json_schema` on Responses, `null` on chat, and
+`invalid_function_parameters` for a function tool on either.
+
+With `strict: true` the schema must also fit the strict subset, which follows
+what a live `gpt-6.1-terra` took on 15 December 2026
+(`tests/fixtures/live_schema.json`), not the smaller subset in Microsoft's
+structured output guide:
+
+- an object root, with `additionalProperties: false` and every property
+  required on each object;
+- a `type` on every schema that is not a `$ref`, an `anyOf` or an `enum`;
+- `pattern`, `patternProperties`, `minLength`, `maxLength`, `minimum`,
+  `maximum`, `exclusiveMinimum`, `multipleOf`, `minItems` and `maxItems` are
+  taken, and so is `format` with a name OpenAI lists (`date-time`, `uuid`, ...);
+- `allOf`, `oneOf`, `not`, `if`, `uniqueItems`, `contains`, `propertyNames`,
+  `minProperties`, `dependentRequired` and their relatives are refused;
+- at most 10 levels of objects, not counting arrays, and 5,000 properties. The
+  property limit is OpenAI's documented one; live was not taken past 101;
+- `$ref` only within the schema, and it must resolve. Without `strict`, live
+  took references that name nothing or loop, and so does the simulator.
+
+Each refusal names the rule, in the live wording where it was recorded. The
+two endpoints differ in two ways:
+
+| Request | Account endpoint | Project endpoint |
+| --- | --- | --- |
+| Responses function tool with no `strict` | Closed, every property required, reported as `strict: true` | Left as it is, reported as `strict: false` |
+| Strict `text.format` with an object missing `additionalProperties` | 400 | The object is closed and the request answered |
+
+A token limit cuts structured output and call arguments mid-JSON, as it cuts
+text: chat finishes with `length`, and Responses is `incomplete`, with the
+message or `function_call` item `incomplete` too. `max_output_tokens` below 16
+is a 400. On chat, a reasoning model's budget too small to start the answer is a
+400 `Could not finish the message`: live refused 1 for text, 4 for a JSON schema
+and 8 for a call. Strict chat formats are never served from the semantic cache, because
+its key sorts JSON keys and would alias two property orders.
 
 ## Reasoning
 
@@ -136,8 +169,10 @@ for Responses only, as on Azure.
 
 Any deployment takes an effort. A deployment is a reasoning model, with that
 model's own parameter rules, when its `model` is listed in
-`app/model_rules.py`. The one entry, `gpt-6.1-terra`, has the rules a live
-deployment showed on 11 December 2026, in the same error shapes:
+`app/model_rules.py`. `gpt-6.1-terra` has the rules a live deployment showed on 11
+December 2026, in the same error shapes. `gpt-5.6-luna`, recorded on 15 December,
+differs in two: its chat takes a `temperature`, and takes function tools with an
+effort.
 
 | Request | Reply |
 | --- | --- |
@@ -211,7 +246,7 @@ curl -s "http://localhost:8020/openai/v1/responses" \
 - `model: "auto"` is Azure's model router. Here the first chat deployment
   answers and its name is the response's `model`.
 - `/api/projects/{project}/openai/v1/...` is the Foundry project endpoint. It
-  serves the same v1 API for any project name.
+  serves the same v1 API, without embeddings, for any project name.
 
 ## Explicit boundaries
 

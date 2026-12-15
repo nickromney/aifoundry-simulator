@@ -108,6 +108,45 @@ Its three switch headers are passed to the script as `CAPTURE_NOAUTH_HEADER`,
 uv run python scripts/live_fixture.py .run/out-v1 tests/fixtures/live_v1.json
 ```
 
+## Structured output and strict schemas
+
+`scripts/live_schema_probes.py` writes about 100 requests as files, and
+`scripts/live_send.sh` sends a folder of them, with the token on stdin and 7
+seconds between calls. A stopped run continues where it left off. It ran on 15
+December 2026 through the temporary gateway API above, from a pod, and needs
+only its `/chat/completions` and `/responses` operations.
+
+```bash
+uv run python scripts/live_schema_probes.py .run/schema "$DEPLOYMENT"
+```
+
+Copy `.run/schema` into the pod, run `scripts/live_send.sh` there with
+`CAPTURE_BASE`, `CAPTURE_DIR` and `CAPTURE_PROJECT_HEADER` set, copy it back, then:
+
+```bash
+uv run python scripts/live_fixture.py --stable-ids --framing .run/schema tests/fixtures/live_schema.json
+```
+
+`tests/test_live_schema_replies.py` holds the simulator to the result.
+
+## The other surfaces
+
+`scripts/live_surface_probes.py` writes the rest of the
+[live verification backlog](LIVE-VERIFICATION-BACKLOG-2026-12-12.md): state and
+paging, embeddings, Language PII, versions and tokens. `live_send.sh` sends them
+the same way. Run it a second time with `--follow` to add the requests that need
+an id from the first replies. The temporary gateway API needs every path the
+probes name, on both the account and a project.
+
+```bash
+uv run python scripts/live_fixture.py --stable-ids --framing .run/surfaces tests/fixtures/live_surfaces.json
+```
+
+`tests/test_live_surface_replies.py` sends every recorded request from this file
+and `live_schema.json` to the simulator and compares the answers.
+`make replay` does the same over HTTP to the built image.
+`scripts/live_replay.py` says what is compared and what is left out.
+
 ## A guardrail and a blocklist
 
 Resource Manager's GETs of a guardrail (`raiPolicies`), a blocklist and its items
@@ -132,7 +171,6 @@ agreement on its own.
 
 | Capture | Change needed | Settles |
 | --- | --- | --- |
-| An embeddings 429 | A route, and enough calls to spend a 10-second window that did not refuse two at once | Embeddings' 429 body and its request headers |
 | A prompt blocked for a harm category | None, but the owner must choose the text | The severity reported for a block |
 | One `RequestResponse` and one `AzureOpenAIRequestUsage` log record | A temporary diagnostic setting | What a per-request log looks like in Azure |
 

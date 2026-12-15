@@ -76,8 +76,8 @@ def test_analyze_validation(client):
     long_text = "a" * 10_001
     assert client.post(ANALYZE_PATH, headers=API_HEADERS, json={"text": long_text}).status_code == 400
     no_version = client.post("/contentsafety/text:analyze", headers=API_HEADERS, json={"text": "x"})
-    assert no_version.status_code == 400
-    assert no_version.json()["error"]["code"] == "MissingApiVersionParameter"
+    assert no_version.status_code == 404
+    assert no_version.json() == {"error": {"code": "404", "message": "Resource not found"}}
     no_auth = client.post(ANALYZE_PATH, json={"text": "x"})
     assert no_auth.status_code == 401
 

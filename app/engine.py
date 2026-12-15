@@ -198,6 +198,11 @@ def completion_result(
     stop_at = min((position for position in stop_positions if position >= 0), default=-1)
     if stop_at >= 0 and (max_tokens is None or stop_at <= max_tokens * 4):
         return text[:stop_at], "stop"
+    return _cut(text, max_tokens)
+
+
+def _cut(text: str, max_tokens: int | None) -> tuple[str, str]:
+    """``text`` within the token limit, and why it ended. Live cuts JSON mid-value too, strict or not."""
     if max_tokens is not None and len(text) > max_tokens * 4:
         return text[: max_tokens * 4], "length"
     return text, "stop"
@@ -235,12 +240,13 @@ def chat_completion_payload(
     if reasoning_tokens and answer_tokens == 0:
         message, finish_reason, completion_tokens = {"role": "assistant", "content": ""}, "length", 0
     elif tool_call is not None:
+        tool_call, cut = tool_call.within(answer_tokens)
         message = {"role": "assistant", "content": None, "tool_calls": [tool_call.chat_message_call()]}
-        finish_reason = "tool_calls"
+        finish_reason = "length" if cut else "tool_calls"
         completion_tokens = estimate_tokens(tool_call.name + tool_call.arguments)
     else:
         if structured is not None:
-            completion, finish_reason = structured, "stop"
+            completion, finish_reason = _cut(structured, answer_tokens)
         else:
             completion, finish_reason = completion_result(messages, model, answer_tokens, stop)
         message = {"role": "assistant", "content": completion}
@@ -325,7 +331,8 @@ def responses_payload(
     if reasoning_tokens and answer_tokens == 0:
         completion, status, output_tokens = "", "incomplete", 0
     elif tool_call is not None:
-        completion, status = "", "completed"
+        tool_call, cut = tool_call.within(answer_tokens)
+        completion, status = "", "incomplete" if cut else "completed"
         output_tokens = estimate_tokens(tool_call.name + tool_call.arguments)
         output.append(
             {
@@ -334,12 +341,12 @@ def responses_payload(
                 "call_id": tool_call.call_id,
                 "name": tool_call.name,
                 "arguments": tool_call.arguments,
-                "status": "completed",
+                "status": status,
             }
         )
     else:
         if structured is not None:
-            completion, finish_reason = structured, "stop"
+            completion, finish_reason = _cut(structured, answer_tokens)
         else:
             completion, finish_reason = completion_result(messages, model, answer_tokens)
         output_tokens = estimate_tokens(completion)

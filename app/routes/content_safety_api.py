@@ -13,7 +13,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app import blocklists, errors
+from app import blocklists, errors, json_body
 from app.auth import authorize
 from app.blocklists import AZURE_LIMITS, BlocklistError, ItemDraft
 from app.config import Blocklist, BlocklistItem
@@ -51,18 +51,14 @@ async def _gates(request: Request) -> JSONResponse | None:
             "Access denied due to invalid subscription key. Provide a valid key in the "
             "'Ocp-Apim-Subscription-Key' header (or 'api-key' / 'Authorization: Bearer').",
         )
-    if not request.query_params.get("api-version"):
-        return errors.content_safety_error(
-            400,
-            "MissingApiVersionParameter",
-            "The api-version query parameter (?api-version=) is required for all requests.",
-        )
+    if errors.api_version_unserved(request.query_params.get("api-version"), "2023-04-30"):
+        return errors.unserved_api_version()
     return None
 
 
 async def _json_body(request: Request) -> dict[str, Any] | JSONResponse:
     try:
-        body = await request.json()
+        body = await json_body.read(request)
     except Exception:
         return _invalid("Request body must be valid JSON.")
     if not isinstance(body, dict):
