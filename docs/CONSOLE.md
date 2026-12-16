@@ -16,7 +16,7 @@ page.
 
 The first management call asks for the admin key. With the example config
 that is `local-foundry-admin-key`. The key is kept in the tab's
-`sessionStorage` and sent only to the simulator; **Forget key** removes it.
+`sessionStorage` and sent only to the simulator; **Forget admin key** removes it.
 
 ## What it is and is not
 
@@ -44,6 +44,112 @@ key once and shares it with the playground.
 
 The playground sends a real request to the deployment with an API key you
 type in, so it is filtered, cached, rate limited and logged like any other.
+
+## Every page
+
+`make screenshots` takes these pictures from a simulator with about 70 seconds of
+sample traffic. Its port, 8022, and the `gpt-limited` deployment and `strict` filter
+belong to that sample; `make up` uses port 8020 and has neither.
+
+### Home
+
+Copy an endpoint into your app from here.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/home-dark.png">
+  <img src="screenshots/home-light.png" alt="Console home page: the resource, the three endpoints to give a client, counts of deployments, filters and blocklists, and a curl example.">
+</picture>
+
+### Models
+
+Each deployment, with the settings that take effect.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/models-dark.png">
+  <img src="screenshots/models-light.png" alt="Models page: a table of four deployments with model, content filter, token and request limits, and whether the semantic cache is on.">
+</picture>
+
+A deployment's **Details** tab. **Edit** changes it without a restart.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/deployment-details-dark.png">
+  <img src="screenshots/deployment-details-light.png" alt="Details of the gpt-limited deployment: endpoint addresses, model, content filter, rate limits and cache settings.">
+</picture>
+
+The **Playground** tab, with the same question sent twice.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/playground-answer-dark.png">
+  <img src="screenshots/playground-answer-light.png" alt="Playground: the same question sent twice. The first answer is a cache miss after about 400 ms, the second a cache hit after a few milliseconds. Both echo the question.">
+</picture>
+
+The playground again, with a prompt that the content filter refuses.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/playground-refusal-dark.png">
+  <img src="screenshots/playground-refusal-light.png" alt="Playground: a prompt carrying [simulate:violence=6] gets a 400 content_filter refusal, filtered for violence (high).">
+</picture>
+
+The **Monitor** tab: one deployment's requests.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/deployment-monitor-dark.png">
+  <img src="screenshots/deployment-monitor-light.png" alt="Monitor tab of the gpt-demo deployment: its own totals, cache hit rate and recent requests.">
+</picture>
+
+### Guardrails
+
+Content filters, blocklists, and what they have blocked.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/guardrails-dark.png">
+  <img src="screenshots/guardrails-light.png" alt="Guardrails page: two content filters with their thresholds, a blocklist with three items, and a table of blocked prompts.">
+</picture>
+
+### Operations
+
+Every deployment's requests, including ones that were filtered, throttled or failed.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/operations-dark.png">
+  <img src="screenshots/operations-light.png" alt="Operations page: totals, charts of outcomes, tokens and latency, a row for each deployment and the newest requests, some answered, some filtered, throttled or failed.">
+</picture>
+
+### Quota
+
+How much of its limits a deployment has used.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/quota-dark.png">
+  <img src="screenshots/quota-light.png" alt="Quota page: the gpt-limited deployment has used 250 of 300 tokens and 10 of 10 requests, with the seconds until each is given back.">
+</picture>
+
+### Semantic cache
+
+What is cached, and the distance behind each hit or miss.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/cache-dark.png">
+  <img src="screenshots/cache-light.png" alt="Semantic cache page: entries, hit rate, the newest prompts and a table of hits, misses and stores with their distances.">
+</picture>
+
+### Faults
+
+Rules that make requests slow or fail, with a count of how often each fired.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/faults-dark.png">
+  <img src="screenshots/faults-light.png" alt="Faults page: three rules that delay, throttle or fail requests, how often each has fired, and the JSON editor.">
+</picture>
+
+### Reset
+
+Back to the config file's starting state.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/reset-dark.png">
+  <img src="screenshots/reset-light.png" alt="Reset page after a reset: what was dropped and a note that the simulator was reset.">
+</picture>
 
 ## The request log
 

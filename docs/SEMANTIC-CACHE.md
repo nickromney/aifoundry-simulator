@@ -31,7 +31,7 @@ curl -si http://localhost:8020/openai/deployments/gpt-demo/chat/completions?api-
 
 ```text
 x-semantic-cache: hit
-x-semantic-cache-score: 0.012027
+x-semantic-cache-score: 0.010153
 age: 2
 ```
 
