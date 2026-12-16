@@ -72,7 +72,8 @@ answer reports what was left when its request arrived.
 
 An answered embeddings request carries only `x-ratelimit-limit-tokens` and
 `x-ratelimit-remaining-tokens`, as live did, and nothing when only a request
-limit is set. Its 429 was not recorded and carries them all.
+limit is set. Its 429 on `/openai/v1/embeddings` was recorded on 15 December 2026:
+code `RateLimitReached`, with the token headers only.
 
 A refused request is a 429 with `Retry-After` (whole seconds, at least 1, until
 one request is given back or the token window ends; the longer wait when both
@@ -117,8 +118,8 @@ also named the region after the model; the simulator leaves it out:
 }
 ```
 
-Embeddings and the `/openai/deployments/` routes keep the first form: their live
-refusals are not recorded.
+The `/openai/deployments/` routes, embeddings included, keep the first form: their
+live refusals are not recorded.
 
 A deployment with no limits sends none of these headers.
 

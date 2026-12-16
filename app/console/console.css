@@ -280,6 +280,8 @@ caption { text-align: left; padding: 6px 10px; color: var(--muted); caption-side
 
 /* ---- Responsive: below ~1000px the nav becomes a top strip ---- */
 @media (max-width: 1000px) {
+  .topbar { position: static; height: auto; min-height: var(--topbar-height); flex-wrap: wrap; gap: 6px 16px; padding: 8px 16px; }
+  .topbar-actions { margin-left: 0; flex-wrap: wrap; gap: 6px 12px; }
   .shell { grid-template-columns: 1fr; }
   .sidenav { position: static; height: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; padding: 4px 8px; border-right: 0; border-bottom: 1px solid var(--line); }
   .sidenav h2 { margin: 0 4px 0 10px; }

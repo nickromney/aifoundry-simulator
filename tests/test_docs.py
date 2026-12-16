@@ -21,7 +21,7 @@ INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
 INLINE_LINK = re.compile(r"\]\(\s*<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+[\"'(][^)]*)?\)")
 # [label]: target
 REFERENCE = re.compile(r"^ {0,3}\[(?!\^)[^\]\n]+\]:\s*<?([^\s>]+)>?", re.MULTILINE)  # not a [^footnote]
-HTML_LINK = re.compile(r"""\b(?:href|src)\s*=\s*["']([^"']+)["']""")
+HTML_LINK = re.compile(r"""\b(?:href|src|srcset)\s*=\s*["']([^"']+)["']""")
 HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
 SETEXT_HEADING = re.compile(r"^ {0,3}(\S[^\n]*)\n {0,3}(?:=+|-+)[ \t]*$", re.MULTILINE)
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -125,11 +125,12 @@ def test_every_link_form_is_checked(tmp_path):
         "A footnote.[^1] <!-- [commented out](gone-comment.md) --> [ok](there.md#setext-title)\n\n"
         "[^1]: note-text\n"
         "[bad](gone.md) [bad](there.md#no-such-heading) [bad](#nowhere) ![bad](gone.png)\n"
-        '[bad][dangling] <a href="gone.html">bad</a> <img src="gone.svg">\n\n'
+        '[bad][dangling] <a href="gone.html">bad</a> <img src="gone.svg"> <source srcset="gone-dark.svg">\n\n'
         "[dangling]: missing.md\n"
     )
     assert sorted(line.split(" -> ", 1)[1] for line in broken_links([page], tmp_path)) == [
         "#nowhere (no such heading)",
+        "gone-dark.svg",
         "gone.html",
         "gone.md",
         "gone.png",

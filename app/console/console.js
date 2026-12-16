@@ -1022,7 +1022,7 @@ function pageGuardrails(root, page) {
   });
 
   root.append(
-    h('div', { class: 'page-head' }, h('h2', null, 'Content filters'), newFilterForm), filters,
+    h('div', { class: 'page-head' }, h('h2', null, 'Content filters'), newFilterForm), filters, spacer(),
     h('div', { class: 'page-head' }, h('h2', null, 'Blocklists'), newListForm), blocklists,
     spacer(), counters.el);
 

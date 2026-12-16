@@ -172,3 +172,13 @@ def test_unknown_target_points_to_help():
     result = make("no-such-target")
     assert result.returncode != 0
     assert "make help" in result.stderr
+
+
+def test_journey_example_pins_the_locked_openai_client():
+    """examples/journey builds its own image; its SDK is the one tests/test_openai_sdk.py drives."""
+    locked = re.search(r'^name = "openai"\nversion = "([^"]+)"', (REPO_ROOT / "uv.lock").read_text(), re.MULTILINE)
+    pinned = re.search(
+        r"^openai==([^\s\\]+)", (REPO_ROOT / "examples/journey/requirements.txt").read_text(), re.MULTILINE
+    )
+    assert locked and pinned
+    assert pinned[1] == locked[1]

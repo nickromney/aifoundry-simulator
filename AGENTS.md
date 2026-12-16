@@ -1,5 +1,7 @@
 # Repository Guidelines
 
+**Using the simulator to test another project?** Read [docs/TESTING-YOUR-APP.md](docs/TESTING-YOUR-APP.md) instead: you need no change here. The rest of this file is for changing the simulator.
+
 - `make local-ci` is the gate: lint, tests, Compose config, provider and verify-skill checks. Claims about the running container need host-port smoke (`make smoke`) or `make verify`.
 - The gate holds the Terraform provider's schema (fields, required, defaults, nulls) to `contracts/management_resources.json`, which a test derives from the app; `make provider-contract` rewrites it. It does not apply a plan: after changing management resources or the provider, run `make provider-testacc`.
 - `make scan` builds the image and fails on a fixable HIGH or CRITICAL finding from Trivy. It is not part of `local-ci`: run it after changing `Dockerfile`, `pyproject.toml` or `uv.lock`. A new runtime dependency needs a reason; the image carries only what `app/` imports.

@@ -54,8 +54,9 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   success-path `prompt_filter_results`/`content_filter_results`
   annotations (including `jailbreak` and an always-clear `indirect_attack`),
   output-side filtering with `finish_reason: "content_filter"`. The
-  `innererror` follows the dated `2024-10-21` reference; Azure's v1 reference
-  no longer documents it, and what the live service sends is not verified
+  `innererror` follows the dated `2024-10-21` reference. Azure's v1 reference
+  no longer documents it, but a live v1 chat jailbreak block sent it on 11 December
+  2026. A block for a harm category was not recorded
 - The Responses form of the same filtering: a blocked prompt is a 400
   whose error carries the verdict in `content_filters`, or, when streaming, a 200
   that streams a refusal and ends `incomplete`. A served response carries Azure's

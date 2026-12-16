@@ -1,0 +1,77 @@
+# A developer's app talks to the simulator instead of Azure. From the repository root:
+#   make journey         # walk the journey; exit code is the result
+#   make journey-down    # stop the simulator it left running
+# It has its own project name and network, so it can run beside `make up`.
+# Public base images: set PYTHON_BUILD_IMAGE and PYTHON_RUNTIME_IMAGE (see .env.example at the root).
+# This file's directory is the project directory, so a root .env is read only with --env-file.
+name: aifoundry-journey
+
+x-hardening: &hardening
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  aifoundry-simulator:
+    # The root compose.yml service, copied rather than extended: `extends` cannot drop the root's
+    # 8020 port without the `!override` tag, which tests/test_compose_bindings.py cannot read.
+    <<: *hardening
+    build:
+      context: ../..
+      args:
+        PYTHON_BUILD_IMAGE: ${PYTHON_BUILD_IMAGE:-dhi.io/python:3.13-debian13-dev}
+        PYTHON_RUNTIME_IMAGE: ${PYTHON_RUNTIME_IMAGE:-dhi.io/python:3.13-debian13}
+        APP_UID: ${APP_UID:-65532}
+        APP_GID: ${APP_GID:-65532}
+    image: aifoundry-simulator:latest
+    ports:
+      - "${FOUNDRY_BIND_ADDRESS:-127.0.0.1}:${JOURNEY_PORT:-8040}:8000"
+    environment:
+      AIFOUNDRY_CONFIG_PATH: /app/examples/foundry.json
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/foundry/health')",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - journey
+
+  app:
+    <<: *hardening
+    build:
+      context: .
+      args:
+        PYTHON_BUILD_IMAGE: ${PYTHON_BUILD_IMAGE:-dhi.io/python:3.13-debian13-dev}
+        PYTHON_RUNTIME_IMAGE: ${PYTHON_RUNTIME_IMAGE:-dhi.io/python:3.13-debian13}
+        APP_UID: ${APP_UID:-65532}
+        APP_GID: ${APP_GID:-65532}
+    image: aifoundry-journey-app:latest
+    user: "${APP_UID:-65532}:${APP_GID:-65532}"
+    depends_on:
+      aifoundry-simulator:
+        condition: service_healthy
+    environment:
+      # The only two settings that differ from an app that talks to Azure.
+      AZURE_OPENAI_ENDPOINT: http://aifoundry-simulator:8000
+      AZURE_OPENAI_API_KEY: local-foundry-key-alpha
+      FOUNDRY_ADMIN_KEY: local-foundry-admin-key
+      # Where you open the console on the host; the app only prints it.
+      JOURNEY_CONSOLE_URL: http://127.0.0.1:${JOURNEY_PORT:-8040}/foundry/console/
+    networks:
+      - journey
+
+networks:
+  journey:
+    name: aifoundry-journey

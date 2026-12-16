@@ -6,6 +6,8 @@ UV_RUN ?= uv run
 FOUNDRY_PORT ?= 8020
 FOUNDRY_BASE_URL ?= http://127.0.0.1:$(FOUNDRY_PORT)
 SMOKE_FOUNDRY_BASE_URL ?= $(FOUNDRY_BASE_URL)
+# Its own project directory, so the root .env has to be named.
+JOURNEY_COMPOSE ?= $(COMPOSE) $(if $(wildcard .env),--env-file .env) -f examples/journey/compose.yml
 
 export FOUNDRY_PORT SMOKE_FOUNDRY_BASE_URL
 
@@ -15,7 +17,7 @@ BENCHMARK_ENTRIES ?= 128
 
 # `make help` is generated from the ## comments, under the ##@ headings. Keep targets
 # sorted within each heading, and the verification skill last: its targets are in the include.
-.PHONY: benchmark build compose-config diagrams down fmt fuzz golden-check help hooks lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc replay restart scan smoke smoke-cache smoke-foundry smoke-safety test up up-keyless
+.PHONY: benchmark build compose-config diagrams down fmt fuzz golden-check help hooks journey journey-down lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc replay restart scan screenshots smoke smoke-cache smoke-foundry smoke-safety test up up-keyless
 
 ##@ Stack lifecycle
 
@@ -24,6 +26,12 @@ build: ## Build the container image
 
 down: ## Stop the simulator stack
 	$(COMPOSE) down --remove-orphans
+
+journey: ## Run an example app against its own simulator on port 8040 (docs/JOURNEY.md)
+	$(JOURNEY_COMPOSE) run --build --rm app
+
+journey-down: ## Stop the simulator that make journey left running
+	$(JOURNEY_COMPOSE) down --remove-orphans
 
 logs: ## Follow simulator logs
 	$(COMPOSE) logs --follow aifoundry-simulator
@@ -63,6 +71,7 @@ benchmark: ## Measure CPU work (BENCHMARK_SCENARIO=embeddings|cache-hit|cache-mi
 
 compose-config: ## Validate the compose files
 	$(COMPOSE) config --quiet
+	$(JOURNEY_COMPOSE) config --quiet
 	$(MAKE) -C examples/apim-integration config
 
 diagrams: ## Draw the README diagram (needs D2)
@@ -138,6 +147,12 @@ profile: ## Write a CPU profile to .run/foundry.prof
 
 replay: build ## Send the recorded live requests to the built image and compare the answers
 	./scripts/replay_container.sh aifoundry-simulator:latest
+
+screenshots: build ## Retake docs/screenshots in light and dark against a throwaway simulator on port 8022
+	@set -e; docker run --rm --detach --name foundry-screenshots --publish 127.0.0.1:8022:8000 aifoundry-simulator:latest >/dev/null; \
+	trap 'docker rm --force foundry-screenshots >/dev/null' EXIT; \
+	curl --silent --fail --output /dev/null --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8022/foundry/health; \
+	$(UV_RUN) --with playwright==1.65.3 python scripts/screenshots.py
 
 test: ## Run pytest with branch coverage
 	$(UV_RUN) --extra dev pytest -q --cov=app --cov-branch --cov-report=term-missing --cov-report=xml
