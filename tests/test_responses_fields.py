@@ -44,6 +44,12 @@ def test_a_label_is_taken_and_reported_and_changes_nothing_else(client, field):
     # Every reply reports null when none was sent, so a client can send that back.
     assert respond(client, **{field: None}).json()[field] is None
     assert refusal(respond(client, **{field: 7})) == (field, "invalid_type")
+    longest = LABEL_FIELDS[field]
+    assert respond(client, **{field: "a" * longest}).status_code == 200
+    for prefix in ("", "/api/projects/demo"):
+        sent = {"model": "gpt-demo", "input": "hello", field: "a" * (longest + 1)}
+        refused = client.post(prefix + PATH, headers=API_HEADERS, json=sent)
+        assert refusal(refused) == (field, "string_above_max_length")
 
 
 @pytest.mark.contract("V1-RESPONSES-NO-EFFECT-FIELDS")
@@ -79,11 +85,14 @@ def test_a_refused_text_names_the_field_at_fault(client):
     for taken in ({}, {"verbosity": "medium"}, {"verbosity": None}, {"format": None}, plain):
         answered = respond(client, text=taken)
         assert answered.status_code == 200 and answered.json()["text"] == plain, taken
-    for value in ("low", "high", 3, ["low"]):
-        for text in ({"verbosity": value}, {**plain, "verbosity": value}):
-            refused = respond(client, text=text)
-            assert refusal(refused) == ("text.verbosity", "parameter_not_supported")
-            assert "'text.verbosity'" in refused.json()["error"]["message"]
+    for value in ("low", "high"):
+        answered = respond(client, text={"verbosity": value}).json()
+        assert answered["text"] == {**plain, "verbosity": value}
+        assert client.get(f"{PATH}/{answered['id']}", headers=API_HEADERS).json()["text"] == answered["text"]
+        streamed = sse_data_events(respond(client, stream=True, text={"verbosity": value}))
+        assert streamed[-1]["response"]["text"]["verbosity"] == value
+    for value in ("loud", 3, ["low"]):
+        assert refusal(respond(client, text={"verbosity": value})) == ("text.verbosity", None)
     for prefix in ("", "/api/projects/demo"):
         sent = {"model": "gpt-demo", "input": "hello", "text": {"tone": "dry"}}
         refused = client.post(prefix + PATH, headers=API_HEADERS, json=sent)
@@ -101,5 +110,5 @@ def test_the_docs_list_what_is_still_refused(client):
     section = listed.partition("\n## ")[0]
     for field in NOT_SIMULATED_FIELDS:
         assert refusal(respond(client, **{field: None})) == (field, "parameter_not_supported")
-    for name in (*NOT_SIMULATED_FIELDS, *NOT_SIMULATED_INCLUDES, *LABEL_FIELDS, "truncation", "text.verbosity"):
+    for name in (*NOT_SIMULATED_FIELDS, *NOT_SIMULATED_INCLUDES, *LABEL_FIELDS, "truncation"):
         assert f"`{name}`" in section, name

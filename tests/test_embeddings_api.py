@@ -32,8 +32,9 @@ def test_embeddings_dimensions_param(client):
     response = client.post(EMBEDDINGS_PATH, headers=API_HEADERS, json={"input": "hello", "dimensions": 64})
     assert response.status_code == 200
     assert len(response.json()["data"][0]["embedding"]) == 64
-    bad = client.post(EMBEDDINGS_PATH, headers=API_HEADERS, json={"input": "hello", "dimensions": 4})
-    assert bad.status_code == 400
+    for wrong in (0, 257, True, "8"):
+        bad = client.post(EMBEDDINGS_PATH, headers=API_HEADERS, json={"input": "hello", "dimensions": wrong})
+        assert bad.status_code == 400, wrong
 
 
 @pytest.mark.contract("AOAI-EMBEDDINGS-BASE64")

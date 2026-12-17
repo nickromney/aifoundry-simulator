@@ -439,27 +439,26 @@ def test_model_inference_extra_parameters_are_not_silent(client):
     )
     assert openai_only.status_code == 422
     assert openai_only.json()["error"]["details"][0]["loc"] == ["body", "user"]
-    dropped = client.post(
-        "/models/chat/completions?api-version=2024-05-01-preview",
-        headers={**API_HEADERS, "extra-parameters": "drop"},
-        json={
-            "model": "gpt-demo",
-            "messages": [{"role": "user", "content": "hello"}],
-            "response_format": {"type": "json_object"},
-        },
-    )
-    assert dropped.status_code == 200
+    # Live refused the field whatever the header said.
+    for value in ("drop", "pass-through", "nonsense"):
+        refused = client.post(
+            "/models/chat/completions?api-version=2024-05-01-preview",
+            headers={**API_HEADERS, "extra-parameters": value},
+            json={"model": "gpt-demo", "messages": [{"role": "user", "content": "hello"}], "no_such_field": 1},
+        )
+        assert refused.status_code == 422, value
 
 
 @pytest.mark.contract("MODELS-API-CHAT", "MODEL-INFERENCE-CONTRACT")
-def test_model_inference_embeddings_can_select_the_only_compatible_deployment(client):
-    response = client.post(
-        "/models/embeddings?api-version=2024-05-01-preview",
-        headers=API_HEADERS,
-        json={"input": "hello"},
-    )
-    assert response.status_code == 200
-    assert response.json()["model"] == "text-embedding-demo"
+def test_model_inference_must_be_told_which_deployment(client):
+    """Even where one could answer: live refused embeddings with no ``model`` though it had one such deployment."""
+    for path, body, status in (
+        ("embeddings", {"input": "hello"}, 404),
+        ("chat/completions", {"messages": [{"role": "user", "content": "hello"}]}, 400),
+    ):
+        for named in ({}, {"model": ""}):
+            response = client.post(f"/models/{path}", headers=API_HEADERS, json={**body, **named})
+            assert response.status_code == status, (path, named)
 
 
 @pytest.mark.parametrize(

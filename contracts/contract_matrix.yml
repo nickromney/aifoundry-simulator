@@ -528,7 +528,7 @@ contracts:
     doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md]
     owner_tests:
       - tests/test_chat.py::test_model_inference_extra_parameters_are_not_silent
-      - tests/test_chat.py::test_model_inference_embeddings_can_select_the_only_compatible_deployment
+      - tests/test_chat.py::test_model_inference_must_be_told_which_deployment
       - tests/test_live_refusals.py::test_another_publishers_model_is_told_apart_by_its_name
     assertion_kind: http-json
 

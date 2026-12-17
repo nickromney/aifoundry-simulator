@@ -107,13 +107,12 @@ Each was checked against the current code or a test.
   sent them on each model answer. The example config limits `gpt-demo` and `text-embedding-demo`, not `gpt-nofilter`.
 - `x-ms-region` is always `local-simulator`. Live named a region. A refusal no recording covers has the headers of
   the nearest one that was ([which reply has which](#which-reply-has-which)).
-- Some requests are refused on one side only, as recorded on 17 December 2026. `STILL_DIFFERENT` in
-  `scripts/live_replay.py` lists them all, and a test holds that each still differs:
-  - Live embeddings took an unknown field and `dimensions: 1`. Here both are a 400.
-  - Live Responses took `text.verbosity: "low"`, `include` with `reasoning.encrypted_content` or
-    `message.output_text.logprobs`, and a reasoning item from an unstored answer. Here each is a 400.
-  - Live refused a 600-character `user`, `safety_identifier` and `prompt_cache_key`. Here no length is enforced.
-  - On `/models`, live refused a field it was told to drop, and embeddings with no `model`. Here both are answered.
+- Four recorded requests are still answered differently on purpose. `STILL_DIFFERENT` in `scripts/live_replay.py`
+  lists them with the reasons, and a test holds that each still differs:
+  - `include` with `message.output_text.logprobs` is a 400 here: there are no log probabilities to send.
+  - A reasoning item from an unstored answer, sent back without its `encrypted_content`, is a 400 here. Live took it.
+  - `/models` chat with text for `stream` is a 422 here. Live took it, on `Mistral-Large-3`.
+  - `/models` embeddings on a chat model is a 400 here. Live answered 200 with no body.
 - The refusals of a chat model that is not Azure OpenAI's were recorded for one model, `Mistral-Large-3`, and are
   used here for every deployment whose `model` does not have an Azure OpenAI name. `/models` chat uses that model's
   422 for every deployment but a reasoning one, `gpt-4o-mini` included, which was not recorded.

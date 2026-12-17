@@ -68,29 +68,10 @@ SEPARATE |= {
 }
 # Refused by one side and not by the other. tests/test_live_refusals.py holds that each of them still is.
 STILL_DIFFERENT = {
-    **dict.fromkeys(
-        ("e-unknown-field-account", "e-unknown-field-deployment", "e-unknown-field-models"),
-        "live embeddings took a field they do not know",
-    ),
-    **dict.fromkeys(("e-extra-error-models", "e-extra-pass-through-models"), "the same, whatever the header said"),
-    **dict.fromkeys(
-        ("e-dimensions-1-account", "e-dimensions-1-deployment", "e-dimensions-1-models"),
-        "live embeddings took fewer than 8 dimensions",
-    ),
-    "e-missing-model-models": "the simulator picks the only embeddings deployment there is",
     "e-chat-model-models": "live answered 200 with no body, which is taken for a fault of its own",
-    "p-extra-drop-models": "live refused the field that the header said to drop",
-    "p-stream-text-models": "live took text for a boolean",
-    **dict.fromkeys(
-        ("f-label-600-user", "f-label-600-safety_identifier", "f-label-600-prompt_cache_key"),
-        "live limits their length",
-    ),
-    **dict.fromkeys(
-        ("f-include-message.output_text.logprobs", "f-include-reasoning.encrypted_content", "f-reasoning-made"),
-        "the simulator has no value to include",
-    ),
-    "f-text-verbosity": "the simulator has one verbosity",
-    "g-reasoning-without-encrypted": "live took a reasoning item from an unstored answer",
+    "p-stream-text-models": "live took text for a boolean, and what it takes for true is not recorded",
+    "f-include-message.output_text.logprobs": "the simulator has no log probabilities to include",
+    "g-reasoning-without-encrypted": "live took it once, and also says that such an item is not persisted",
 }
 # Rate headers live sent on a refusal the simulator makes before it asks the limit.
 UNMETERED = {"e-chat-model-account", "e-chat-model-deployment"}

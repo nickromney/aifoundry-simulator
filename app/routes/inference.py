@@ -97,24 +97,17 @@ def _kind(operation: Operation) -> str:
     return "embeddings" if operation is Operation.EMBEDDINGS else "chat"
 
 
-async def _model_inference_model(request: Request, kind: str) -> str:
-    """The deployment a Model Inference request names, or the only one of its kind when it names none."""
+async def _named_model(request: Request) -> str:
+    """The deployment a request's body names."""
     model = (await wire.read_json_body(request)).get("model")
-    if model not in (None, ""):
-        if not isinstance(model, str):
-            raise refusals.no_model()
-        return model
-    candidates = [deployment for deployment in _state(request).config.deployments.values() if deployment.kind == kind]
-    if len(candidates) != 1:
+    if not isinstance(model, str) or not model:
         raise refusals.no_model()
-    return candidates[0].name
+    return model
 
 
 async def _v1_model(request: Request, kind: str) -> str:
     """The deployment a v1 request names, or the one the model router picks."""
-    model = (await wire.read_json_body(request)).get("model")
-    if not isinstance(model, str) or not model:
-        raise refusals.no_model()
+    model = await _named_model(request)
     deployments = _state(request).config.deployments
     if model == MODEL_ROUTER_AUTO and kind == "chat" and model not in deployments:
         # Azure picks a model and names it in the response. Here the first chat deployment answers, unless one is
@@ -136,7 +129,7 @@ async def _deployment(request: Request, endpoint: Endpoint, operation: Operation
         if version not in (None, errors.MODEL_INFERENCE_API_VERSION):
             raise refusals.not_served()
         await _authenticate(request)
-        name = await _model_inference_model(request, kind)
+        name = await _named_model(request)
     else:
         await _v1_gates(request)
         name = await _v1_model(request, kind)

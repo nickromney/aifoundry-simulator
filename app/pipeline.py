@@ -27,7 +27,6 @@ from app.tools import ToolCall
 from app.wire import Answer
 
 _MESSAGE_ROLES = {"assistant", "developer", "system", "tool", "user"}
-_MODEL_INFERENCE_EXTRA_PARAMETERS = {"error", "drop", "pass-through"}
 
 _MODEL_INFERENCE_CHAT_FIELDS = {
     "frequency_penalty",
@@ -41,7 +40,6 @@ _MODEL_INFERENCE_CHAT_FIELDS = {
     "temperature",
     "top_p",
 }
-_MODEL_INFERENCE_EMBEDDING_FIELDS = {"dimensions", "encoding_format", "input", "input_type", "model"}
 
 
 # Chat fields the service takes and the simulator does nothing with. It says so, where live would not have refused.
@@ -80,24 +78,6 @@ def _field_refused(field: str, value: Any, *, other_publisher: bool = False) -> 
     if field in _CHAT_NOT_SIMULATED:
         return refusals.unsupported(field, value)
     return refusals.unknown_field(field, value, other_publisher=other_publisher)
-
-
-def _prepare_model_inference_body(body: dict[str, Any], supported: set[str], extra_parameters: str) -> dict[str, Any]:
-    """Apply the documented ``extra-parameters`` policy before validation."""
-    if extra_parameters not in _MODEL_INFERENCE_EXTRA_PARAMETERS:
-        raise refusals.invalid("'extra-parameters' must be 'error', 'drop', or 'pass-through'.", "extra-parameters")
-    if "extra-parameters" in body:
-        raise refusals.unsupported("extra-parameters", body["extra-parameters"])
-    unsupported = [key for key in body if key != "extra-parameters" and key not in supported]
-    if extra_parameters == "drop":
-        return {key: value for key, value in body.items() if key not in unsupported}
-    if unsupported:
-        # ``pass-through`` sends it to the model, which refused it just the same.
-        field = unsupported[0]
-        if supported is _MODEL_INFERENCE_EMBEDDING_FIELDS:
-            raise refusals.unsupported(field, body[field])
-        raise _field_refused(field, body[field])
-    return {key: value for key, value in body.items() if key != "extra-parameters"}
 
 
 def _message_text(message: dict[str, Any], *, field: str = "messages") -> str:
@@ -175,7 +155,7 @@ def _validate_messages(messages: Any, *, model_inference: bool) -> list[dict[str
 
 
 def _validate_chat_body(
-    body: dict[str, Any], *, model_inference: bool, extra_parameters: str = "error", other_publisher: bool = False
+    body: dict[str, Any], *, model_inference: bool, other_publisher: bool = False
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     supported = (
         _MODEL_INFERENCE_CHAT_FIELDS
@@ -203,8 +183,6 @@ def _validate_chat_body(
             "user",
         }
     )
-    if model_inference:
-        body = _prepare_model_inference_body(body, supported, extra_parameters)
     for field in body:
         if field not in supported:
             raise _field_refused(field, body[field], other_publisher=other_publisher)
@@ -348,7 +326,6 @@ async def run_chat_completion(
         body,
         model_inference=model_inference,
         other_publisher=model_rules.other_publisher(deployment),
-        extra_parameters=request.headers.get("extra-parameters", "error"),
     )
     stream = body.get("stream", False)
     include_usage = _wants_stream_usage(body)
@@ -424,30 +401,8 @@ def _embeddings_input_limits(inputs: list[str], *, is_list: bool) -> tuple[str, 
     return None if empty is None else (f"Invalid 'input[{empty}]': input cannot be an empty string.", None)
 
 
-def _validate_embeddings_body(
-    body: dict[str, Any],
-    deployment: Deployment,
-    *,
-    model_inference: bool,
-    extra_parameters: str = "error",
-) -> tuple[dict[str, Any], list[str], int, str]:
-    supported = (
-        _MODEL_INFERENCE_EMBEDDING_FIELDS
-        if model_inference
-        else {
-            "dimensions",
-            "encoding_format",
-            "input",
-            "input_type",
-            "model",
-            "user",
-        }
-    )
-    if model_inference:
-        body = _prepare_model_inference_body(body, supported, extra_parameters)
-    for field in body:
-        if field not in supported:
-            raise refusals.unsupported(field, body[field])
+def _validate_embeddings_body(body: dict[str, Any], deployment: Deployment) -> tuple[list[str], int, str]:
+    """The inputs, dimensions and encoding of an embeddings request. Live took any field it does not know."""
     raw_input = body.get("input")
     if raw_input == []:
         # Live answered this, and an empty string in a list, alike on all three routes, Model Inference included.
@@ -478,14 +433,14 @@ def _validate_embeddings_body(
     dimensions = deployment.dimensions
     if "dimensions" in body:
         requested = body["dimensions"]
-        if isinstance(requested, bool) or not isinstance(requested, int) or not 8 <= requested <= deployment.dimensions:
+        if isinstance(requested, bool) or not isinstance(requested, int) or not 1 <= requested <= deployment.dimensions:
             raise refusals.invalid(
-                f"'dimensions' must be between 8 and {deployment.dimensions} for this deployment.", "dimensions"
+                f"'dimensions' must be between 1 and {deployment.dimensions} for this deployment.", "dimensions"
             )
         dimensions = requested
     if "user" in body and not isinstance(body["user"], str):
         raise refusals.invalid("'user' must be a string.", "user")
-    return body, inputs, dimensions, encoding_format
+    return inputs, dimensions, encoding_format
 
 
 async def run_embeddings(
@@ -494,14 +449,8 @@ async def run_embeddings(
     request: Request,
     endpoint: Endpoint,
 ) -> Answer:
-    model_inference = endpoint is Endpoint.MODEL_INFERENCE
     body = await wire.read_json_body(request)
-    _, inputs, dimensions, encoding_format = _validate_embeddings_body(
-        body,
-        deployment,
-        model_inference=model_inference,
-        extra_parameters=request.headers.get("extra-parameters", "error"),
-    )
+    inputs, dimensions, encoding_format = _validate_embeddings_body(body, deployment)
 
     latency = latency_ms(deployment)
     if latency > 0:

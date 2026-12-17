@@ -31,7 +31,7 @@ deployment name.
 | --- | --- |
 | Azure OpenAI deployment routes | Text chat completions and text embeddings; `api-version` is required. Without one, or with one before `2023-03-15` for chat or `2022-12-01` for embeddings, or dated in the future, the answer is live's 404 `Resource not found`; other dates are not checked against a list. |
 | Foundry v1 | Chat completions, embeddings, text-only Responses, conversations, and model catalog; `api-version` is optional and accepts `v1` or `preview` when supplied. |
-| Azure AI Model Inference | Chat and embeddings at `api-version=2024-05-01-preview` or with no version; live answered any other, `2025-04-01` included, with 404 `Resource not found`. A reasoning model's chat has the v1 request rules and errors, as live; others have the ones recorded for `Mistral-Large-3`. Request `model` may be omitted only when exactly one compatible deployment exists. |
+| Azure AI Model Inference | Chat and embeddings at `api-version=2024-05-01-preview` or with no version; live answered any other, `2025-04-01` included, with 404 `Resource not found`. A reasoning model's chat has the v1 request rules and errors, as live; others have the ones recorded for `Mistral-Large-3`. `model` is required, as live. |
 
 Chat supports text messages, stop sequences, token limits, deterministic
 sampling-field validation, and OpenAI-style SSE. Embeddings support string or
@@ -227,13 +227,14 @@ rules. The Model Inference route (`/models/chat/completions`) has the chat rules
   it takes unread. Any other is a 400 naming `input`. This is **adapted**.
   The error is live's for an id it never made, `Item with id '...' not found.`
   Live took the item of an unstored answer, recorded once; the simulator has not
-  kept them. Items added to a conversation are not checked.
+  kept them, so one sent back must keep its `encrypted_content`, which every item
+  here has. Items added to a conversation are not checked.
 
 Some things a real reasoning model does are not simulated. It decides for
 itself how long to think, and may spend nothing even at a named effort. A
 deployment of a model that is not listed has no default effort and reasons only
-when asked. Live reasoning items also carry `encrypted_content` and a
-`response_id`, which are left out. A
+when asked. An item's `encrypted_content` is made up, and the `response_id` live
+items carry is left out. A
 `reasoning.summary` other than `"auto"` on a listed model is refused, and so are
 `reasoning.context` and `reasoning.mode` unless they have the values every reply
 reports, `all_turns` and `standard`.
@@ -254,24 +255,28 @@ curl -s "http://localhost:8020/openai/v1/responses" \
 - A Responses reply also has what the account endpoint reports for fields the
   request left out: `background: false`, `top_logprobs: 0`, the two
   penalties at `0.0`, and `max_tool_calls`, `moderation`, `prompt_cache_key`,
-  `safety_identifier` and `user` as `null`. `text.verbosity` is `medium`, the only
-  value taken, and `tool_choice` is `auto` unless the request names one. A
+  `safety_identifier` and `user` as `null`. `text.verbosity` is `medium` and
+  `tool_choice` is `auto` unless the request names one. A
   reasoning model's deployment reports `temperature: 1` and `top_p: 0.98` when
   they are not sent; any other reports `null`.
 - Responses takes these fields, which change nothing here. This is **adapted**:
   a value of the wrong type or an unknown one is refused as live refused it.
   - `user`, `safety_identifier` and `prompt_cache_key`: any string, reported back.
-    Live limits their length; the simulator does not. `cached_tokens` is always 0.
+    `safety_identifier` may be 128 characters long and the others 64, as live.
+    `cached_tokens` is always 0.
   - `truncation`: `auto` or `disabled`, reported back. There is no context window
     to run out of, so `auto` never drops a turn.
   - `include`: the values for hosted tools and images, which no answer here has:
     `code_interpreter_call.outputs`, `computer_call_output.output.image_url`,
     `file_search_call.results`, `message.input_image.image_url`,
-    `web_search_call.action.sources` and `web_search_call.results`.
+    `web_search_call.action.sources` and `web_search_call.results`. Also
+    `reasoning.encrypted_content`, which every reasoning item has here anyway, as
+    live; its value is made up.
+  - `text.verbosity`: `low`, `medium` or `high`, reported back. No answer is
+    shorter or longer for it.
 - Responses refuses these with `parameter_not_supported`, because the answer would
   lack what they ask for, or because nothing here does what they set:
-  - `include` with `reasoning.encrypted_content` or `message.output_text.logprobs`;
-  - `text.verbosity` other than `medium`;
+  - `include` with `message.output_text.logprobs`;
   - `background`, `context_management`, `max_tool_calls`, `moderation`, `prompt`,
     `prompt_cache_retention`, `stream_options` and `top_logprobs`.
 - Every 200 from a model route carries `x-ms-served-model`, the
@@ -298,11 +303,10 @@ The following are not implemented and therefore return a structured
 A field the service itself does not know is refused in the service's words
 instead, as `unknown_parameter`.
 
-On Model Inference routes, the `extra-parameters` request header accepts
-`error` (default), `drop` and `pass-through`. `pass-through` means forwarding
-an unknown parameter to a model. The one model recorded refused it just as with
-`error`, so the simulator does too; live also refused it with `drop`, which
-here drops it. That is a statement about this one header, not a
+On Model Inference routes, the `extra-parameters` request header changes
+nothing. Microsoft documents `error`, `drop` and `pass-through`; both models
+recorded on 17 December 2026 refused an unknown chat field with each of them, and
+embeddings took one with each. That is a statement about this one header, not a
 decision about real models. Whether the simulator should ever call one is an
 open, unaccepted question, written up as the proposed
 [ADR 0003](adr/0003-optional-remote-model-adapter.md). A Model

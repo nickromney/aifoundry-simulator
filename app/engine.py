@@ -44,6 +44,7 @@ RESPONSE_DEFAULTS: dict[str, Any] = {
     "service_tier": "default",
 }
 TEXT_VERBOSITY = "medium"
+TEXT_VERBOSITIES = ("low", "medium", "high")
 
 # Reasoning tokens spent before the answer, by effort. A real model decides how
 # long to think; fixed numbers keep usage and truncation predictable. "low" is
@@ -298,6 +299,7 @@ def responses_payload(
     tool_call: ToolCall | None = None,
     structured: str | None = None,
     text_format: dict[str, Any] | None = None,
+    verbosity: str | None = None,
     tools: list[dict[str, Any]] | None = None,
     tool_choice: Any = None,
     parallel_tool_calls: bool = True,
@@ -327,7 +329,10 @@ def responses_payload(
     reasoning_tokens, answer_tokens = _spend_reasoning(reasoning_effort if reasoning_spent else None, max_output_tokens)
     output: list[dict[str, Any]] = []
     if reasoning_tokens:
-        output.append({"id": f"rs_{uuid.uuid4().hex[:24]}", "type": "reasoning", "summary": [], "content": []})
+        # Every live item held its reasoning encrypted, asked for or not. Here that is only letters.
+        sealed = f"simulated-{uuid.uuid4().hex}"
+        item = {"id": f"rs_{uuid.uuid4().hex[:24]}", "type": "reasoning", "summary": [], "content": []}
+        output.append({**item, "encrypted_content": sealed})
     if reasoning_tokens and answer_tokens == 0:
         completion, status, output_tokens = "", "incomplete", 0
     elif tool_call is not None:
@@ -384,7 +389,7 @@ def responses_payload(
         "store": store,
         "output": output,
         "temperature": temperature,
-        "text": {"format": text_format or {"type": "text"}, "verbosity": TEXT_VERBOSITY},
+        "text": {"format": text_format or {"type": "text"}, "verbosity": verbosity or TEXT_VERBOSITY},
         # Live reports "auto" when the request names no choice, with tools or without.
         "tool_choice": tool_choice if tool_choice is not None else "auto",
         "tools": tools or [],

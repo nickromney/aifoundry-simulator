@@ -62,13 +62,17 @@ def _chat_overhead(body: dict[str, Any]) -> int:
 
 def _characters(value: Any) -> int:
     """The characters of prompt text in a request field: strings, lists of them, and messages' or parts' text."""
-    if isinstance(value, str):
-        return len(value)
-    if isinstance(value, list):
-        return sum(_characters(item) for item in value)
-    if isinstance(value, dict):
-        return sum(_characters(value.get(field)) for field in ("content", "text", "output"))
-    return 0
+    # Not recursive: a body may nest deeper than Python's stack goes.
+    found, waiting = 0, [value]
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, str):
+            found += len(value)
+        elif isinstance(value, list):
+            waiting.extend(value)
+        elif isinstance(value, dict):
+            waiting.extend(value.get(field) for field in ("content", "text", "output"))
+    return found
 
 
 def _earlier_characters(state: AppState, body: dict[str, Any]) -> int:
