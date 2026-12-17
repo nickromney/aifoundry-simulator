@@ -25,8 +25,7 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   under a project only, `/openai/v1/conversations`
 - Azure AI Model Inference routes: `POST /models/chat/completions`,
   `/models/embeddings` with `2024-05-01-preview` or no version, as live, and
-  `extra-parameters` request-header handling (`error`, `drop` and
-  `pass-through`, which refuses an unknown field as `error` does). Azure treats this
+  an `extra-parameters` request header that changes nothing, as live. Azure treats this
   surface as legacy: the `azure-ai-inference` SDK is retired and its
   [migration guide](https://learn.microsoft.com/en-us/azure/foundry/how-to/model-inference-to-openai-migration)
   sends callers to `/openai/v1`. The REST routes are kept here for gateways

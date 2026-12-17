@@ -340,9 +340,16 @@ def test_a_reasoning_item_the_simulator_did_not_make_is_refused(client):
     for empty in ("", None, 5):
         assert error(replay({**made_up, "encrypted_content": empty}))["param"] == "input"
 
+    def bare(answer):
+        return {name: value for name, value in answer["output"][0].items() if name != "encrypted_content"}
+
     stored = respond(client, reasoning={"effort": "low"}).json()
-    assert replay(stored["output"][0], store=False).status_code == 200
+    assert replay(bare(stored), store=False).status_code == 200
     assert client.delete(f"{V1}/responses/{stored['id']}", headers=API_HEADERS).status_code == 200
-    assert error(replay(stored["output"][0]))["param"] == "input"
+    assert error(replay(bare(stored)))["param"] == "input"
     unstored = respond(client, reasoning={"effort": "low"}, store=False).json()
-    assert error(replay(unstored["output"][0]))["param"] == "input"
+    assert error(replay(bare(unstored)))["param"] == "input"
+    # Whole, it carries what it needs, as live's do whether or not the request asked for it.
+    assert replay(unstored["output"][0], store=False).status_code == 200
+    asked = respond(client, reasoning={"effort": "low"}, include=["reasoning.encrypted_content"]).json()
+    assert asked["output"][0].keys() == unstored["output"][0].keys()

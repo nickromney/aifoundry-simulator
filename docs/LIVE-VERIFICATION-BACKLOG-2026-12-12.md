@@ -207,18 +207,17 @@ Still open:
 ## 10. Responses fields, reasoning items and a caller's request id
 
 Found missing on 17 December 2026, and most of them recorded later that day in
-`tests/fixtures/live_refusals.json`. The errors are corrected from them. What
-live took and the simulator refuses, or the reverse, is not yet: those are the
-second, third and fifth rows and `text.verbosity`.
+`tests/fixtures/live_refusals.json`. The simulator is corrected from them, but for
+what [FIDELITY.md](FIDELITY.md) says still differs.
 
 | Question | Simulator now |
 | --- | --- |
 | A reasoning item with an unknown id, with `store` true and false | 400 `Item with id '...' not found.`, as live |
-| The reasoning item of an answer made with `store: false`, sent back with and without `encrypted_content` | Refused without, taken with |
-| `user`, `safety_identifier` and `prompt_cache_key`: are they reported back, and how long may they be | Reported back, any length |
+| The reasoning item of an answer made with `store: false`, sent back with and without `encrypted_content` | Refused without, where live took it; taken with |
+| `user`, `safety_identifier` and `prompt_cache_key`: are they reported back, and how long may they be | Reported back; 400 above 64, 128 and 64 characters, as live |
 | `truncation: "auto"`, and an unknown value | Taken and reported; 400 `invalid_value`, as live |
-| `include` with each value, and an unknown one | Taken for hosted tools and images, else 400 |
-| `text: {"verbosity": "low"}`, and an unknown field in `text` | 400 naming `text.verbosity`; 400 `unknown_parameter` |
+| `include` with each value, and an unknown one | Taken, but for log probabilities; 400 `invalid_value`, as live |
+| `text: {"verbosity": "low"}`, and an unknown field in `text` | Taken and reported, as live; 400 `unknown_parameter` |
 | A request that sends `x-ms-client-request-id` | The value comes back. Recorded on 17 December 2026: live did the same |
 | `apim-request-id` on a reply that no gateway passed on | Always sent |
 | Whether a request refused with a 400 counts against the rate limit | Counted and charged, and the 400 does not say so |

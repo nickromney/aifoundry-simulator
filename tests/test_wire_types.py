@@ -223,9 +223,6 @@ VALID_ANYWAY: dict[tuple[str, str], dict[str, tuple[Any, ...]]] = {
     ("POST", "/openai/v1/embeddings"): {"input": ("",)},
     ("POST", "/models/embeddings"): {
         "input": ("",),
-        # A known gap, held by test_a_model_inference_model_that_is_not_a_string_is_refused: the one embeddings
-        # deployment answers whatever ``model`` holds, where the chat route refuses a non-string.
-        "model": tuple(WRONG),
     },
     ("POST", "/openai/v1/responses"): {"input": ("",)},
     ("POST", "/openai/v1/conversations"): {
@@ -377,7 +374,6 @@ def test_every_route_says_how_it_refuses_a_body():
 
 
 def test_a_model_inference_model_that_is_not_a_string_is_refused(client):
-    # A model may be left out where one deployment can answer, but a model that is sent must be a name.
     chat = client.post(
         "/models/chat/completions?api-version=2024-05-01-preview", headers=API_HEADERS, json={**CHAT, "model": True}
     )
@@ -385,11 +381,6 @@ def test_a_model_inference_model_that_is_not_a_string_is_refused(client):
     body = {"input": "hello", "model": True}
     response = client.post("/models/embeddings?api-version=2024-05-01-preview", headers=API_HEADERS, json=body)
     assert (response.status_code, _error_code(response)) == (404, "DeploymentNotFound")
-    # An empty name is still read as no model, as before: the one embeddings deployment answers.
-    blank = client.post(
-        "/models/embeddings?api-version=2024-05-01-preview", headers=API_HEADERS, json={"input": "hello", "model": ""}
-    )
-    assert blank.status_code == 200
 
 
 @pytest.mark.parametrize("route", sorted(TARGETS), ids=lambda route: f"{route[0]} {route[1]}")

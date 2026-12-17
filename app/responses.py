@@ -172,19 +172,22 @@ NOT_SIMULATED_FIELDS = frozenset(
     "background context_management max_tool_calls moderation prompt prompt_cache_retention stream_options"
     " top_logprobs".split()
 )
-# Fields that say who is asking or what to cache alike. Nothing here depends on either, so they are only reported back.
-LABEL_FIELDS = ("user", "safety_identifier", "prompt_cache_key")
-# What ``include`` can ask for. These belong to hosted tools and images, which no answer here has, so asking adds nothing.
+# Fields that say who is asking or what to cache alike, and the longest each may be. Nothing here depends on either,
+# so they are only reported back.
+LABEL_FIELDS = {"user": 64, "safety_identifier": 128, "prompt_cache_key": 64}
+# What ``include`` can ask for that changes nothing: hosted tools and images, which no answer here has, and a
+# reasoning item's encrypted content, which it has anyway, as live.
 INCLUDED_NOTHING = (
     "code_interpreter_call.outputs",
     "computer_call_output.output.image_url",
     "file_search_call.results",
     "message.input_image.image_url",
+    "reasoning.encrypted_content",
     "web_search_call.action.sources",
     "web_search_call.results",
 )
-# These would add a field to a text answer, which the simulator has no value for.
-NOT_SIMULATED_INCLUDES = ("message.output_text.logprobs", "reasoning.encrypted_content")
+# This would add what the simulator has no value for.
+NOT_SIMULATED_INCLUDES = ("message.output_text.logprobs",)
 # Every one, in the order live lists them.
 INCLUDES = (
     "file_search_call.results",
@@ -270,9 +273,9 @@ def _check_text(text: Any) -> None:
     for field in text:
         if field not in ("format", "verbosity"):
             raise refusals.unknown_field(f"text.{field}", text[field])
-    # The verbosity every reply reports is taken, so a client can send it back.
-    if text.get("verbosity") not in (None, engine.TEXT_VERBOSITY):
-        raise refusals.unsupported("text.verbosity", text["verbosity"])
+    # Reported back, and no answer here is longer or shorter for it.
+    if text.get("verbosity") not in (None, *engine.TEXT_VERBOSITIES):
+        raise refusals.invalid("'text.verbosity' must be 'low', 'medium' or 'high'.", "text.verbosity")
 
 
 def _validate_responses_body(  # noqa: C901 - one check per field
@@ -325,9 +328,19 @@ def _validate_responses_body(  # noqa: C901 - one check per field
     for field in ("stream", "store"):
         if field in body and not isinstance(body[field], bool):
             raise refusals.wrong_type(field, body[field], "boolean")
-    for field in LABEL_FIELDS:
-        if not isinstance(body.get(field), str | None):
-            raise refusals.wrong_type(field, body[field], "string")
+    for field, longest in LABEL_FIELDS.items():
+        label = body.get(field)
+        if label is None:
+            continue
+        if not isinstance(label, str):
+            raise refusals.wrong_type(field, label, "string")
+        if len(label) > longest:
+            raise refusals.azure_words(
+                f"Invalid '{field}': string too long. Expected a string with maximum length {longest}, "
+                f"but got a string with length {len(label)} instead.",
+                param=field,
+                code="string_above_max_length",
+            )
     _check_include(body.get("include"))
     metadata = body.get("metadata", {})
     if not wire.is_metadata(metadata):
@@ -450,6 +463,7 @@ class _ResponsesWire:
                 request.text_format, model=deployment.name, prompt=engine.last_user_message(messages)
             ),
             text_format=text_format,
+            verbosity=body.get("text", {}).get("verbosity"),
             tools=body.get("tools"),
             tool_choice=body.get("tool_choice"),
             parallel_tool_calls=body.get("parallel_tool_calls", True),

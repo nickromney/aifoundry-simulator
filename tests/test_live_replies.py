@@ -45,7 +45,6 @@ NOT_SIMULATED = {
     # Live only: the account's programmes, the project's agent, a cache setting and hosted tools' usage.
     *(f".{name}" for name in "access_programs agent_reference prompt_cache_retention tool_usage".split()),
     ".output.response_id",
-    ".output.encrypted_content",
     ".output.phase",
     ".output.content.logprobs",
     ".obfuscation",

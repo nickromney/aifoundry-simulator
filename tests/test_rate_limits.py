@@ -685,3 +685,20 @@ def test_an_admitted_request_builds_no_refusal(monkeypatch):
     now[0] += 59
     assert limiter.admit(_deployment("d", tokens_per_minute=10), 4).exceeded == "tokens"
     assert built == [{"exceeded": "tokens", "remaining_tokens": 0}]
+
+
+@pytest.mark.contract("RATE-LIMIT-TOKENS")
+def test_a_deeply_nested_prompt_is_refused_and_not_a_server_error(make_client):
+    """The estimate on arrival reads a prompt before it is checked, however deep it goes."""
+    client, _ = limited_client(
+        make_client, chat={"tokens_per_minute": 10_000}, embeddings={"tokens_per_minute": 10_000}
+    )
+    for depth in (900, 5000):
+        nested = "[" * depth + "]" * depth
+        for path, field in ((EMBEDDINGS_PATH, "input"), (CHAT_PATH, "messages"), ("/openai/v1/responses", "input")):
+            refused = client.post(
+                path,
+                headers={**API_HEADERS, "content-type": "application/json"},
+                content=f'{{"model": "gpt-demo", "{field}": {nested}}}',
+            )
+            assert refused.status_code == 400, (path, depth)

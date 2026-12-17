@@ -4,7 +4,7 @@
 on the model routes' replies to a caller the service recognised, but for a
 project's Responses and ``/models`` embeddings. ``x-ms-region``,
 ``x-request-id`` and the rate headers depend on how far a request got. tests/test_live_surface_replies.py
-holds the same for the 377 requests ``make replay`` sends; these are the rest.
+holds the same for the 393 requests ``make replay`` sends; these are the rest.
 """
 
 from __future__ import annotations
