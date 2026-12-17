@@ -45,8 +45,9 @@ contracts:
     module: app/main.py
     doc_refs: [docs/SCOPE.md, docs/CONSOLE.md]
     owner_tests:
-      - tests/test_console.py::test_the_console_is_served_from_three_local_files
+      - tests/test_console.py::test_the_console_is_served_from_local_files
       - tests/test_console.py::test_the_console_loads_nothing_from_elsewhere_and_holds_no_key
+      - tests/test_console.py::test_the_create_form_starts_from_the_defaults_the_api_would_fill_in
     assertion_kind: http-static
 
   - id: CONFIG-LOAD

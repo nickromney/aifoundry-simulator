@@ -11,7 +11,7 @@ default is http://localhost:8022, not the usual 8020; any other URL needs --yes.
     uv run --with playwright==1.65.3 scripts/screenshots.py http://localhost:9000 --yes
 
 Playwright is not a project dependency: it comes from `uv run --with`, and its
-browser must already be installed (version 1.65.3 wants chromium-1255).
+browser must already be installed (make test-console-browser).
 Environment: FOUNDRY_URL, FOUNDRY_ADMIN_KEY, FOUNDRY_API_KEY (the demo keys of
 examples/foundry.json by default), SCREENSHOT_SCALE (default 1).
 """

@@ -2,6 +2,8 @@
 
 COMPOSE ?= docker compose
 UV_RUN ?= uv run
+# Not a project dependency: only the console's browser tests and the screenshots use it.
+PLAYWRIGHT ?= playwright==1.65.3
 
 FOUNDRY_PORT ?= 8020
 FOUNDRY_BASE_URL ?= http://127.0.0.1:$(FOUNDRY_PORT)
@@ -17,7 +19,7 @@ BENCHMARK_ENTRIES ?= 128
 
 # `make help` is generated from the ## comments, under the ##@ headings. Keep targets
 # sorted within each heading, and the verification skill last: its targets are in the include.
-.PHONY: benchmark build compose-config diagrams down fmt fuzz golden-check help hooks journey journey-down lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc replay restart scan screenshots smoke smoke-cache smoke-foundry smoke-safety test up up-keyless
+.PHONY: benchmark build compose-config diagrams down fmt fuzz golden-check help hooks journey journey-down lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc replay restart scan screenshots smoke smoke-cache smoke-foundry smoke-safety test test-console test-console-browser up up-keyless
 
 ##@ Stack lifecycle
 
@@ -113,13 +115,14 @@ lint-shell: ## shellcheck over scripts/
 lint-yaml: ## yamllint over the repo
 	$(UV_RUN) --extra dev yamllint .
 
-local-ci: ## gitleaks, lint, test, compose-config, provider-check, verify-test (pre-push gate)
+local-ci: ## gitleaks, lint, test, test-console, compose-config, provider-check, verify-test (pre-push gate)
 	@for tool in uv docker gitleaks go gofmt shellcheck bats; do \
 		command -v $$tool >/dev/null 2>&1 || { echo "$$tool is required for local CI"; exit 1; }; \
 	done
 	gitleaks detect --source . --config .gitleaks.toml --redact
 	@$(MAKE) --no-print-directory lint
 	@$(MAKE) --no-print-directory test
+	@$(MAKE) --no-print-directory test-console
 	@$(MAKE) --no-print-directory compose-config
 	@$(MAKE) --no-print-directory provider-check
 	@$(MAKE) --no-print-directory verify-test
@@ -152,12 +155,18 @@ screenshots: build ## Retake docs/screenshots in light and dark against a throwa
 	@set -e; docker run --rm --detach --name foundry-screenshots --publish 127.0.0.1:8022:8000 aifoundry-simulator:latest >/dev/null; \
 	trap 'docker rm --force foundry-screenshots >/dev/null' EXIT; \
 	curl --silent --fail --output /dev/null --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8022/foundry/health; \
-	$(UV_RUN) --with playwright==1.65.3 python scripts/screenshots.py
+	$(UV_RUN) --with $(PLAYWRIGHT) python scripts/screenshots.py
 
 test: ## Run pytest with branch coverage
 	$(UV_RUN) --extra dev pytest -q --cov=app --cov-branch --cov-report=term-missing --cov-report=xml
 	mkdir -p coverage-reports
 	cp coverage.xml coverage-reports/python-coverage-report.xml
+
+test-console: ## Use the console in headless Chromium (once: make test-console-browser)
+	$(UV_RUN) --extra dev --with $(PLAYWRIGHT) pytest -q tests/browser
+
+test-console-browser: ## Download the Chromium that test-console and screenshots use
+	$(UV_RUN) --with $(PLAYWRIGHT) playwright install chromium
 
 ##@ Terraform provider (terraform-provider-foundrysim, needs Go)
 

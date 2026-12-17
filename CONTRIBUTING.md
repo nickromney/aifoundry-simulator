@@ -13,11 +13,13 @@ make hooks          # lefthook pre-commit (staged lint) + pre-push (local-ci)
 ## Before opening a PR
 
 ```bash
-make local-ci       # gitleaks, lint, test, compose-config, provider-check, verify-test
+make local-ci       # gitleaks, lint, test, test-console, compose-config, provider-check, verify-test
 ```
 
 The gate needs uv, Docker, gitleaks, Go, shellcheck and bats, and names any
-that is missing. `make prereqs` checks for them all at once. After changing
+that is missing. `make prereqs` checks for them all at once. The console's
+browser tests also need Chromium: run `make test-console-browser` once, and
+again when the Playwright version in the `Makefile` changes. After changing
 management resources or the Terraform provider, also run
 `make provider-testacc`: the gate checks the provider's schema against
 `contracts/management_resources.json` (`make provider-contract` rewrites it

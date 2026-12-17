@@ -155,7 +155,7 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   is resolved (no key, unknown deployment) is not logged. Content Safety and
   Language calls are not logged. In memory only; `reset` starts a new log
 - `GET /foundry/console/`: an operator console served by the simulator
-  itself as three static files, laid out like the Foundry portal (Home,
+  itself as four static files, laid out like the Foundry portal (Home,
   Build, Manage) with a separate group for simulator-only controls. It
   reads and writes through the management API and asks for the admin key in
   the page; it is not a copy of the Foundry portal and has no agents,
