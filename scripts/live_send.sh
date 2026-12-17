@@ -4,7 +4,9 @@
 # NAME.headers and NAME.body. Like live_capture.sh it needs only sh and curl and
 # reads a bearer token from stdin. A request that already has a reply is skipped,
 # so a stopped run can be continued. NAME.method names a method other than POST,
-# and such a request is sent without a body.
+# and such a request is sent without a body. NAME.raw is sent in place of the
+# JSON body, and NAME.header holds one request header, as
+# scripts/live_refusal_probes.py writes them.
 #
 #   CAPTURE_BASE            URL that the paths are appended to
 #   CAPTURE_DIR             the folder
@@ -35,10 +37,13 @@ for request in "$CAPTURE_DIR/${CAPTURE_ONLY:-}"*.request.json; do
     [ -n "${CAPTURE_ROOT_HEADER:-}" ] || { echo "$name skipped: no CAPTURE_ROOT_HEADER"; continue; }
     set -- -H "$CAPTURE_ROOT_HEADER"
   fi
+  [ ! -e "$stem.header" ] || set -- "$@" -H "$(cat "$stem.header")"
+  sent=$request
+  [ ! -e "$stem.raw" ] || sent=$stem.raw
   if [ -e "$stem.method" ]; then
     set -- "$@" -X "$(cat "$stem.method")"
   else
-    set -- "$@" -H 'Content-Type: application/json' --data-binary "@$request"
+    set -- "$@" -H 'Content-Type: application/json' --data-binary "@$sent"
   fi
   curl -sS -N -m 120 -K "$auth" "$@" -D "$stem.headers" -o "$stem.body" \
     -w "$name %{http_code} %{time_total}\n" "$CAPTURE_BASE$(cat "$stem.path")" || echo "$name failed"

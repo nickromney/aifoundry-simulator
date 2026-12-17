@@ -128,6 +128,11 @@ def capture(folder: Path, name: str, ids: Pseudonyms | None = None, *, keep_fram
             found["framing"] = framing(text)
     else:
         found["body"] = clean(json.loads(text), ids) if text else None
+    # A body that is not JSON is recorded as the string that was sent.
+    if (folder / f"{name}.raw").exists():
+        found["raw"] = True
+    if (folder / f"{name}.header").exists():
+        found["sent_header"] = (folder / f"{name}.header").read_text().strip()
     return found
 
 
@@ -137,7 +142,8 @@ def shorten_vectors(seen: dict[str, Any]) -> None:
     for item in body.get("data") or [] if isinstance(body, dict) else []:
         if isinstance(item.get("embedding"), list):
             item["embedding"] = item["embedding"][:3]
-    if isinstance(sent := (seen["request"] or {}).get("input"), list) and len(sent) > 100 and isinstance(sent[0], str):
+    request = seen["request"] if isinstance(seen["request"], dict) else {}
+    if isinstance(sent := request.get("input"), list) and len(sent) > 100 and isinstance(sent[0], str):
         seen["request"]["input"] = f"<{len(sent)} strings>"
 
 

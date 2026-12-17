@@ -108,8 +108,7 @@ async def arrival_tokens(request: Request, state: AppState) -> int:
 
 # Every recorded reply had an ``apim-request-id`` of its own, whatever its status and route (app/main.py sends it).
 SERVICE_REQUEST_ID = "apim-request-id"
-# A model route's answer to a caller it recognised had this too. Every recorded one said NOT_SET, because no
-# recorded request sent the header; repeating a value that is sent is the simulator's reading of that word.
+# A model route's answer to a caller it recognised had this too: the value the request sent, or NOT_SET.
 CLIENT_REQUEST_ID = "x-ms-client-request-id"
 NOT_SET = "Not-Set"
 
