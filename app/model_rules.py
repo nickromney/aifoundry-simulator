@@ -27,9 +27,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from starlette.responses import JSONResponse
-
-from app import engine, errors
+from app import engine, refusals
 from app.config import Deployment
 from app.tools import ToolCall
 
@@ -135,42 +133,36 @@ def budget_too_small(deployment: Deployment, budget: int | None, *, tool_call: b
     return budget <= (UNFINISHED_FORMAT if formatted == "json_schema" else UNFINISHED_PLAIN)
 
 
-def refuse_responses(deployment: Deployment, body: dict[str, Any], *, project: bool = False) -> JSONResponse | None:
-    """The refusal a reasoning model gives a Responses body, before the body is otherwise checked."""
+def check_responses(deployment: Deployment, body: dict[str, Any]) -> None:
+    """Refuse what a reasoning model refuses of a Responses body, before the body is otherwise checked."""
     rules = reasoning_model(deployment)
     if rules is None:
-        return None
+        return
     reasoning = body.get("reasoning")
     effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
     for field in ("temperature", "top_p"):
         # Any value, the default one included.
         if effort != "none" and body.get(field) is not None:
-            return errors.surface_error(
-                400,
+            raise refusals.azure_words(
                 f"Unsupported parameter: '{field}' is not supported with this model.",
-                project=project,
                 param=field,
             )
     if _refused_effort(effort, rules.responses_efforts):
-        return errors.surface_error(
-            400,
+        raise refusals.azure_words(
             f"Unsupported value: '{effort}' is not supported with the '{served_model(deployment)}' model. "
             f"Supported values are: {_listed(rules.responses_efforts)}.",
-            project=project,
             param="reasoning.effort",
             code="unsupported_value",
         )
-    return None
 
 
-def refuse_chat(deployment: Deployment, body: dict[str, Any], *, tools: bool) -> JSONResponse | None:
-    """The refusal a reasoning model gives a chat body whose fields have been checked; ``tools`` says it declares any."""
+def check_chat(deployment: Deployment, body: dict[str, Any], *, tools: bool) -> None:
+    """Refuse what a reasoning model refuses of a chat body whose fields have been checked; ``tools`` says it declares any."""
     rules = reasoning_model(deployment)
     if rules is None:
-        return None
+        return
     if body.get("max_tokens") is not None:
-        return errors.openai_error(
-            400,
+        raise refusals.azure_words(
             "Unsupported parameter: 'max_tokens' is not supported with this model. "
             "Use 'max_completion_tokens' instead.",
             param="max_tokens",
@@ -181,33 +173,28 @@ def refuse_chat(deployment: Deployment, body: dict[str, Any], *, tools: bool) ->
         effort = rules.default_effort
     temperature, top_p = body.get("temperature"), body.get("top_p")
     if effort != "none" and temperature is not None and temperature != 1:
-        return errors.openai_error(
-            400,
+        raise refusals.azure_words(
             f"Unsupported value: 'temperature' does not support {json.dumps(temperature)} with this model. "
             "Only the default (1) value is supported.",
             param="temperature",
             code="unsupported_value",
         )
     if effort != "none" and top_p is not None and top_p != 1:
-        return errors.openai_error(
-            400,
+        raise refusals.azure_words(
             "Unsupported parameter: 'top_p' is not supported with this model.",
             param="top_p",
             code="unsupported_parameter",
         )
     if _refused_effort(effort, rules.chat_efforts):
-        return errors.openai_error(
-            400,
+        raise refusals.azure_words(
             f"Unsupported value: 'reasoning_effort' does not support '{effort}' with this model. "
             f"Supported values are: {_listed(rules.chat_efforts)}.",
             param="reasoning_effort",
             code="unsupported_value",
         )
     if tools and not rules.chat_tools_reason and effort in rules.chat_efforts and effort != "none":
-        return errors.openai_error(
-            400,
+        raise refusals.azure_words(
             f"Function tools with reasoning_effort are not supported for {deployment.model} in "
             "/v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.",
             param="reasoning_effort",
         )
-    return None

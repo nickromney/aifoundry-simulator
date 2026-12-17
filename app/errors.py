@@ -1,8 +1,9 @@
 """Azure-shaped error payload helpers.
 
-Each helper mirrors the wire shape the corresponding real Azure surface
+Each helper mirrors the wire shape the corresponding real Azure service
 returns so client code and gateway policies exercised against the simulator
-handle the same failure bodies they would see in Azure.
+handle the same failure bodies they would see in Azure. Which one an inference
+request gets is decided in app/refusals.py.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ def openai_error(
     param: str | None = None,
     metered: bool = False,
 ) -> JSONResponse:
-    """OpenAI-style error envelope used by chat/embeddings/responses surfaces."""
+    """OpenAI-style error envelope used by chat completions, embeddings and Responses."""
     body: dict[str, Any] = {"error": {"message": message, "type": error_type, "param": param, "code": code}}
     return (Metered if metered else JSONResponse)(status_code=status_code, content=body)
 
@@ -110,10 +111,9 @@ def v1_deployment_not_found(*, embeddings: bool = False) -> JSONResponse:
 # --- Project endpoint (/api/projects/<project>/openai/v1/...) --------------
 #
 # app/main.py:ProjectEndpointAlias marks a request that came in under a project
-# prefix, with the project's name, before it drops the prefix. The project answered three Responses
-# errors differently from the simulator's account-endpoint shape on 11 December
-# 2026 (tests/fixtures/live_responses.json); only those three are mapped. Other
-# project errors keep the account shape until a capture shows otherwise.
+# prefix, with the project's name, before it drops the prefix. These are the
+# bodies a project was recorded sending that an account did not;
+# app/refusals.py decides when one is sent.
 PROJECT_ROUTE = "foundry_project_route"
 
 
@@ -122,12 +122,15 @@ def from_project(request: Request) -> bool:
     return bool(getattr(request.state, PROJECT_ROUTE, False))
 
 
-def surface_error(
-    status_code: int, message: str, *, project: bool, param: str | None = None, code: str | None = None
+def project_name(request: Request) -> str:
+    """The project a request was sent to; only for one that was."""
+    return getattr(request.state, PROJECT_ROUTE)
+
+
+def project_openai_error(
+    status_code: int, message: str, *, param: str | None = None, code: str | None = None
 ) -> JSONResponse:
-    """A Responses refusal both endpoints word alike; the project's carries a request id in the error."""
-    if not project:
-        return openai_error(status_code, message, param=param, code=code)
+    """A Responses refusal both endpoints word alike, as a project sends it: with a request id in the error."""
     error = {"message": message, "type": "invalid_request_error", "param": param, "code": code}
     return JSONResponse(status_code=status_code, content={"error": {**error, "request_id": uuid.uuid4().hex}})
 
@@ -176,7 +179,7 @@ def project_malformed_conversation(conversation_id: str) -> JSONResponse:
     )
 
 
-def project_conversation_missing(request: Request, resource: str, conversation_id: str, *, items: bool) -> JSONResponse:
+def project_conversation_missing(resource: str, project: str, conversation_id: str, *, items: bool) -> JSONResponse:
     """The project's answer for a conversation it cannot read or does not have, as recorded on 15 December 2026."""
     request_id = uuid.uuid4().hex
     tail = f" [Request ID: {request_id}]"
@@ -188,8 +191,7 @@ def project_conversation_missing(request: Request, resource: str, conversation_i
     else:
         status, message = 404, f"Conversation '{conversation_id}' not found"
         if items:
-            project = f"{resource}@{getattr(request.state, PROJECT_ROUTE)}@AML"
-            message = f"Conversation with ID {conversation_id} not found in project {project}"
+            message = f"Conversation with ID {conversation_id} not found in project {resource}@{project}@AML"
         error = {"code": "not_found", "type": "error", "details": []}
     return JSONResponse(
         status_code=status,
@@ -271,20 +273,23 @@ def auth_failure(failure: Any) -> JSONResponse:
     return JSONResponse(status_code=401, content={"statusCode": 401, "message": failure.message})
 
 
-def content_filter_error(content_filter_result: dict[str, Any], *, model_inference: bool = False) -> JSONResponse:
+def model_inference_content_filter_error() -> JSONResponse:
+    """The 400 Microsoft documents for a blocked prompt on the ``/models`` routes."""
+    return Unnumbered(
+        status_code=400,
+        content={
+            "status": 400,
+            "code": "content_filter",
+            "message": "The response was filtered",
+            "param": "messages",
+            "type": None,
+        },
+        headers={"x-ms-error-code": "content_filter"},
+    )
+
+
+def content_filter_error(content_filter_result: dict[str, Any]) -> JSONResponse:
     """The documented Azure OpenAI 400 returned when the prompt trips the content filter."""
-    if model_inference:
-        return Unnumbered(
-            status_code=400,
-            content={
-                "status": 400,
-                "code": "content_filter",
-                "message": "The response was filtered",
-                "param": "messages",
-                "type": None,
-            },
-            headers={"x-ms-error-code": "content_filter"},
-        )
     return Unnumbered(
         status_code=400,
         content={
@@ -377,75 +382,88 @@ def injected_fault(fault: Any) -> JSONResponse:
     )
 
 
-def rate_limit_exceeded(admission: Any, *, surface: str | None = None, model: str = "") -> JSONResponse:
-    """The 429 a deployment answers once its tokens-per-minute or requests-per-minute limit is spent.
+# --- A spent rate limit: the 429 once a deployment's tokens or requests per minute are used ---
 
-    ``surface`` "responses" and "v1_chat" give the bodies a live Responses and
-    v1 chat completions route returned on 11 December 2026, and "embeddings"
-    the one v1 embeddings returned on 15 December, which also named the region
-    and tier; none sent x-ms-error-code. Deployment-route refusals are not recorded.
-    """
-    kind = "token" if admission.exceeded == "tokens" else "request"
+
+def _limit_kind(admission: Any) -> str:
+    return "token" if admission.exceeded == "tokens" else "request"
+
+
+def _retry_headers(admission: Any) -> dict[str, str]:
     retry_after = admission.retry_after_seconds
-    retry = {"Retry-After": str(retry_after), "retry-after-ms": str(retry_after * 1000), **admission.headers()}
-    if surface == "embeddings":
-        return Unnumbered(
-            status_code=429,
-            content={
-                "error": {
-                    "code": "RateLimitReached",
-                    "message": (
-                        f"Your requests to {model} for {model} have exceeded the call rate limit. This request was for "
-                        "Creates an embedding vector representing the input text. under OpenAI Language Model Instance "
-                        f"API. Please retry after {retry_after} seconds."
-                    ),
-                }
-            },
-            headers={
-                "Retry-After": str(retry_after),
-                "x-ratelimit-reset-tokens": str(retry_after),
-                **{k: v for k, v in admission.headers().items() if k == "x-ratelimit-limit-tokens"},
-            },
-        )
-    if surface == "v1_chat":
-        return JSONResponse(
-            status_code=429,
-            content={
-                "error": {
-                    "message": f"Your requests to {model} for {model} have exceeded {kind} rate limit.",
-                    "type": "too_many_requests",
-                    "param": None,
-                    "code": "rate_limit_exceeded",
-                }
-            },
-            headers=retry,
-        )
-    if surface == "responses":
-        return JSONResponse(
-            status_code=429,
-            content={
-                "error": {
-                    "code": "rate_limit_exceeded",
-                    "message": (
-                        f"Model deployment rate limit exceeded. Your requests have exceeded {kind} rate limit. "
-                        f"Please retry after {retry_after} seconds."
-                    ),
-                    "type": "error",
-                    "additionalInfo": {"rate_limit_source": "rapi"},
-                }
-            },
-            headers=retry,
-        )
+    return {"Retry-After": str(retry_after), "retry-after-ms": str(retry_after * 1000), **admission.headers()}
+
+
+def embeddings_rate_limit(admission: Any, model: str) -> JSONResponse:
+    """What v1 embeddings returned on 15 December 2026, which also named the region and tier."""
+    retry_after = admission.retry_after_seconds
+    return Unnumbered(
+        status_code=429,
+        content={
+            "error": {
+                "code": "RateLimitReached",
+                "message": (
+                    f"Your requests to {model} for {model} have exceeded the call rate limit. This request was for "
+                    "Creates an embedding vector representing the input text. under OpenAI Language Model Instance "
+                    f"API. Please retry after {retry_after} seconds."
+                ),
+            }
+        },
+        headers={
+            "Retry-After": str(retry_after),
+            "x-ratelimit-reset-tokens": str(retry_after),
+            **{k: v for k, v in admission.headers().items() if k == "x-ratelimit-limit-tokens"},
+        },
+    )
+
+
+def chat_rate_limit(admission: Any, model: str) -> JSONResponse:
+    """What v1 chat completions returned on 11 December 2026. It sent no x-ms-error-code."""
+    return JSONResponse(
+        status_code=429,
+        content={
+            "error": {
+                "message": f"Your requests to {model} for {model} have exceeded {_limit_kind(admission)} rate limit.",
+                "type": "too_many_requests",
+                "param": None,
+                "code": "rate_limit_exceeded",
+            }
+        },
+        headers=_retry_headers(admission),
+    )
+
+
+def responses_rate_limit(admission: Any) -> JSONResponse:
+    """What Responses returned on 11 December 2026, recorded through a project. It sent no x-ms-error-code."""
+    return JSONResponse(
+        status_code=429,
+        content={
+            "error": {
+                "code": "rate_limit_exceeded",
+                "message": (
+                    "Model deployment rate limit exceeded. Your requests have exceeded "
+                    f"{_limit_kind(admission)} rate limit. Please retry after {admission.retry_after_seconds} seconds."
+                ),
+                "type": "error",
+                "additionalInfo": {"rate_limit_source": "rapi"},
+            }
+        },
+        headers=_retry_headers(admission),
+    )
+
+
+def deployment_rate_limit(admission: Any) -> JSONResponse:
+    """The simulator's own, for the routes that had no recording when it was written."""
     return JSONResponse(
         status_code=429,
         content={
             "error": {
                 "code": "429",
                 "message": (
-                    f"Requests to this deployment have exceeded the {kind} rate limit of its configured quota. "
-                    f"Please retry after {retry_after} seconds."
+                    f"Requests to this deployment have exceeded the {_limit_kind(admission)} rate limit of its "
+                    f"configured quota. Please retry after {admission.retry_after_seconds} seconds."
                 ),
             }
         },
-        headers={"x-ms-error-code": "429", **retry},
+        headers={"x-ms-error-code": "429", **_retry_headers(admission)},
     )

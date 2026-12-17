@@ -24,6 +24,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import SERVICE_NAME, SERVICE_VERSION, errors, wire
 from app.config import load_config
+from app.refusals import Refusal, v1_endpoint
 from app.routes import content_safety_api, inference, language_api, management
 from app.routing import RouteTable
 from app.state import AppState
@@ -64,7 +65,7 @@ class ProjectEndpointAlias:
     name reaches the one resource: the prefix is dropped before routing.
     The project's name is kept in the request state
     (``errors.PROJECT_ROUTE``), because a project answered some errors in its
-    own shape (app/errors.py).
+    own shape (app/refusals.py).
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -142,10 +143,17 @@ async def _http_error(request: Request, exc: Exception) -> Response:
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
 
 
+async def _refused(request: Request, exc: Exception) -> Response:
+    """A refusal from an inference route that serves no operation: stored responses, conversations and models."""
+    assert isinstance(exc, Refusal)
+    return wire.name_service(exc.reply(v1_endpoint(request)))
+
+
 def create_app(config_path: str | Path | None = None) -> Starlette:
     config = load_config(config_path)
     application = Starlette(routes=[Route("/openapi.json", serve_openapi, include_in_schema=False, name="openapi")])
     application.add_exception_handler(HTTPException, _http_error)
+    application.add_exception_handler(Refusal, _refused)
     application.state.foundry = AppState(config=config)
 
     def reset() -> AppState:
