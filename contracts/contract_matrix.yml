@@ -392,6 +392,18 @@ contracts:
       - tests/test_service_headers.py::test_only_a_caller_the_service_could_read_gets_the_client_request_id
     assertion_kind: http-headers
 
+  - id: DATA-PLANE-REGION
+    # Where each header appears is recorded. The region's value, and refusals no recording covers, are the simulator's.
+    status: adapted
+    surface: inference
+    module: app/wire.py
+    doc_refs: [docs/FIDELITY.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_service_headers.py::test_a_refusal_names_the_region_and_request_as_far_as_it_got
+      - tests/test_service_headers.py::test_a_request_id_is_new_each_time_and_the_region_is_the_simulators
+      - tests/test_service_headers.py::test_an_injected_fault_has_them_and_no_rate_headers
+    assertion_kind: http-headers
+
   - id: V1-RESPONSES-LIVE-SHAPE
     status: adapted
     surface: inference

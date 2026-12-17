@@ -30,9 +30,9 @@ from app.response_store import Page, StoredResponse
 from app.routing import RouteTable
 from app.state import AppState
 
-azure_router = RouteTable()
-v1_router = RouteTable(prefix="/openai/v1")
-models_router = RouteTable(prefix="/models")
+azure_router = RouteTable(finish=wire.name_service)
+v1_router = RouteTable(prefix="/openai/v1", finish=wire.name_service)
+models_router = RouteTable(prefix="/models", finish=wire.name_service)
 MODEL_INFERENCE_API_VERSION = "2024-05-01-preview"
 MODEL_ROUTER_AUTO = "auto"
 
@@ -207,8 +207,9 @@ async def _answer(
     # The request was charged its estimate when it arrived. A semantic-cache hit used no model, so it gets that back.
     cached = response.headers.get("x-semantic-cache") == "hit"
     charged = state.rate_limits.settle(deployment, admission, estimate if cached else 0)
-    # A live embeddings answer carried the token limit and what was left of it, and nothing else.
-    response.headers.update(charged.headers(totals_only=deployment.kind == "embeddings"))
+    if response.status_code == 200 or isinstance(response, errors.Metered):
+        # A live embeddings answer carried the token limit and what was left of it, and nothing else.
+        response.headers.update(charged.headers(totals_only=deployment.kind == "embeddings"))
     return response, False
 
 

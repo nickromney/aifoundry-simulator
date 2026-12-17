@@ -182,7 +182,10 @@ is **adapted**:
   was refused before it ran), applied beyond what was recorded as above.
 - A live deployment answered a request that failed validation with no rate-limit
   headers at all, so it probably checks the body before the limiter. The
-  simulator counts and charges such a request.
+  simulator sends none either, but counts and charges such a request: see it
+  under "Inspecting and clearing". Four kinds of 400 did have them, and do
+  here: a blocked Responses prompt, a chat budget too small to answer in, an
+  empty embeddings list and an empty string in one.
 - Azure can throttle a burst before its limit is reached. The simulator does not.
 - Live's `retry-after-ms` is exact (`17547` beside `Retry-After: 18`). The
   simulator's is the whole seconds.

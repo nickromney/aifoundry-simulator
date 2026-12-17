@@ -8,12 +8,13 @@ requirement follow the 2024-09-01 REST surface.
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app import blocklists, errors, json_body
+from app import blocklists, errors, json_body, wire
 from app.auth import authorize
 from app.blocklists import AZURE_LIMITS, BlocklistError, ItemDraft
 from app.config import Blocklist, BlocklistItem
@@ -28,7 +29,7 @@ from app.query import parse_limit
 from app.routing import RouteTable
 from app.state import AppState
 
-router = RouteTable(prefix="/contentsafety")
+router = RouteTable(prefix="/contentsafety", finish=functools.partial(wire.name_service, numbered=False))
 
 # The only way to get a detection: there is no corpus of protected text here.
 PROTECTED_MATERIAL_TRIGGER = "[simulate:protected-material]"

@@ -30,7 +30,7 @@ from typing import Any
 KEPT_HEADERS = re.compile(
     r"content-type|retry-after|retry-after-ms|x-ms-served-model|openai-processing-ms|x-ms-error-code"
     r"|x-ratelimit-(limit|remaining|reset|renewalperiod)-(requests|tokens)"
-    r"|apim-request-id|x-ms-client-request-id"
+    r"|apim-request-id|x-ms-client-request-id|x-request-id|x-ms-region"
 )
 ID = re.compile(r"\b(resp|msg|rs|fc|call|conv)_[0-9A-Za-z]{16,}\b")
 CHAT_ID = re.compile(r"\bchatcmpl-[0-9A-Za-z]{16,}\b")
@@ -116,7 +116,11 @@ def capture(folder: Path, name: str, ids: Pseudonyms | None = None, *, keep_fram
         **({"path": path} if path else {}),
         **({"method": (folder / f"{name}.method").read_text().strip()} if (folder / f"{name}.method").exists() else {}),
         **({"endpoint": place} if place else {}),
-        "headers": {k.lower(): clean(v, ids) for k, v in headers.items() if KEPT_HEADERS.fullmatch(k.lower())},
+        "headers": {
+            k.lower(): "region" if k.lower() == "x-ms-region" else clean(v, ids)
+            for k, v in headers.items()
+            if KEPT_HEADERS.fullmatch(k.lower())
+        },
     }
     if found["headers"].get("content-type", "").startswith("text/event-stream"):
         found["events"] = [clean(json.loads(line[6:]), ids) for line in text.splitlines() if line.startswith("data: {")]

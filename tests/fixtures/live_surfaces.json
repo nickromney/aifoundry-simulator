@@ -23,8 +23,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -90,8 +92,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "choices": [
@@ -255,8 +259,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "choices": [
@@ -401,8 +407,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -470,8 +478,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -536,8 +546,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -605,8 +617,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -672,8 +686,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "choices": [
@@ -836,8 +852,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -880,8 +898,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -948,8 +968,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "events": [
    {
@@ -1340,8 +1362,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "events": [
    {
@@ -1609,8 +1633,10 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "events": [
    {
@@ -2252,8 +2278,10 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "events": [
    {
@@ -2860,8 +2888,10 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "id": "resp_3",
@@ -3262,8 +3292,10 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "id": "resp_4",
@@ -3586,8 +3618,10 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "id": "resp_5",
@@ -3799,8 +3833,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -3847,8 +3883,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -3897,8 +3935,10 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "id": "resp_6",
@@ -4115,8 +4155,10 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "id": "resp_7",
@@ -4309,8 +4351,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -4337,7 +4381,9 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -4377,8 +4423,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "choices": [
@@ -4687,8 +4735,10 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "id": "resp_8",
@@ -4877,8 +4927,10 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "id": "resp_9",
@@ -5053,7 +5105,8 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -5089,8 +5142,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -5115,8 +5170,10 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "187",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -5141,8 +5198,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -5167,8 +5226,10 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "177",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -5194,8 +5255,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -5221,7 +5284,9 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -5256,8 +5321,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -5281,8 +5348,10 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "42",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -5307,8 +5376,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -5333,7 +5404,8 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -5398,8 +5470,10 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "events": [
    {
@@ -5902,6 +5976,7 @@
   "endpoint": "project",
   "headers": {
    "content-type": "text/event-stream; charset=utf-8",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -5912,7 +5987,8 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
    "openai-processing-ms": "302",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "events": [
    {
@@ -6378,8 +6454,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -6405,8 +6483,10 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "167",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -6425,8 +6505,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "94",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -6444,8 +6526,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "37",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -6469,7 +6553,8 @@
   "path": "/responses",
   "headers": {
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -6493,8 +6578,10 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "218",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -6520,8 +6607,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -6547,8 +6636,10 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "3294",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -6574,8 +6665,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -6601,8 +6694,10 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "75",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -6621,8 +6716,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "235",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "object": "list",
@@ -7180,8 +7277,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "206",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "object": "list",
@@ -7235,8 +7334,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "146",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "object": "list",
@@ -7494,8 +7595,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "150",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "object": "list",
@@ -7549,8 +7652,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "92",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "object": "list",
@@ -7567,8 +7672,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "19",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -7586,8 +7693,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "18",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -7605,8 +7714,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "25",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -7624,8 +7735,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "83",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "id": "resp_1",
@@ -7828,8 +7941,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "120",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -7847,8 +7962,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "97",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "object": "list",
@@ -8106,8 +8223,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "120",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "object": "list",
@@ -8161,8 +8280,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "182",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "object": "list",
@@ -8216,8 +8337,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "206",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "object": "list",
@@ -8271,8 +8394,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "104",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "object": "list",
@@ -8530,8 +8655,10 @@
   "method": "GET",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "openai-processing-ms": "205",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "object": "list",
@@ -8792,9 +8919,11 @@
   "headers": {
    "content-type": "application/json",
    "apim-request-id": "request-id",
+   "x-ms-region": "region",
    "x-ratelimit-remaining-tokens": "997",
    "x-ratelimit-limit-tokens": "1000",
    "x-ms-served-model": "text-embedding-3-small-1",
+   "x-request-id": "request-id",
    "x-ms-client-request-id": "Not-Set"
   },
   "body": {
@@ -8827,9 +8956,11 @@
   "headers": {
    "content-type": "application/json",
    "apim-request-id": "request-id",
+   "x-ms-region": "region",
    "x-ratelimit-remaining-tokens": "1000",
    "x-ratelimit-limit-tokens": "1000",
    "x-ms-served-model": "text-embedding-3-small-1",
+   "x-request-id": "request-id",
    "x-ms-client-request-id": "Not-Set"
   },
   "body": {
@@ -8865,7 +8996,9 @@
   "headers": {
    "content-type": "application/json",
    "openai-processing-ms": "11",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
+   "x-ms-region": "region",
    "x-ratelimit-remaining-tokens": "1000",
    "x-ratelimit-limit-tokens": "1000"
   },
@@ -8889,6 +9022,8 @@
    "content-type": "application/json",
    "apim-request-id": "request-id",
    "x-ratelimit-limit-tokens": "1000",
+   "x-ms-region": "region",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-tokens": "1000",
    "x-ms-client-request-id": "Not-Set"
   },
@@ -8912,6 +9047,8 @@
    "content-type": "application/json",
    "apim-request-id": "request-id",
    "x-ratelimit-limit-tokens": "1000",
+   "x-ms-region": "region",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-tokens": "1000",
    "x-ms-client-request-id": "Not-Set"
   },
@@ -8935,7 +9072,9 @@
   "headers": {
    "content-type": "application/json",
    "openai-processing-ms": "14",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
+   "x-ms-region": "region",
    "x-ratelimit-remaining-tokens": "1000",
    "x-ratelimit-limit-tokens": "1000"
   },
@@ -8962,6 +9101,8 @@
    "content-type": "application/json",
    "apim-request-id": "request-id",
    "x-ratelimit-limit-tokens": "1000",
+   "x-ms-region": "region",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-tokens": "997",
    "x-ms-client-request-id": "Not-Set"
   },
@@ -8988,6 +9129,8 @@
    "content-type": "application/json",
    "apim-request-id": "request-id",
    "x-ratelimit-limit-tokens": "1000",
+   "x-ms-region": "region",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-tokens": "999",
    "x-ms-client-request-id": "Not-Set"
   },
@@ -9014,7 +9157,9 @@
   "headers": {
    "content-type": "application/json",
    "openai-processing-ms": "26",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
+   "x-ms-region": "region",
    "x-ratelimit-remaining-tokens": "998",
    "x-ratelimit-limit-tokens": "1000"
   },
@@ -9040,7 +9185,8 @@
   "headers": {
    "content-type": "application/json",
    "x-ms-client-request-id": "Not-Set",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -9059,7 +9205,9 @@
   "endpoint": "project",
   "headers": {
    "content-type": "application/problem+json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5",
@@ -9081,7 +9229,8 @@
    "x-ratelimit-reset-tokens": "60",
    "x-ratelimit-limit-tokens": "1000",
    "x-ms-client-request-id": "Not-Set",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -9126,7 +9275,8 @@
   "endpoint": "root",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -9175,7 +9325,8 @@
   "endpoint": "root",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "kind": "PiiEntityRecognitionResults",
@@ -9319,7 +9470,8 @@
   "endpoint": "root",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "kind": "PiiEntityRecognitionResults",
@@ -9463,7 +9615,8 @@
   "endpoint": "root",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "kind": "PiiEntityRecognitionResults",
@@ -9607,7 +9760,8 @@
   "endpoint": "root",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -9658,7 +9812,8 @@
   "endpoint": "root",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "kind": "PiiEntityRecognitionResults",
@@ -9728,7 +9883,8 @@
   "endpoint": "root",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "kind": "PiiEntityRecognitionResults",
@@ -9874,7 +10030,8 @@
   "endpoint": "root",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "kind": "PiiEntityRecognitionResults",
@@ -9948,7 +10105,8 @@
   "endpoint": "root",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "kind": "PiiEntityRecognitionResults",
@@ -10092,7 +10250,8 @@
   "endpoint": "root",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -10130,8 +10289,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "choices": [
@@ -10312,8 +10473,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "choices": [
@@ -10443,8 +10606,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "choices": [
@@ -10565,8 +10730,10 @@
   "path": "/chat/completions",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -10593,8 +10760,10 @@
   "path": "/chat/completions",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -10624,8 +10793,10 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-5.6-luna-2026-07-09",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "id": "resp_12",
@@ -10803,8 +10974,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -10826,8 +10999,10 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -10864,8 +11039,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "choices": [
@@ -11014,8 +11191,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "choices": [
@@ -11130,7 +11309,8 @@
   "endpoint": "root",
   "headers": {
    "content-type": "application/json; charset=utf-8",
-   "apim-request-id": "request-id"
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "blocklistsMatch": [],
@@ -11294,8 +11474,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "choices": [
@@ -11438,8 +11620,10 @@
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
    "apim-request-id": "request-id",
-   "x-ms-client-request-id": "Not-Set"
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
   },
   "body": {
    "choices": [

@@ -219,3 +219,5 @@ data-plane role was available. Until they are, the simulator's side is adapted.
 | `text: {"verbosity": "low"}`, and an unknown field in `text` | 400 naming `text.verbosity`; 400 `unknown_parameter` |
 | A request that sends `x-ms-client-request-id` | The value comes back |
 | `apim-request-id` on a reply that no gateway passed on | Always sent |
+| Whether a request refused with a 400 counts against the rate limit | Counted and charged, and the 400 does not say so |
+| `x-request-id` and `x-ms-region` on a 500 or 503 | Both, on an injected fault |

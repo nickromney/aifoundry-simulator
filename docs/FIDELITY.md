@@ -101,12 +101,12 @@ Each was checked against the current code or a test.
   seconds. What a refusal reports then was not recorded.
 - Token 429s: live sent `Retry-After: 30` and `x-ratelimit-reset-tokens: 0`. Here both are
   the seconds to the end of the window. Live `retry-after-ms` is exact. Here it is whole seconds.
-- A request that fails validation is counted and charged here, and its 400 has the rate-limit headers. Live sent
-  none for one.
+- A request that fails validation is counted and charged here. Whether live counts one is not known: its 400 had no
+  rate-limit headers, and has none here.
 - A deployment with no configured limit sends no `x-ratelimit-*` headers. Every live deployment has a limit, and
   sent them on each model answer. The example config limits `gpt-demo` and `text-embedding-demo`, not `gpt-nofilter`.
-- `x-request-id` and `x-ms-region` are only on model answers and blocked prompts here. Live sent them on most
-  refusals too, and `x-ms-region` named a region.
+- `x-ms-region` is always `local-simulator`. Live named a region. A refusal no recording covers has the headers of
+  the nearest one that was ([which reply has which](#which-reply-has-which)).
 - A reasoning item that is in no stored response is refused here, unless it has `encrypted_content`. What live
   answers was not recorded, so the 400 is the simulator's own and says so.
 - The Responses fields `user`, `safety_identifier`, `prompt_cache_key`, `truncation` and `include` were never sent
@@ -160,6 +160,27 @@ gateway's. `apim-request-id` and `x-ms-client-request-id` are taken to be Foundr
 the caller's credential was read: a token with no role got it, and a missing key did not. `/models`
 embeddings had it only on the 404 for an unknown model. No reply was recorded directly, without the gateway,
 so this is inference and not proof.
+
+### Which reply has which
+
+`x-request-id` and `x-ms-region` were on no reply the gateway made itself either. How far a request got
+decided what its reply carried, and does here:
+
+| Reply | `x-ms-region` | `x-request-id` | `x-ratelimit-*` |
+| --- | --- | --- | --- |
+| 401, or a path, method or version the account does not serve | No | No | No |
+| Unknown path on a project | Yes | No | No |
+| No such deployment, on the account | Yes | No | No |
+| A project's own check of `input` or `reasoning.effort` | Yes | No | No |
+| Blocked prompt on chat | Yes | No | No |
+| Content Safety and Language | Yes | No | No |
+| 429 on `/openai/v1/embeddings` | Yes | No | Token limit only |
+| Other 400s and 404s, and reading a stored response | Yes | Yes | No |
+| Blocked prompt on Responses, a chat budget too small to answer in | Yes | Yes | Yes |
+| An empty embeddings list, or an empty string in one | Yes | Yes | Tokens only |
+| Model answers, and other 429s | Yes | Yes | Yes |
+
+An injected fault has the first two, as other refusals do. No live 5xx was recorded.
 
 ## Before you ship
 

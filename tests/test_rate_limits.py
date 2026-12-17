@@ -236,13 +236,16 @@ def test_rejected_and_refused_requests_are_not_counted(make_client):
     # A request the pipeline rejects was admitted, so it is a request, charged for what it sent.
     invalid = client.post(CHAT_PATH, headers=API_HEADERS, json={"messages": "nope"})
     assert invalid.status_code == 400
-    assert invalid.headers["x-ratelimit-remaining-requests"] == "1"
-    assert invalid.headers["x-ratelimit-remaining-tokens"] == "9995"
+    # As live, its 400 does not say what it was charged.
+    assert not [name for name in invalid.headers if name.startswith("x-ratelimit")]
+    used = client.get(LIMITS, headers=ADMIN_HEADERS).json()["deployments"]["gpt-demo"]
+    assert (used["requests_used"], used["tokens_used"]) == (1, 5)
     # A body that is not JSON, or not an object, is charged nothing.
     tokens_only, _ = limited_client(make_client, chat={"tokens_per_minute": 10_000})
     for raw in ("{", "[]"):
         unreadable = tokens_only.post(CHAT_PATH, headers=API_HEADERS, content=raw)
-        assert (unreadable.status_code, unreadable.headers["x-ratelimit-remaining-tokens"]) == (400, "10000")
+        used = tokens_only.get(LIMITS, headers=ADMIN_HEADERS).json()["deployments"]["gpt-demo"]
+        assert (unreadable.status_code, used["tokens_used"]) == (400, 0)
 
     client.put(
         FAULTS,

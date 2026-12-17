@@ -15,6 +15,22 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+# How far a refused request got decides which of the service's headers its reply has (app/wire.py:name_service,
+# app/routes/inference.py:_answer). A refusal that is none of these has x-request-id and x-ms-region, and no rate
+# headers: live sent a 400 for an invalid request without them.
+
+
+class Unserved(JSONResponse):
+    """A refusal for what the account has no route for. The recorded ones had neither x-request-id nor x-ms-region."""
+
+
+class Unnumbered(JSONResponse):
+    """A refusal recorded with x-ms-region and no x-request-id."""
+
+
+class Metered(JSONResponse):
+    """A 400 recorded with the deployment's rate headers, as an answer has them."""
+
 
 def openai_error(
     status_code: int,
@@ -23,10 +39,11 @@ def openai_error(
     code: str | None = None,
     error_type: str | None = "invalid_request_error",
     param: str | None = None,
+    metered: bool = False,
 ) -> JSONResponse:
     """OpenAI-style error envelope used by chat/embeddings/responses surfaces."""
     body: dict[str, Any] = {"error": {"message": message, "type": error_type, "param": param, "code": code}}
-    return JSONResponse(status_code=status_code, content=body)
+    return (Metered if metered else JSONResponse)(status_code=status_code, content=body)
 
 
 def azure_resource_error(status_code: int, code: str, message: str) -> JSONResponse:
@@ -40,7 +57,7 @@ def azure_resource_error(status_code: int, code: str, message: str) -> JSONRespo
 
 def resource_not_found() -> JSONResponse:
     """The account's 404 for what it has no route for: a path, a method or an api-version (15 December 2026)."""
-    return JSONResponse(status_code=404, content={"error": {"code": "404", "message": "Resource not found"}})
+    return Unserved(status_code=404, content={"error": {"code": "404", "message": "Resource not found"}})
 
 
 _DATED_VERSION = re.compile(r"(\d{4}-\d{2}-\d{2})(-preview)?")
@@ -57,11 +74,13 @@ def api_version_unserved(version: str | None, earliest: str) -> bool:
 
 
 def deployment_not_found(deployment: str) -> JSONResponse:
-    return azure_resource_error(
-        404,
-        "DeploymentNotFound",
+    code = "DeploymentNotFound"
+    message = (
         f"The API deployment for this resource does not exist. Deployment '{deployment}' is not "
-        "configured in the simulator config. Check /foundry/management/deployments for the loaded set.",
+        "configured in the simulator config. Check /foundry/management/deployments for the loaded set."
+    )
+    return Unnumbered(
+        status_code=404, content={"error": {"code": code, "message": message}}, headers={"x-ms-error-code": code}
     )
 
 
@@ -74,7 +93,7 @@ V1_DEPLOYMENT_NOT_FOUND = (
 def missed_model_deployment() -> JSONResponse:
     """Model Inference chat's 400 for a ``model`` that is not a name (15 December 2026)."""
     error = {"type": "invalid_request_error", "message": "Missed model deployment"}
-    return JSONResponse(status_code=400, content={"error": error})
+    return Unnumbered(status_code=400, content={"error": error})
 
 
 def v1_deployment_not_found(*, embeddings: bool = False) -> JSONResponse:
@@ -85,7 +104,7 @@ def v1_deployment_not_found(*, embeddings: bool = False) -> JSONResponse:
     error = {"code": "DeploymentNotFound", "message": V1_DEPLOYMENT_NOT_FOUND}
     if not embeddings:
         error = {"type": "invalid_request_error", **error}
-    return JSONResponse(status_code=404, content={"error": error})
+    return Unnumbered(status_code=404, content={"error": error})
 
 
 # --- Project endpoint (/api/projects/<project>/openai/v1/...) --------------
@@ -113,10 +132,13 @@ def surface_error(
     return JSONResponse(status_code=status_code, content={"error": {**error, "request_id": uuid.uuid4().hex}})
 
 
-def project_invalid_payload(message: str, param: str) -> JSONResponse:
-    """The project's own validation failure: ``invalid_payload`` with one ValidationError detail."""
+def project_invalid_payload(message: str, param: str, *, numbered: bool = False) -> JSONResponse:
+    """The project's own validation failure: ``invalid_payload`` with one ValidationError detail.
+
+    ``numbered`` is set for the one recorded with an x-request-id, a malformed previous response id.
+    """
     request_id = uuid.uuid4().hex
-    return JSONResponse(
+    return (JSONResponse if numbered else Unnumbered)(
         status_code=400,
         media_type="application/json; charset=utf-8",
         content={
@@ -212,7 +234,7 @@ def responses_content_filter_error(content_filter_result: dict[str, Any]) -> JSO
     (https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses).
     The live body also had offsets and a request id, which are left out.
     """
-    return JSONResponse(
+    return Metered(
         status_code=400,
         content={
             "error": {
@@ -252,7 +274,7 @@ def auth_failure(failure: Any) -> JSONResponse:
 def content_filter_error(content_filter_result: dict[str, Any], *, model_inference: bool = False) -> JSONResponse:
     """The documented Azure OpenAI 400 returned when the prompt trips the content filter."""
     if model_inference:
-        return JSONResponse(
+        return Unnumbered(
             status_code=400,
             content={
                 "status": 400,
@@ -263,7 +285,7 @@ def content_filter_error(content_filter_result: dict[str, Any], *, model_inferen
             },
             headers={"x-ms-error-code": "content_filter"},
         )
-    return JSONResponse(
+    return Unnumbered(
         status_code=400,
         content={
             "error": {
@@ -367,7 +389,7 @@ def rate_limit_exceeded(admission: Any, *, surface: str | None = None, model: st
     retry_after = admission.retry_after_seconds
     retry = {"Retry-After": str(retry_after), "retry-after-ms": str(retry_after * 1000), **admission.headers()}
     if surface == "embeddings":
-        return JSONResponse(
+        return Unnumbered(
             status_code=429,
             content={
                 "error": {

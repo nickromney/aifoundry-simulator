@@ -110,8 +110,20 @@ CLIENT_REQUEST_ID = "x-ms-client-request-id"
 NOT_SET = "Not-Set"
 
 
-def base_headers() -> dict[str, str]:
-    return {"x-request-id": uuid.uuid4().hex, "x-ms-region": REGION_HEADER_VALUE}
+def name_service(response: Response, *, numbered: bool = True) -> Response:
+    """``response`` with the service's own ``x-ms-region`` and ``x-request-id``, where the recordings had them.
+
+    Every reply had both but these: a refused credential and a path the account
+    does not have had neither, and the refusals app/errors.py builds as
+    ``Unnumbered`` had only the region. So had every Content Safety and Language
+    reply, whose routes pass ``numbered=False``.
+    """
+    if response.status_code == 401 or isinstance(response, errors.Unserved):
+        return response
+    response.headers["x-ms-region"] = REGION_HEADER_VALUE
+    if numbered and not isinstance(response, errors.Unnumbered):
+        response.headers["x-request-id"] = str(uuid.uuid4())
+    return response
 
 
 async def read_json_body(request: Request, *, model_inference: bool = False) -> dict[str, Any] | JSONResponse:
@@ -360,7 +372,6 @@ async def replay(chunks: list[str]) -> AsyncIterator[str]:
 def prompt_blocked(
     request: Request,
     outcome: FilterOutcome,
-    headers: dict[str, str],
     *,
     model_inference: bool = False,
     responses: bool = False,
@@ -373,8 +384,6 @@ def prompt_blocked(
             model_inference=model_inference,
         )
     setattr(request.state, PROMPT_BLOCKED, True)
-    for key, value in headers.items():
-        response.headers[key] = value
     return response
 
 

@@ -137,7 +137,7 @@ async def _http_error(request: Request, exc: Exception) -> Response:
     path = request.url.path
     if exc.status_code in (404, 405) and not _is_own(path):
         if path.startswith("/api/projects/") or errors.from_project(request):
-            return errors.project_path_not_found()
+            return wire.name_service(errors.project_path_not_found(), numbered=False)
         return errors.resource_not_found()
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
 

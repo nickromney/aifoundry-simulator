@@ -390,7 +390,7 @@ async def run_chat_completion(
         if model_rules.budget_too_small(
             deployment, max_tokens, tool_call=tool_call is not None, formatted=(response_format or {}).get("type")
         ):
-            return errors.openai_error(400, model_rules.UNFINISHED)
+            return errors.openai_error(400, model_rules.UNFINISHED, metered=True)
 
     chat = _ChatWire(
         max_tokens=max_tokens,
@@ -400,7 +400,7 @@ async def run_chat_completion(
         service_tier=service_tier,
         reasoning_effort=reasoning_effort,
     )
-    headers = wire.base_headers()
+    headers: dict[str, str] = {}
     generation = await generate(
         state,
         deployment,
@@ -411,7 +411,7 @@ async def run_chat_completion(
         cache_options=None if declared or (response_format or {}).get("strict") else chat.cache_options(),
     )
     if generation.blocked is not None:
-        return wire.prompt_blocked(request, generation.blocked, headers, model_inference=model_inference)
+        return wire.prompt_blocked(request, generation.blocked, model_inference=model_inference)
     if generation.cache_status is not None:
         headers["x-semantic-cache"] = generation.cache_status
     if generation.cache_hit is not None:
@@ -469,7 +469,7 @@ def _validate_embeddings_body(
     raw_input = body.get("input")
     if raw_input == []:
         # Live answered this, and an empty string in a list, alike on all three routes, Model Inference included.
-        return errors.openai_error(400, "Invalid 'input': input cannot be an empty array.")
+        return errors.openai_error(400, "Invalid 'input': input cannot be an empty array.", metered=True)
     if isinstance(raw_input, str):
         inputs = [raw_input]
     elif isinstance(raw_input, list) and raw_input and all(isinstance(item, str) for item in raw_input):
@@ -486,7 +486,8 @@ def _validate_embeddings_body(
         )
     refused = _embeddings_input_limits(inputs, is_list=isinstance(raw_input, list))
     if refused is not None:
-        return errors.openai_error(400, refused[0], param=refused[1])
+        # Live sent the rate headers with the refusal of an empty string. Too many inputs was not recorded.
+        return errors.openai_error(400, refused[0], param=refused[1], metered=len(inputs) <= _EMBEDDINGS_MAX_INPUTS)
     input_type = body.get("input_type", "text")
     if input_type != "text":
         return wire.unsupported_parameter("input_type", input_type, model_inference=model_inference)
@@ -539,4 +540,4 @@ async def run_embeddings(
         encoding_format=encoding_format,
     )
     wire.note_tokens(request, payload)
-    return JSONResponse(content=payload, headers=wire.base_headers())
+    return JSONResponse(content=payload)

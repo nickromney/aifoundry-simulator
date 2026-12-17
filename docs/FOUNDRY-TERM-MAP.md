@@ -37,7 +37,7 @@ same service here.
 | Azure Monitor / App Insights | `/foundry/management/*` stats + events | admin-key gated |
 | `apim-request-id` response header | a new id on every data-plane reply | as live; it is Foundry's own header, not a gateway's ([FIDELITY.md](FIDELITY.md#whose-headers-they-are)) |
 | `x-ms-client-request-id` response header | the caller's own value, or `Not-Set` | on the model routes that sent it live |
-| `x-ms-region` response header | always `local-simulator` | handy for spotting simulator traffic in captures |
+| `x-ms-region` response header | always `local-simulator` | on the replies that had it live; handy for spotting simulator traffic in captures |
 
 ## Keyless auth (managed identity)
 

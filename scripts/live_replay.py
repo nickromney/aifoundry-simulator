@@ -10,7 +10,8 @@ server, HTTP parsing and the config file on disk (``make replay``).
 A refusal has to be the live one, field for field. An answer is a model's, so
 it is compared where the service decides: the status, how the tools and the
 format are reported, which items a page holds and where PII was found.
-Every header name a recording holds has to be on the simulator's answer too.
+Every header name a recording holds has to be on the simulator's answer too,
+and an id, region or rate header it does not hold must not be.
 """
 
 from __future__ import annotations
@@ -39,8 +40,10 @@ KEY = "replay-key"
 PROJECT = "/api/projects/demo"
 # The recorded headers the simulator never sends, and why.
 HEADERS_NOT_SIMULATED = {"openai-processing-ms": "the live service's own timing"}
-# Sent on some routes and not others, so an answer without one live had, or with one it had not, is a difference.
 REQUEST_IDS = ("apim-request-id", "x-ms-client-request-id")
+# Sent on some replies and not others, so an answer without one live had, or with one it had not, is a difference.
+# These and every x-ratelimit- header.
+SOMETIMES = (*REQUEST_IDS, "x-request-id", "x-ms-region")
 # Each needs a state of its own, and has its own test in tests/test_live_surface_replies.py.
 SEPARATE = {
     "5e-too-many": "a deployment that has used its tokens",
@@ -145,6 +148,11 @@ def _decided(body: dict[str, Any], *, project: bool) -> Any:
     return {"fields": sorted(body)} if "categoriesAnalysis" in body else {"object": body.get("object")}
 
 
+def sometimes(headers: Any) -> set[str]:
+    """The names in ``headers`` of those live sent on some replies only."""
+    return {name for name in map(str.lower, headers) if name in SOMETIMES or name.startswith("x-ratelimit-")}
+
+
 def difference(client: Any, name: str, seen: dict[str, Any], ids: dict[str, str]) -> str | None:
     """How the simulator's answer to one recorded request differs from the live one, or None."""
     response = send(client, name, seen, _renamed(seen["path"], ids))
@@ -156,7 +164,7 @@ def difference(client: Any, name: str, seen: dict[str, Any], ids: dict[str, str]
         if _media(response.headers, header) != _media(seen["headers"], header):
             return f"{header} {response.headers.get(header)!r}, live {seen['headers'].get(header)!r}"
     missing = seen["headers"].keys() - HEADERS_NOT_SIMULATED.keys() - {name.lower() for name in response.headers}
-    extra = [name for name in REQUEST_IDS if name in response.headers and name not in seen["headers"]]
+    extra = sorted(sometimes(response.headers) - seen["headers"].keys())
     if missing or extra:
         return f"headers live sent and this did not: {sorted(missing)}; the reverse: {extra}"
     if "body" not in seen:

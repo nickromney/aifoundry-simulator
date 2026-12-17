@@ -93,7 +93,7 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   LangChain) are not tested
 - Per-deployment rate limits (`tokens_per_minute`, `requests_per_minute`,
   `request_window_seconds`): `x-ratelimit-*` headers (limit, remaining, reset
-  and renewal period) on every answer, and 429 with `Retry-After` once a
+  and renewal period) on every answer, on the few 400s recorded with them, and 429 with `Retry-After` once a
   deployment's token window or request limit is spent. A deployment with no
   limit sends none; the example config limits `gpt-demo` and
   `text-embedding-demo`. The status, headers and `Retry-After` are
@@ -105,6 +105,9 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   `x-ms-client-request-id` on the model routes that sent it live
   ([FIDELITY.md](FIDELITY.md#whose-headers-they-are)). The names and routes are
   the recorded ones; returning a caller's own id is adapted
+- `x-ms-region` (always `local-simulator`) and `x-request-id` on the replies
+  that had them live, refusals included
+  ([FIDELITY.md](FIDELITY.md#which-reply-has-which))
 - Operator fault rules on the inference routes (`/foundry/management/faults`):
   injected 429 with `Retry-After`, 500, 503 and added latency, selected by
   deployment, probability and a hit budget, reproducible from a seed. The

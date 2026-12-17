@@ -2,7 +2,8 @@
 
 ``apim-request-id`` is on every recorded reply. ``x-ms-client-request-id`` is
 on the model routes' replies to a caller the service recognised, but for a
-project's Responses and ``/models`` embeddings. tests/test_live_surface_replies.py
+project's Responses and ``/models`` embeddings. ``x-ms-region``,
+``x-request-id`` and the rate headers depend on how far a request got. tests/test_live_surface_replies.py
 holds the same for the 294 requests ``make replay`` sends; these are the rest.
 """
 
@@ -15,7 +16,7 @@ from typing import Any
 import pytest
 
 from app.main import create_app
-from scripts.live_replay import HEADERS_NOT_SIMULATED, REQUEST_IDS
+from scripts.live_replay import HEADERS_NOT_SIMULATED, REQUEST_IDS, sometimes
 from tests import conftest
 from tests.conftest import ADMIN_HEADERS, ANALYZE_PATH, API_HEADERS, CHAT_PATH, EMBEDDINGS_PATH, chat, chat_body
 from tests.test_entra_auth import Keypair, bearer
@@ -133,7 +134,7 @@ def test_the_recorded_header_names_are_on_the_simulators_reply(make_client, name
     client = make_client(config)
     ours, live = ask(client, name).headers, LIVE[name]["headers"]
     assert live.keys() - HEADERS_NOT_SIMULATED.keys() <= {header.lower() for header in ours}
-    assert {header for header in REQUEST_IDS if header in ours} == {header for header in REQUEST_IDS if header in live}
+    assert sometimes(ours) == sometimes(live)
 
 
 @pytest.mark.contract("DATA-PLANE-REQUEST-IDS")
@@ -174,3 +175,73 @@ def test_the_shipped_example_sends_the_recorded_rate_headers(example, monkeypatc
     # One deployment is left without a limit, for a load test.
     unlimited = client.post(CHAT_PATH.replace("gpt-demo", "gpt-nofilter"), headers=API_HEADERS, json=chat_body("hello"))
     assert not [header for header in unlimited.headers if header.startswith("x-ratelimit-")]
+
+
+def got(answer: Any) -> str:
+    """Which of the service's headers a reply has: R for x-ms-region, X for x-request-id, L for a rate limit."""
+    held = {"R": "x-ms-region", "X": "x-request-id", "L": "x-ratelimit-limit-tokens"}
+    return "".join(letter for letter, header in held.items() if header in answer.headers)
+
+
+@pytest.mark.contract("DATA-PLANE-REGION")
+def test_a_refusal_names_the_region_and_request_as_far_as_it_got(make_client):
+    """The routes and refusals the recordings do not cover follow the nearest one they do."""
+    config = conftest.reasoning_config()
+    for deployment in config["deployments"]:
+        deployment["tokens_per_minute"] = 100_000
+    client = make_client(config)
+    asked = {"model": "gpt-demo", "input": "hello"}
+    vectors = {"model": "text-embedding-demo"}
+    unserved = CHAT_PATH.replace("2024-10-21", "2099-01-01")
+    language = "/language/:analyze-text?api-version=2026-05-01"
+    for path, sent, status, expected in (
+        (CHAT_PATH, chat_body("hello"), 200, "RXL"),
+        # Refused before the model: no rate headers.
+        (CHAT_PATH, {"messages": "nope"}, 400, "RX"),
+        (f"{V1}/responses", {**asked, "input": 5}, 400, "RX"),
+        (f"{V1}/embeddings", {**vectors, "input": ["a"] * 2049}, 400, "RX"),
+        (f"{V1}/chat/completions", chat_body("no model"), 400, "RX"),
+        # Recorded with them.
+        (f"{V1}/embeddings", {**vectors, "input": []}, 400, "RXL"),
+        (f"{V1}/responses", {**asked, "input": "[simulate:jailbreak]"}, 400, "RXL"),
+        (CHAT_PATH, chat_body("[simulate:jailbreak]"), 400, "R"),
+        # No deployment, or a project's own check of the body.
+        (CHAT_PATH.replace("gpt-demo", "nobody"), chat_body("hello"), 404, "R"),
+        (f"{V1}/responses", {**asked, "model": "nobody"}, 404, "R"),
+        (f"{PROJECT_V1}/responses", {**asked, "model": "nobody"}, 404, "RX"),
+        (f"{PROJECT_V1}/responses", {**asked, "input": 5}, 400, "R"),
+        (f"{PROJECT_V1}/responses", {**asked, "previous_response_id": "nonsense"}, 400, "RX"),
+        (f"{PROJECT_V1}/nowhere", {}, 404, "R"),
+        # Nothing the account serves.
+        (unserved, chat_body("hello"), 404, ""),
+        (f"{V1}/conversations", {}, 404, ""),
+        ("/nowhere", {}, 404, ""),
+        (ANALYZE_PATH, {"text": "hello"}, 200, "R"),
+        (ANALYZE_PATH, {"text": 5}, 400, "R"),
+        (language, {}, 400, "R"),
+    ):
+        answer = client.post(path, headers=API_HEADERS, json=sent)
+        assert (answer.status_code, got(answer)) == (status, expected), (path, sent)
+    for path in (CHAT_PATH, ANALYZE_PATH, language, f"{PROJECT_V1}/responses"):
+        refused = client.post(path, json={})
+        assert (refused.status_code, got(refused)) == (401, ""), path
+
+
+@pytest.mark.contract("DATA-PLANE-REGION")
+def test_a_request_id_is_new_each_time_and_the_region_is_the_simulators(client):
+    answers = [chat(client), chat(client, stream=True), client.get(f"{V1}/responses/resp_none", headers=API_HEADERS)]
+    ids = {answer.headers["x-request-id"] for answer in answers}
+    assert len(ids) == 3 and {str(uuid.UUID(found)) for found in ids} == ids
+    assert {answer.headers["x-ms-region"] for answer in answers} == {"local-simulator"}
+    assert not ids & {answer.headers[SERVICE] for answer in answers}
+
+
+@pytest.mark.contract("DATA-PLANE-REGION")
+def test_an_injected_fault_has_them_and_no_rate_headers(make_client):
+    config = conftest.base_config()
+    config["deployments"][0]["tokens_per_minute"] = 100_000
+    client = make_client(config)
+    rules = {"rules": [{"name": "down", "times": 1, "fault": {"type": "server_error"}}]}
+    assert client.put("/foundry/management/faults", headers=ADMIN_HEADERS, json=rules).status_code == 200
+    answer = chat(client)
+    assert (answer.status_code, got(answer)) == (500, "RX")

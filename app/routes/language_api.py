@@ -10,12 +10,13 @@ rather than silently accepted.
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app import errors, json_body
+from app import errors, json_body, wire
 from app.auth import authorize
 from app.pii import (
     CATEGORIES,
@@ -34,7 +35,7 @@ from app.pii import (
 from app.routing import RouteTable
 from app.state import AppState
 
-router = RouteTable(prefix="/language")
+router = RouteTable(prefix="/language", finish=functools.partial(wire.name_service, numbered=False))
 
 # The versions a live resource took on 15 December 2026. Azure has others, which were not tried.
 EARLY_API_VERSIONS = frozenset({"2022-05-01", "2023-04-01"})

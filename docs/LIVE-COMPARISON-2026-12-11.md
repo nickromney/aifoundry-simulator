@@ -157,7 +157,7 @@ Still different:
 | `Retry-After` and `x-ratelimit-reset-tokens` for the token limit | 30 and 0 | Both the seconds until the token window ends |
 | Effort `max` | 400 `invalid_payload`, though the same endpoint lists `max` as supported | Accepted (see below) |
 | An effort nobody knows (`huge`) | 400 `invalid_payload`, from the project endpoint's own check | 400 with the same `type` and `param`, no code, the simulator's wording |
-| Service headers | `openai-processing-ms` (on the project endpoint), `apim-request-id` and others; no `x-ms-error-code` | `x-request-id` and `x-ms-region`, `x-ms-served-model` as below, and since 17 December `apim-request-id` and `x-ms-client-request-id` |
+| Service headers | `openai-processing-ms` (on the project endpoint), `apim-request-id` and others; no `x-ms-error-code` | `x-request-id` and `x-ms-region`, `x-ms-served-model` as below, and since 17 December `apim-request-id` and `x-ms-client-request-id`, each on the replies that had it live |
 | Fields only live reports | `access_programs`, `prompt_cache_retention`, `tool_usage`, and `agent_reference` through a project | Left out |
 | `service_tier` while streaming | `auto` until the last event, then `default` | The served tier throughout |
 

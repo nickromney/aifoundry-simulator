@@ -544,10 +544,8 @@ def _as_streamed(payload: dict[str, Any], body: dict[str, Any], *, project: bool
     return {**payload, "tool_choice": None} if project and "tool_choice" not in body else payload
 
 
-def _stream(payload: dict[str, Any], headers: dict[str, str]) -> StreamingResponse:
-    return StreamingResponse(
-        wire.replay(engine.response_sse_chunks(payload)), media_type="text/event-stream", headers=headers
-    )
+def _stream(payload: dict[str, Any]) -> StreamingResponse:
+    return StreamingResponse(wire.replay(engine.response_sse_chunks(payload)), media_type="text/event-stream")
 
 
 def _unknown_reasoning(state: AppState, entries: list[Entry]) -> JSONResponse | None:
@@ -602,6 +600,7 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
                     " requires an ID returned by a previous Responses operation. See the Responses API"
                     " response-chaining documentation for your Azure cloud.",
                     "previous_response_id",
+                    numbered=True,
                 )
             if not validated.previous_response_id.startswith("resp"):
                 return errors.openai_error(
@@ -650,7 +649,6 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
         validated.declared, mode, forced, context, triggers=state.config.simulation_triggers
     )
 
-    headers = wire.base_headers()
     prompt_tokens = engine.tokens_for_length(size.stripped)
     generation = await generate(
         state, deployment, messages, _ResponsesWire(validated, tool_call, prompt_tokens), prompt_tokens=prompt_tokens
@@ -658,10 +656,10 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     if generation.blocked is not None:
         refusal = generation.payload
         if refusal is None:
-            return wire.prompt_blocked(request, generation.blocked, headers, responses=True)
+            return wire.prompt_blocked(request, generation.blocked, responses=True)
         # Nothing is stored: the simulator keeps no record of a blocked turn.
         setattr(request.state, wire.PROMPT_BLOCKED, True)
-        return _stream(_as_streamed(refusal, body, project=project), headers)
+        return _stream(_as_streamed(refusal, body, project=project))
     payload = generation.payload
     assert payload is not None
     wire.note_tokens(request, payload)
@@ -672,5 +670,5 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     if validated.conversation is not None:
         state.conversations.append(validated.conversation, [*validated.entries, *output_entries])
     if stream:
-        return _stream(_as_streamed(payload, body, project=project), headers)
-    return JSONResponse(content=payload, headers=headers)
+        return _stream(_as_streamed(payload, body, project=project))
+    return JSONResponse(content=payload)
