@@ -148,15 +148,30 @@ BODYLESS = {("POST", f"{M}/reset")}
 # How each route refuses a body: (status, error code). A wrong type must be answered with one of these, or
 # accepted. The harvested field names over-collect, so a name the handler never reads may be accepted.
 REFUSALS: dict[tuple[str, str], set[tuple[int, str | None]]] = {
-    ("POST", "/openai/deployments/{deployment_name}/chat/completions"): {(400, None), (400, "parameter_not_supported")},
+    ("POST", "/openai/deployments/{deployment_name}/chat/completions"): {
+        (400, None),
+        (400, "parameter_not_supported"),
+        (400, "unknown_parameter"),
+    },
     ("POST", "/openai/deployments/{deployment_name}/embeddings"): {(400, None), (400, "parameter_not_supported")},
-    ("POST", "/openai/v1/chat/completions"): {(400, None), (400, "parameter_not_supported")},
-    ("POST", "/openai/v1/embeddings"): {(400, None), (400, "parameter_not_supported")},
+    ("POST", "/openai/v1/chat/completions"): {
+        (400, None),
+        (400, "parameter_not_supported"),
+        (400, "unknown_parameter"),
+    },
+    ("POST", "/openai/v1/embeddings"): {
+        (400, None),
+        (400, "parameter_not_supported"),
+        (404, "DeploymentNotFound"),  # for a model that is not a string
+    },
     ("POST", "/openai/v1/responses"): {
         (400, None),
         (400, "parameter_not_supported"),
         (400, "unknown_parameter"),
         (400, "invalid_type"),
+        (400, "invalid_value"),
+        (400, "decimal_below_min_value"),
+        (400, "decimal_above_max_value"),
         (400, "missing_required_parameter"),
     },
     # Nothing is stored under the id, so the body is never read.
@@ -166,14 +181,12 @@ REFUSALS: dict[tuple[str, str], set[tuple[int, str | None]]] = {
     ("POST", "/openai/v1/conversations/{conversation_id}/items"): {(400, None), (400, "parameter_not_supported")},
     ("POST", "/contentsafety/text:detectProtectedMaterial"): {(400, "InvalidRequestBody")},
     ("POST", "/models/chat/completions"): {
-        (422, "parameter_not_supported"),
-        (422, "invalid_parameter"),
-        (422, "missing_required_parameter"),
+        (422, "Invalid input"),
+        (400, "unsupported_request_value"),
         (400, None),  # "Missed model deployment", for a model that is not a string
     },
     ("POST", "/models/embeddings"): {
-        (422, "parameter_not_supported"),
-        (422, "invalid_parameter"),
+        (400, "parameter_not_supported"),
         (404, "DeploymentNotFound"),
         (400, None),
     },

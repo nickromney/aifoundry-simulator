@@ -107,10 +107,18 @@ Each was checked against the current code or a test.
   sent them on each model answer. The example config limits `gpt-demo` and `text-embedding-demo`, not `gpt-nofilter`.
 - `x-ms-region` is always `local-simulator`. Live named a region. A refusal no recording covers has the headers of
   the nearest one that was ([which reply has which](#which-reply-has-which)).
-- A reasoning item that is in no stored response is refused here, unless it has `encrypted_content`. What live
-  answers was not recorded, so the 400 is the simulator's own and says so.
-- The Responses fields `user`, `safety_identifier`, `prompt_cache_key`, `truncation` and `include` were never sent
-  in a recorded request. Here they are taken with no limit on length, and a `truncation` of `auto` never cuts.
+- Some requests are refused on one side only, as recorded on 17 December 2026. `STILL_DIFFERENT` in
+  `scripts/live_replay.py` lists them all, and a test holds that each still differs:
+  - Live embeddings took an unknown field and `dimensions: 1`. Here both are a 400.
+  - Live Responses took `text.verbosity: "low"`, `include` with `reasoning.encrypted_content` or
+    `message.output_text.logprobs`, and a reasoning item from an unstored answer. Here each is a 400.
+  - Live refused a 600-character `user`, `safety_identifier` and `prompt_cache_key`. Here no length is enforced.
+  - On `/models`, live refused a field it was told to drop, and embeddings with no `model`. Here both are answered.
+- The refusals of a chat model that is not Azure OpenAI's were recorded for one model, `Mistral-Large-3`, and are
+  used here for every deployment whose `model` does not have an Azure OpenAI name. `/models` chat uses that model's
+  422 for every deployment but a reasoning one, `gpt-4o-mini` included, which was not recorded.
+- A body that is not JSON is refused in live's shape, with this parser's account of what is wrong.
+- A `truncation` of `auto` never cuts.
 - Protected material and indirect attack are not detected. The simulator also adds a clear
   `indirect_attack` entry that a recorded live reply did not have.
 - The severity Azure reports for a harm-category block was never recorded.
@@ -171,10 +179,13 @@ decided what its reply carried, and does here:
 | 401, or a path, method or version the account does not serve | No | No | No |
 | Unknown path on a project | Yes | No | No |
 | No such deployment, on the account | Yes | No | No |
-| A project's own check of `input` or `reasoning.effort` | Yes | No | No |
+| No `model`, a body that is not JSON, or a model that does not do what was asked, on the account | Yes | No | No |
+| A project's own check of a value's type (`invalid_payload`) | Yes | No | No |
 | Blocked prompt on chat | Yes | No | No |
 | Content Safety and Language | Yes | No | No |
-| 429 on `/openai/v1/embeddings` | Yes | No | Token limit only |
+| 429 on embeddings | Yes | No | Token limit and reset only |
+| An unknown field or a `temperature` out of range, on a model that is not Azure OpenAI's | Yes | No | Yes |
+| A 422 on `/models` chat | Yes | Yes | Yes |
 | Other 400s and 404s, and reading a stored response | Yes | Yes | No |
 | Blocked prompt on Responses, a chat budget too small to answer in | Yes | Yes | Yes |
 | An empty embeddings list, or an empty string in one | Yes | Yes | Tokens only |

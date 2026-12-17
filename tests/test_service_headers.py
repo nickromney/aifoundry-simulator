@@ -4,7 +4,7 @@
 on the model routes' replies to a caller the service recognised, but for a
 project's Responses and ``/models`` embeddings. ``x-ms-region``,
 ``x-request-id`` and the rate headers depend on how far a request got. tests/test_live_surface_replies.py
-holds the same for the 294 requests ``make replay`` sends; these are the rest.
+holds the same for the 377 requests ``make replay`` sends; these are the rest.
 """
 
 from __future__ import annotations
@@ -203,7 +203,7 @@ def test_a_refusal_names_the_region_and_request_as_far_as_it_got(make_client):
         (CHAT_PATH, {"messages": "nope"}, 400, "RX"),
         (f"{V1}/responses", {**asked, "input": 5}, 400, "RX"),
         (f"{V1}/embeddings", {**vectors, "input": ["a"] * 2049}, 400, "RX"),
-        (f"{V1}/chat/completions", chat_body("no model"), 400, "RX"),
+        (f"{V1}/chat/completions", chat_body("no model"), 400, "R"),
         # Recorded with them.
         (f"{V1}/embeddings", {**vectors, "input": []}, 400, "RXL"),
         (f"{V1}/responses", {**asked, "input": "[simulate:jailbreak]"}, 400, "RXL"),

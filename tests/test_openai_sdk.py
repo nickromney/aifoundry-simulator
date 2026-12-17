@@ -180,7 +180,7 @@ def test_the_sdk_raises_rate_limit_error_with_the_simulators_headers(sdk):
 
     error = sdk(scenario, config=config)
     assert error.status_code == 429
-    assert error.code == "429"
+    assert error.code == "rate_limit_exceeded"
     assert int(error.response.headers["retry-after"]) >= 1
     assert error.response.headers["x-ratelimit-remaining-requests"] == "-1"
 
