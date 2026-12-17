@@ -17,10 +17,11 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
-from app import engine, errors, model_rules, tools, wire
+from app import engine, model_rules, refusals, tools, wire
 from app.config import Deployment
 from app.content_safety import FilterOutcome
 from app.generation import generate, latency_ms
+from app.refusals import Endpoint, Refusal
 from app.state import AppState
 from app.tools import ToolCall
 
@@ -42,51 +43,35 @@ _MODEL_INFERENCE_CHAT_FIELDS = {
 _MODEL_INFERENCE_EMBEDDING_FIELDS = {"dimensions", "encoding_format", "input", "input_type", "model"}
 
 
-def _prepare_model_inference_body(
-    body: dict[str, Any], supported: set[str], extra_parameters: str
-) -> dict[str, Any] | JSONResponse:
+def _prepare_model_inference_body(body: dict[str, Any], supported: set[str], extra_parameters: str) -> dict[str, Any]:
     """Apply the documented ``extra-parameters`` policy before validation."""
     if extra_parameters not in _MODEL_INFERENCE_EXTRA_PARAMETERS:
-        return wire.validation_error(
-            "'extra-parameters' must be 'error', 'drop', or 'pass-through'.",
-            "extra-parameters",
-            model_inference=True,
-        )
+        raise refusals.invalid("'extra-parameters' must be 'error', 'drop', or 'pass-through'.", "extra-parameters")
     if "extra-parameters" in body:
-        return wire.unsupported_parameter("extra-parameters", body["extra-parameters"], model_inference=True)
+        raise refusals.unsupported("extra-parameters", body["extra-parameters"])
     unsupported = [key for key in body if key != "extra-parameters" and key not in supported]
     if extra_parameters == "drop":
         return {key: value for key, value in body.items() if key not in unsupported}
     if unsupported:
         if extra_parameters == "pass-through":
-            return wire.unsupported_parameter("extra-parameters", extra_parameters, model_inference=True)
-        return wire.unsupported_parameter(unsupported[0], body[unsupported[0]], model_inference=True)
+            raise refusals.unsupported("extra-parameters", extra_parameters)
+        raise refusals.unsupported(unsupported[0], body[unsupported[0]])
     return {key: value for key, value in body.items() if key != "extra-parameters"}
 
 
-def _message_text(message: dict[str, Any], *, field: str = "messages") -> str | JSONResponse:
+def _message_text(message: dict[str, Any], *, field: str = "messages") -> str:
     content = message.get("content")
     if isinstance(content, str):
         return content
     if not isinstance(content, list) or not content:
-        return wire.validation_error(
-            f"'{field}' content must be a string or non-empty array.", field, model_inference=False
-        )
+        raise refusals.invalid(f"'{field}' content must be a string or non-empty array.", field)
     parts: list[str] = []
     for index, part in enumerate(content):
         if not isinstance(part, dict) or part.get("type") != "text":
-            return wire.validation_error(
-                f"Only text content is supported in {field}[{index}].",
-                field,
-                model_inference=False,
-            )
+            raise refusals.invalid(f"Only text content is supported in {field}[{index}].", field)
         text = part.get("text")
         if not isinstance(text, str):
-            return wire.validation_error(
-                f"{field}[{index}].text must be a string.",
-                field,
-                model_inference=False,
-            )
+            raise refusals.invalid(f"{field}[{index}].text must be a string.", field)
         parts.append(text)
     return "".join(parts)
 
@@ -108,54 +93,46 @@ def _valid_tool_calls(calls: Any) -> bool:
     return True
 
 
-def _validate_messages(messages: Any, *, model_inference: bool) -> list[dict[str, Any]] | JSONResponse:
+def _validate_messages(messages: Any, *, model_inference: bool) -> list[dict[str, Any]]:
     if not isinstance(messages, list) or not messages:
-        return wire.validation_error(
-            "'messages' is required and must be a non-empty array.", "messages", model_inference=model_inference
-        )
+        raise refusals.invalid("'messages' is required and must be a non-empty array.", "messages")
     validated: list[dict[str, Any]] = []
     for index, message in enumerate(messages):
         field = f"messages.{index}"
         if not isinstance(message, dict):
-            return wire.validation_error(f"{field} must be an object.", field, model_inference=model_inference)
+            raise refusals.invalid(f"{field} must be an object.", field)
         role = message.get("role")
         if not isinstance(role, str) or role not in _MESSAGE_ROLES:
-            return wire.validation_error(
-                f"{field}.role must be one of {sorted(_MESSAGE_ROLES)}.",
-                f"{field}.role",
-                model_inference=model_inference,
-            )
+            raise refusals.invalid(f"{field}.role must be one of {sorted(_MESSAGE_ROLES)}.", f"{field}.role")
         if model_inference and role == "tool":
-            return wire.unsupported_parameter("messages.role", role, model_inference=True)
+            raise refusals.unsupported("messages.role", role)
         if model_inference and "tool_calls" in message:
-            return wire.unsupported_parameter("messages.tool_calls", message["tool_calls"], model_inference=True)
+            raise refusals.unsupported("messages.tool_calls", message["tool_calls"])
         if role == "tool" and (not isinstance(message.get("tool_call_id"), str) or not message["tool_call_id"]):
-            return wire.validation_error(
-                f"{field}.tool_call_id is required for a tool message.", f"{field}.tool_call_id", model_inference=False
-            )
+            raise refusals.invalid(f"{field}.tool_call_id is required for a tool message.", f"{field}.tool_call_id")
         if "tool_calls" in message:
             if role != "assistant" or not _valid_tool_calls(message["tool_calls"]):
-                return wire.validation_error(
+                raise refusals.invalid(
                     f"{field}.tool_calls must be a non-empty array of function calls on an assistant message.",
                     f"{field}.tool_calls",
-                    model_inference=False,
                 )
             if message.get("content") is None:
                 # An assistant turn that only called a tool has no text.
                 validated.append(message)
                 continue
-        text = _message_text(message, field=field)
-        if isinstance(text, JSONResponse):
+        try:
+            _message_text(message, field=field)
+        except Refusal:
             if model_inference:
-                return wire.unsupported_parameter(field, message.get("content"), model_inference=True)
-            return text
+                raise refusals.unsupported(field, message.get("content")) from None
+            raise
         validated.append(message)
     return validated
 
 
 def _validate_chat_body(
     body: dict[str, Any], *, model_inference: bool, extra_parameters: str = "error"
-) -> tuple[dict[str, Any], list[dict[str, Any]]] | JSONResponse:
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     supported = (
         _MODEL_INFERENCE_CHAT_FIELDS
         if model_inference
@@ -183,48 +160,33 @@ def _validate_chat_body(
         }
     )
     if model_inference:
-        prepared = _prepare_model_inference_body(body, supported, extra_parameters)
-        if isinstance(prepared, JSONResponse):
-            return prepared
-        body = prepared
+        body = _prepare_model_inference_body(body, supported, extra_parameters)
     for field in body:
         # Everything not listed is refused by name: audio, logprobs, modalities,
         # prediction and the legacy functions/function_call among them.
         if field not in supported:
-            return wire.unsupported_parameter(field, body[field], model_inference=model_inference)
+            raise refusals.unsupported(field, body[field])
     messages = _validate_messages(body.get("messages"), model_inference=model_inference)
-    if isinstance(messages, JSONResponse):
-        return messages
     max_tokens = body.get("max_tokens")
     max_completion_tokens = body.get("max_completion_tokens")
     if max_tokens is not None and max_completion_tokens is not None:
-        return wire.validation_error(
-            "Only one of 'max_tokens' or 'max_completion_tokens' may be provided.",
-            "max_tokens",
-            model_inference=model_inference,
-        )
+        raise refusals.invalid("Only one of 'max_tokens' or 'max_completion_tokens' may be provided.", "max_tokens")
     for field in ("max_tokens", "max_completion_tokens"):
         validator = wire.non_negative_integer if model_inference else wire.positive_integer
-        value = validator(body.get(field), field, model_inference=model_inference)
-        if isinstance(value, JSONResponse):
-            return value
+        validator(body.get(field), field)
     n = body.get("n", 1)
     if isinstance(n, bool) or not isinstance(n, int) or n != 1:
-        return wire.unsupported_parameter("n", n, model_inference=model_inference)
+        raise refusals.unsupported("n", n)
     for field in ("temperature", "top_p"):
         # Azure OpenAI takes a temperature up to 2; the Model Inference API stops at 1.
         high = 2.0 if field == "temperature" and not model_inference else 1.0
-        value = wire.validate_range(body.get(field), field, 0.0, high, model_inference=model_inference)
-        if isinstance(value, JSONResponse):
-            return value
+        wire.validate_range(body.get(field), field, 0.0, high)
     for field in ("presence_penalty", "frequency_penalty"):
-        value = wire.validate_range(body.get(field), field, -2.0, 2.0, model_inference=model_inference)
-        if isinstance(value, JSONResponse):
-            return value
+        wire.validate_range(body.get(field), field, -2.0, 2.0)
     if "seed" in body and (isinstance(body["seed"], bool) or not isinstance(body["seed"], int)):
-        return wire.validation_error("'seed' must be an integer.", "seed", model_inference=model_inference)
+        raise refusals.invalid("'seed' must be an integer.", "seed")
     if "user" in body and not isinstance(body["user"], str):
-        return wire.validation_error("'user' must be a string.", "user", model_inference=model_inference)
+        raise refusals.invalid("'user' must be a string.", "user")
     stop = body.get("stop")
     if stop is not None and not (
         (isinstance(stop, str) and bool(stop))
@@ -234,26 +196,18 @@ def _validate_chat_body(
             and all(isinstance(item, str) and bool(item) for item in stop)
         )
     ):
-        return wire.validation_error(
-            "'stop' must be a string or an array of up to four strings.", "stop", model_inference=model_inference
-        )
+        raise refusals.invalid("'stop' must be a string or an array of up to four strings.", "stop")
     stream = body.get("stream", False)
     if not isinstance(stream, bool):
-        return wire.validation_error("'stream' must be a boolean.", "stream", model_inference=model_inference)
+        raise refusals.invalid("'stream' must be a boolean.", "stream")
     stream_options = body.get("stream_options")
     if stream_options is not None:
         if not isinstance(stream_options, dict) or set(stream_options) - {"include_usage"}:
-            return wire.validation_error(
-                "'stream_options' only supports 'include_usage'.", "stream_options", model_inference=model_inference
-            )
+            raise refusals.invalid("'stream_options' only supports 'include_usage'.", "stream_options")
         if not isinstance(stream_options.get("include_usage"), bool):
-            return wire.validation_error(
-                "'stream_options.include_usage' must be a boolean.", "stream_options", model_inference=model_inference
-            )
+            raise refusals.invalid("'stream_options.include_usage' must be a boolean.", "stream_options")
         if not stream:
-            return wire.validation_error(
-                "'stream_options' requires 'stream': true.", "stream_options", model_inference=model_inference
-            )
+            raise refusals.invalid("'stream_options' requires 'stream': true.", "stream_options")
     return body, messages
 
 
@@ -344,43 +298,27 @@ async def run_chat_completion(
     state: AppState,
     deployment: Deployment,
     request: Request,
-    *,
-    model_inference: bool = False,
+    endpoint: Endpoint,
 ) -> Response:
-    body = await wire.read_json_body(request, model_inference=model_inference)
-    if isinstance(body, JSONResponse):
-        return body
-    validated = _validate_chat_body(
+    model_inference = endpoint is Endpoint.MODEL_INFERENCE
+    body = await wire.read_json_body(request)
+    body, messages = _validate_chat_body(
         body,
         model_inference=model_inference,
         extra_parameters=request.headers.get("extra-parameters", "error"),
     )
-    if isinstance(validated, JSONResponse):
-        return validated
-    body, messages = validated
     stream = body.get("stream", False)
     include_usage = _wants_stream_usage(body)
     max_tokens = body.get("max_tokens") if isinstance(body.get("max_tokens"), int) else None
     if max_tokens is None and isinstance(body.get("max_completion_tokens"), int):
         max_tokens = body["max_completion_tokens"]
     stop = body.get("stop")
-    parsed_tools = wire.parse_tools(body, nested=True)
-    if isinstance(parsed_tools, JSONResponse):
-        return parsed_tools
-    declared, (mode, forced) = parsed_tools
+    declared, (mode, forced) = wire.parse_tools(body, nested=True)
     if not model_inference:
-        refused = model_rules.refuse_chat(deployment, body, tools=bool(declared))
-        if refused is not None:
-            return refused
+        model_rules.check_chat(deployment, body, tools=bool(declared))
     response_format = wire.parse_format(body.get("response_format"), "response_format", nested=True)
-    if isinstance(response_format, JSONResponse):
-        return response_format
     service_tier = wire.parse_service_tier(body)
-    if isinstance(service_tier, JSONResponse):
-        return service_tier
     reasoning_effort = wire.parse_reasoning_effort(body.get("reasoning_effort"), "reasoning_effort", chat=True)
-    if isinstance(reasoning_effort, JSONResponse):
-        return reasoning_effort
     tool_call = tools.decide_tool_call(declared, mode, forced, messages, triggers=state.config.simulation_triggers)
     if not model_inference:
         # Chat reports no effort, so one that spends nothing is the same as none.
@@ -390,7 +328,7 @@ async def run_chat_completion(
         if model_rules.budget_too_small(
             deployment, max_tokens, tool_call=tool_call is not None, formatted=(response_format or {}).get("type")
         ):
-            return errors.openai_error(400, model_rules.UNFINISHED, metered=True)
+            raise refusals.azure_words(model_rules.UNFINISHED, metered=True)
 
     chat = _ChatWire(
         max_tokens=max_tokens,
@@ -411,7 +349,7 @@ async def run_chat_completion(
         cache_options=None if declared or (response_format or {}).get("strict") else chat.cache_options(),
     )
     if generation.blocked is not None:
-        return wire.prompt_blocked(request, generation.blocked, model_inference=model_inference)
+        raise refusals.prompt_blocked(generation.blocked.content_filter_result(include_jailbreak=True))
     if generation.cache_status is not None:
         headers["x-semantic-cache"] = generation.cache_status
     if generation.cache_hit is not None:
@@ -427,7 +365,7 @@ _EMBEDDINGS_MAX_INPUTS = 2048
 
 
 def _embeddings_input_limits(inputs: list[str], *, is_list: bool) -> tuple[str, str | None] | None:
-    """The message and param for the first input the OpenAI-compatible surfaces refuse, if any."""
+    """The message and param for the first input every endpoint refuses, if any."""
     if len(inputs) > _EMBEDDINGS_MAX_INPUTS:
         return (
             f"Invalid 'input': array too long. Expected an array with maximum length {_EMBEDDINGS_MAX_INPUTS}, "
@@ -445,7 +383,7 @@ def _validate_embeddings_body(
     *,
     model_inference: bool,
     extra_parameters: str = "error",
-) -> tuple[dict[str, Any], list[str], int, str] | JSONResponse:
+) -> tuple[dict[str, Any], list[str], int, str]:
     supported = (
         _MODEL_INFERENCE_EMBEDDING_FIELDS
         if model_inference
@@ -459,53 +397,44 @@ def _validate_embeddings_body(
         }
     )
     if model_inference:
-        prepared = _prepare_model_inference_body(body, supported, extra_parameters)
-        if isinstance(prepared, JSONResponse):
-            return prepared
-        body = prepared
+        body = _prepare_model_inference_body(body, supported, extra_parameters)
     for field in body:
         if field not in supported:
-            return wire.unsupported_parameter(field, body[field], model_inference=model_inference)
+            raise refusals.unsupported(field, body[field])
     raw_input = body.get("input")
     if raw_input == []:
         # Live answered this, and an empty string in a list, alike on all three routes, Model Inference included.
-        return errors.openai_error(400, "Invalid 'input': input cannot be an empty array.", metered=True)
+        raise refusals.azure_words("Invalid 'input': input cannot be an empty array.", metered=True)
     if isinstance(raw_input, str):
         inputs = [raw_input]
     elif isinstance(raw_input, list) and raw_input and all(isinstance(item, str) for item in raw_input):
         inputs = raw_input
     elif isinstance(raw_input, list) and raw_input:
-        return wire.validation_error(
-            "Token array inputs are not supported by the simulator; send a string or an array of strings.",
-            "input",
-            model_inference=model_inference,
+        raise refusals.invalid(
+            "Token array inputs are not supported by the simulator; send a string or an array of strings.", "input"
         )
     else:
-        return wire.validation_error(
-            "'input' is required (string or array of strings).", "input", model_inference=model_inference
-        )
+        raise refusals.invalid("'input' is required (string or array of strings).", "input")
     refused = _embeddings_input_limits(inputs, is_list=isinstance(raw_input, list))
     if refused is not None:
         # Live sent the rate headers with the refusal of an empty string. Too many inputs was not recorded.
-        return errors.openai_error(400, refused[0], param=refused[1], metered=len(inputs) <= _EMBEDDINGS_MAX_INPUTS)
+        raise refusals.azure_words(refused[0], param=refused[1], metered=len(inputs) <= _EMBEDDINGS_MAX_INPUTS)
     input_type = body.get("input_type", "text")
     if input_type != "text":
-        return wire.unsupported_parameter("input_type", input_type, model_inference=model_inference)
+        raise refusals.unsupported("input_type", input_type)
     encoding_format = body.get("encoding_format", "float")
     if encoding_format not in ("float", "base64"):
-        return wire.unsupported_parameter("encoding_format", encoding_format, model_inference=model_inference)
+        raise refusals.unsupported("encoding_format", encoding_format)
     dimensions = deployment.dimensions
     if "dimensions" in body:
         requested = body["dimensions"]
         if isinstance(requested, bool) or not isinstance(requested, int) or not 8 <= requested <= deployment.dimensions:
-            return wire.validation_error(
-                f"'dimensions' must be between 8 and {deployment.dimensions} for this deployment.",
-                "dimensions",
-                model_inference=model_inference,
+            raise refusals.invalid(
+                f"'dimensions' must be between 8 and {deployment.dimensions} for this deployment.", "dimensions"
             )
         dimensions = requested
     if "user" in body and not isinstance(body["user"], str):
-        return wire.validation_error("'user' must be a string.", "user", model_inference=model_inference)
+        raise refusals.invalid("'user' must be a string.", "user")
     return body, inputs, dimensions, encoding_format
 
 
@@ -513,21 +442,16 @@ async def run_embeddings(
     state: AppState,
     deployment: Deployment,
     request: Request,
-    *,
-    model_inference: bool = False,
+    endpoint: Endpoint,
 ) -> Response:
-    body = await wire.read_json_body(request, model_inference=model_inference)
-    if isinstance(body, JSONResponse):
-        return body
-    validated = _validate_embeddings_body(
+    model_inference = endpoint is Endpoint.MODEL_INFERENCE
+    body = await wire.read_json_body(request)
+    _, inputs, dimensions, encoding_format = _validate_embeddings_body(
         body,
         deployment,
         model_inference=model_inference,
         extra_parameters=request.headers.get("extra-parameters", "error"),
     )
-    if isinstance(validated, JSONResponse):
-        return validated
-    _, inputs, dimensions, encoding_format = validated
 
     latency = latency_ms(deployment)
     if latency > 0:

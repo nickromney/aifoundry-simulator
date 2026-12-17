@@ -50,7 +50,7 @@ is a proposal. No remote model runs.
   console. One Uvicorn worker owns one `app/state.py:AppState`. Reset reloads
   before swapping state, retaining uptime and signing keys. A worker pool
   would split quotas, histories, fault budgets, cache epochs and writes.
-- `app/routes/inference.py:_v1_dispatch/_run/_answer` resolve a deployment,
+- `app/routes/inference.py:_dispatch/_run/_answer` resolve a deployment,
   inject faults, admit, run the format handler, settle and log. Validation
   errors after admission count. Authentication and unresolved deployments
   fall outside this log. Its duration excludes the network and sending SSE.
