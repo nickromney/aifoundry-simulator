@@ -24,6 +24,16 @@ const UPGRADE_OPTIONS = ['OnceNewDefaultVersionAvailable', 'OnceCurrentVersionEx
 const PLAYGROUND_HEADERS = ['x-request-id', 'x-semantic-cache', 'x-semantic-cache-score', 'x-ratelimit-limit-requests',
   'x-ratelimit-remaining-requests', 'x-ratelimit-reset-requests', 'x-ratelimit-limit-tokens', 'x-ratelimit-remaining-tokens',
   'x-ratelimit-reset-tokens', 'x-ratelimit-renewalperiod-requests', 'x-ratelimit-renewalperiod-tokens', 'retry-after', 'x-foundry-injected-fault', 'x-ms-error-code'];
+const CATEGORY_LABELS = { hate: 'Hate', self_harm: 'Self-harm', sexual: 'Sexual', violence: 'Violence' };
+const LEVELS = [['low', 'Low and above'], ['medium', 'Medium and above'], ['high', 'High only'], ['off', 'Off']];
+const FAULT_TYPES = [['', 'Delay only'], ['rate_limit', 'Rate limit (429)'], ['server_error', 'Server error (500)'],
+  ['service_unavailable', 'Service unavailable (503)']];
+// What PUT fills in for a deployment that leaves these out (contracts/management_resources.json; a test compares them).
+const NEW_DEPLOYMENT = {
+  kind: 'chat', content_filter: 'default', latency_ms: 0, dimensions: 256, tokens_per_minute: null, requests_per_minute: null,
+  request_window_seconds: 60, sku: 'GlobalStandard', model_version: null,
+  version_upgrade_option: 'OnceNewDefaultVersionAvailable', semantic_cache: null,
+};
 const EXAMPLE_FAULTS = {
   seed: 42,
   rules: [
@@ -82,6 +92,62 @@ function s(tag, attrs, ...children) {
   for (const [name, value] of Object.entries(attrs || {})) if (value !== null && value !== undefined) el.setAttribute(name, String(value));
   el.append(...flat(children));
   return el;
+}
+
+// ===== In-place updates =====
+// A refresh builds its page content again. patch() changes only what differs, so table scrolling, keyboard focus and
+// selected text survive. Controls hold closures over the data they were built from, so anything with a control inside
+// is kept only when it is identical, and otherwise replaced whole: a row's Delete button always belongs to its row.
+
+const CONTROLS = 'button, form, input, select, textarea';
+const SCAFFOLD = 'div.grid, div.stack, div.table-wrap, table, thead, tbody'; // no closures of their own: safe to look inside
+const GENERATED = new Set(['id', 'for', 'aria-labelledby', 'aria-controls']); // uid() values: new on every build
+
+/** What a node shows, as a string to compare; generated ids are left out. */
+function signature(node) {
+  if (node.nodeType !== Node.ELEMENT_NODE) return JSON.stringify(node.data);
+  const attributes = [...node.attributes].filter((a) => !GENERATED.has(a.name)).map((a) => [a.name, a.value]).sort();
+  return `<${node.nodeName} ${JSON.stringify(attributes)}>${[...node.childNodes].map(signature).join('')}</>`;
+}
+
+function mergeable(old, next) {
+  if (old.nodeName !== next.nodeName) return false;
+  if (old.nodeType !== Node.ELEMENT_NODE || next.matches(SCAFFOLD)) return true;
+  return ![old, next].some((node) => node.matches(CONTROLS) || node.querySelector(CONTROLS));
+}
+
+function merge(old, next) {
+  if (old.nodeType !== Node.ELEMENT_NODE) {
+    if (old.data !== next.data) old.data = next.data;
+    return;
+  }
+  for (const { name } of [...old.attributes]) if (!GENERATED.has(name) && name !== 'style' && !next.hasAttribute(name)) old.removeAttribute(name);
+  for (const { name, value } of next.attributes) {
+    if (!GENERATED.has(name) && name !== 'style' && old.getAttribute(name) !== value) old.setAttribute(name, value);
+  }
+  if (old.style.cssText !== next.style.cssText) old.style.cssText = next.style.cssText; // CSSOM, as in meter()
+  patch(old, ...next.childNodes);
+}
+
+/** replaceChildren() that keeps the nodes already showing the same thing. It never moves a kept node, which would blur it. */
+function patch(parent, ...children) {
+  const next = flat(children).map((c) => (c instanceof Node ? c : document.createTextNode(c)));
+  const wanted = next.map(signature);
+  const old = [...parent.childNodes];
+  const had = old.map(signature);
+  let at = 0;
+  next.forEach((node, i) => {
+    const same = had.indexOf(wanted[i], at);
+    if (same >= 0) {
+      for (; at < same; at++) old[at].remove();
+      at++;
+    } else if (at < old.length && !wanted.includes(had[at], i) && mergeable(old[at], node)) {
+      merge(old[at++], node);
+    } else {
+      parent.insertBefore(node, old[at] || null);
+    }
+  });
+  for (; at < old.length; at++) old[at].remove();
 }
 
 let idCounter = 0;
@@ -164,13 +230,13 @@ function panel(title, ...actions) {
   const body = h('div', { class: 'card-body' }, stateMsg('Loading…', 'loading'));
   const el = h('section', { class: 'card', 'aria-labelledby': id },
     h('div', { class: 'card-head' }, h('h2', { id }, title), h('div', { class: 'card-actions' }, actions)), body);
-  return { el, body, set: (...nodes) => body.replaceChildren(...flat(nodes)) };
+  return { el, body, set: (...nodes) => patch(body, nodes) };
 }
 
 /** A card with fixed content. */
 function card(title, ...content) {
   const p = panel(title);
-  p.set(content);
+  p.body.replaceChildren(...flat(content)); // these very nodes: the caller may hold on to them
   return p.el;
 }
 
@@ -193,11 +259,12 @@ function select(name, options, value) {
 function confirmButton(label, action, { confirmLabel = `Confirm: ${label.toLowerCase()}`, small = false } = {}) {
   let timer = 0;
   const button = h('button', { type: 'button', class: small ? 'danger small' : 'danger' }, label);
-  const disarm = () => { clearTimeout(timer); timer = 0; button.textContent = label; button.classList.remove('armed'); };
+  const disarm = () => { clearTimeout(timer); timer = 0; button.textContent = label; button.classList.remove('armed'); editors.delete(button); };
   button.addEventListener('click', async () => {
     if (!timer) {
       button.textContent = confirmLabel;
       button.classList.add('armed');
+      editors.add(button); // no refresh while it waits for the second click
       timer = setTimeout(disarm, 5000);
       return;
     }
@@ -342,7 +409,7 @@ let current = null; // { refresh } of the visible page
 let routed = false;
 
 // Forms whose content a refresh would replace register here while open or
-// touched; auto-refresh skips a tick while any is still on the page.
+// touched, and destructive buttons while armed; auto-refresh skips a tick while any is still on the page.
 const editors = new Set();
 function isEditing() {
   for (const el of editors) if (!el.isConnected) editors.delete(el);
@@ -403,7 +470,7 @@ function pageHome(root, page) {
   const endpoints = panel('Endpoints');
   const glance = panel('At a glance');
   const tryIt = panel('Try it');
-  root.append(h('div', { class: 'grid' }, resource.el, endpoints.el), spacer(), h('div', { class: 'stack' }, glance.el, tryIt.el));
+  root.append(h('div', { class: 'stack' }, endpoints.el, glance.el, tryIt.el, resource.el));
 
   page.refresh = async () => {
     const info = request('/', { auth: null });
@@ -413,8 +480,7 @@ function pageHome(root, page) {
         const data = await info;
         heading.textContent = data.resource;
         setResourceName(data.resource);
-        return kv([['Resource name', data.resource], ['Service', data.service], ['Version', data.version],
-          ['Console', h('a', { href: `${ORIGIN}/foundry/console/` }, `${ORIGIN}/foundry/console/`)]]);
+        return kv([['Resource name', data.resource], ['Service', data.service], ['Version', data.version]]);
       }),
       fill(endpoints, async () => {
         const data = await info;
@@ -438,7 +504,7 @@ function pageHome(root, page) {
       fill(tryIt, async () => {
         const deployments = (await list).deployments;
         const target = deployments.find((d) => d.kind === 'chat');
-        if (!target) return stateMsg('No chat deployment yet: add one to the config file or PUT one through the management API.');
+        if (!target) return stateMsg(['No chat deployment yet: ', h('a', { href: '#/models' }, 'create one under Models'), '.']);
         const snippet = curlSnippet({ model: target.name, messages: [{ role: 'user', content: 'Hello' }] });
         return [h('p', null, 'Call a chat deployment through the Foundry v1 route. Replace $FOUNDRY_API_KEY with a key from the config file, or open the ',
           h('a', { href: `#/models/${enc(target.name)}/playground` }, `${target.name} playground`), '.'),
@@ -457,10 +523,30 @@ function curlSnippet(body) {
 // ===== Build › Models =====
 
 function pageModels(root, page) {
+  const create = h('button', { type: 'button', class: 'primary' }, 'Create deployment');
   pageHeader(root, { crumbs: [['Home', '#/home'], ['Build'], ['Models']], title: 'Models',
-    subtitle: 'Model deployments with the settings that take effect.' });
+    subtitle: 'Model deployments with the settings that take effect.', actions: [create] });
   const list = panel('Deployments');
-  root.append(list.el);
+  const creating = h('div');
+  root.append(creating, list.el);
+
+  create.addEventListener('click', async () => {
+    create.disabled = true;
+    const close = () => { creating.replaceChildren(); create.disabled = false; create.focus(); };
+    try {
+      const [{ deployments }, status] = await Promise.all([mgmt('/deployments'), mgmt('/status')]);
+      const form = deploymentForm(null, { list: deployments, status }, (saved) => {
+        toast(`Created deployment ${saved.name}.`, 'ok');
+        window.location.hash = `#/models/${enc(saved.name)}`;
+      }, () => { editors.delete(form); close(); });
+      editors.add(form);
+      creating.replaceChildren(form, spacer());
+      form.querySelector('input').focus();
+    } catch (error) {
+      close();
+      toast(error.message, 'bad');
+    }
+  });
   page.refresh = () => fill(list, async () => {
     const { deployments } = await mgmt('/deployments');
     return table([
@@ -473,7 +559,7 @@ function pageModels(root, page) {
       { label: 'TPM', num: true, value: (d) => orNone(d.tokens_per_minute && fmtNum(d.tokens_per_minute), 'No limit') },
       { label: 'RPM', num: true, value: (d) => orNone(d.requests_per_minute && fmtNum(d.requests_per_minute), 'No limit') },
       { label: 'Semantic cache', value: (d) => onOff(d.semantic_cache.enabled) },
-    ], deployments, { empty: 'No deployments. Add one to the config file or PUT one to /foundry/management/deployments/{name}.' });
+    ], deployments, { empty: 'No deployments yet. Choose Create deployment to add one.' });
   });
 }
 
@@ -520,7 +606,7 @@ function detailsTab(container, page, initial, editButton) {
     const effective = list.find((d) => d.name === name);
     const path = written.kind === 'chat' ? 'chat/completions' : 'embeddings';
     const cache = effective.semantic_cache;
-    view.replaceChildren(h('div', { class: 'grid' },
+    patch(view, h('div', { class: 'grid' },
       card('Endpoint',
         copyRow('Target URI', `${ORIGIN}/openai/deployments/${enc(name)}/${path}?api-version=${AZURE_API_VERSION}`),
         copyRow('Foundry v1 URI', `${ORIGIN}/openai/v1/${path}`),
@@ -591,8 +677,9 @@ function detailsTab(container, page, initial, editButton) {
   });
 }
 
-/** The deployment edit form: every writable field, PUT as one body. */
-function deploymentForm(written, { list, status }, onSaved, onCancel) {
+/** The deployment form, PUT as one body. existing is the deployment to edit, or null to create one. */
+function deploymentForm(existing, { list, status }, onSaved, onCancel) {
+  const { name: existingName, ...written } = existing || NEW_DEPLOYMENT;
   const own = written.semantic_cache;
   const shown = own || status.semantic_cache_defaults;
   const number = (name, value) => h('input', { type: 'number', step: 'any', name, value: value ?? '' });
@@ -609,11 +696,12 @@ function deploymentForm(written, { list, status }, onSaved, onCancel) {
       field('Embeddings deployment', select('cache_embeddings_deployment', [['', 'None'], ...embeddings], shown.embeddings_deployment ?? ''))));
   override.addEventListener('change', () => { cacheFields.disabled = !override.checked; });
   const error = h('div', { class: 'form-error', role: 'alert' });
-  const save = h('button', { type: 'submit', class: 'primary' }, 'Save');
+  const save = h('button', { type: 'submit', class: 'primary' }, existing ? 'Save' : 'Create');
 
-  const form = h('form', { class: 'card card-body', 'aria-label': `Edit deployment ${written.name}` },
+  const form = h('form', { class: 'card card-body', 'aria-label': existing ? `Edit deployment ${existingName}` : 'Create deployment' },
     h('fieldset', null, h('legend', null, 'Model'), h('div', { class: 'form-grid' },
-      field('Model name', h('input', { name: 'model', required: true, value: written.model })),
+      !existing && field('Deployment name', h('input', { name: 'name', required: true, autocomplete: 'off' }), 'What clients send as "model"'),
+      field('Model name', h('input', { name: 'model', required: true, value: written.model ?? '' }), !existing && 'For example gpt-4o-mini'),
       field('Model version', h('input', { name: 'model_version', value: written.model_version ?? '' }), 'Blank for the default version'),
       field('Kind', select('kind', ['chat', 'embeddings'], written.kind)),
       field('Version upgrade policy', select('version_upgrade_option', UPGRADE_OPTIONS, written.version_upgrade_option)),
@@ -637,7 +725,10 @@ function deploymentForm(written, { list, status }, onSaved, onCancel) {
     event.preventDefault();
     const value = (n) => form.elements.namedItem(n).value.trim();
     const num = (n) => (value(n) === '' ? null : Number(value(n)));
+    const name = existing ? existingName : value('name');
+    // A PUT replaces the whole deployment, so start from what is there: a field this form lacks is kept, not reset.
     const body = {
+      ...written,
       model: value('model'),
       kind: value('kind'),
       content_filter: value('content_filter') || null,
@@ -650,6 +741,7 @@ function deploymentForm(written, { list, status }, onSaved, onCancel) {
       model_version: value('model_version') || null,
       version_upgrade_option: value('version_upgrade_option'),
       semantic_cache: override.checked ? {
+        ...own,
         enabled: form.elements.namedItem('cache_enabled').checked,
         score_threshold: num('cache_score_threshold'),
         ttl_seconds: num('cache_ttl_seconds'),
@@ -660,7 +752,10 @@ function deploymentForm(written, { list, status }, onSaved, onCancel) {
     save.disabled = true;
     error.textContent = '';
     try {
-      onSaved(await mgmt(`/deployments/${enc(written.name)}`, { method: 'PUT', body }));
+      if (!existing && (await mgmt('/deployments')).deployments.some((d) => d.name === name)) {
+        throw new Error(`A deployment named ${name} already exists. Choose another name, or edit that one.`);
+      }
+      onSaved(await mgmt(`/deployments/${enc(name)}`, { method: 'PUT', body }));
     } catch (failure) {
       error.textContent = failure.message;
     } finally {
@@ -675,15 +770,34 @@ const chats = new Map();
 
 function playgroundTab(container, page, deployment) {
   const { name } = deployment;
-  if (!chats.has(name)) chats.set(name, { turns: [], last: null, body: null, history: false });
+  if (!chats.has(name)) chats.set(name, { turns: [], last: null, body: null, history: false, stream: false });
   const chat = chats.get(name);
   let busy = false;
 
   const keyInput = h('input', { type: 'password', id: uid('api-key'), autocomplete: 'off', value: getKey('api'),
-    onchange: (event) => setKey('api', event.target.value.trim()) });
+    onchange: (event) => { setKey('api', event.target.value.trim()); askForKey(); } });
+  // Shown above the chat until this tab has a key, and again if the simulator refuses it.
+  const firstKey = h('input', { type: 'password', autocomplete: 'off', required: true });
+  const keyPrompt = h('form', { class: 'notice inline-form', 'aria-label': 'API key' },
+    field('API key', firstKey, 'Needed to use the chat. It is one of the keys in the config file; kept in this tab only.'),
+    h('button', { type: 'submit', class: 'primary' }, 'Use key'));
+  keyPrompt.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setKey('api', firstKey.value.trim());
+    keyInput.value = getKey('api');
+    firstKey.value = '';
+    askForKey();
+    message.focus();
+  });
+  function askForKey(refused = false) {
+    keyPrompt.hidden = !refused && Boolean(getKey('api'));
+    if (refused) firstKey.focus();
+  }
+  askForKey();
   const transcript = h('div', { class: 'transcript', role: 'log', 'aria-label': 'Conversation', 'aria-live': 'polite' });
   const message = h('textarea', { id: uid('message'), name: 'message', rows: '3', placeholder: 'Type a message' });
   const history = h('input', { type: 'checkbox', checked: chat.history, onchange: (e) => { chat.history = e.target.checked; } });
+  const stream = h('input', { type: 'checkbox', checked: chat.stream, onchange: (e) => { chat.stream = e.target.checked; } });
   const sendButton = h('button', { type: 'submit', class: 'primary' }, 'Send');
   const last = panel('Last response');
   const code = h('pre', { id: uid('code'), hidden: true });
@@ -708,6 +822,7 @@ function playgroundTab(container, page, deployment) {
     h('div', { class: 'form-actions' }, sendButton,
       h('button', { type: 'button', onclick: () => { chat.turns = []; renderTranscript(); } }, 'Clear chat'),
       h('label', { class: 'check' }, history, 'Send earlier turns'),
+      h('label', { class: 'check' }, stream, 'Stream'),
       codeToggle));
   form.addEventListener('submit', (event) => { event.preventDefault(); send(message.value); });
   message.addEventListener('keydown', (event) => {
@@ -718,7 +833,7 @@ function playgroundTab(container, page, deployment) {
     card('Chat',
       h('p', { class: 'muted' }, 'The cache matches the whole prompt, so with earlier turns sent a repeated question is a new prompt. '
         + '[simulate:…] directives drive the content filter; see docs/CONTENT-SAFETY.md. Ctrl/⌘+Enter sends.'),
-      transcript, form, code),
+      keyPrompt, transcript, form, code),
     h('div', { class: 'stack' },
       card('Connection', field('API key', keyInput, "Sent as the api-key header; kept in this tab's session storage only."),
         kv([['Route', `POST ${ORIGIN}/openai/v1/chat/completions`], ['Model', name]])),
@@ -749,7 +864,7 @@ function playgroundTab(container, page, deployment) {
     sendButton.disabled = true;
     const messages = chat.history ? chat.turns.filter((t) => t.role === 'user' || t.ok).map((t) => ({ role: t.role, content: t.content })) : [];
     messages.push({ role: 'user', content: text });
-    chat.body = { model: name, messages };
+    chat.body = { model: name, messages, ...(chat.stream ? { stream: true, stream_options: { include_usage: true } } : {}) };
     chat.turns.push({ role: 'user', content: text });
     message.value = '';
     renderTranscript();
@@ -759,10 +874,19 @@ function playgroundTab(container, page, deployment) {
       const response = await fetch('/openai/v1/chat/completions', {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...(key ? { 'api-key': key } : {}) }, body: JSON.stringify(chat.body),
       });
-      const raw = await response.text();
-      const ms = performance.now() - started;
+      let raw = '';
       let data = null;
-      try { data = JSON.parse(raw); } catch { /* non-JSON body: shown as text below */ }
+      if ((response.headers.get('content-type') || '').startsWith('text/event-stream')) {
+        const turn = { role: 'assistant', content: '' };
+        chat.turns.push(turn);
+        try {
+          data = await readStream(response, (text) => { turn.content = text; renderTranscript(); });
+        } finally { chat.turns.splice(chat.turns.indexOf(turn), 1); } // the finished turn, or the failure, is added below
+      } else {
+        raw = await response.text();
+        try { data = JSON.parse(raw); } catch { /* non-JSON body: shown as text below */ }
+      }
+      const ms = performance.now() - started;
       const headers = PLAYGROUND_HEADERS.map((header) => [header, response.headers.get(header)]).filter(([, value]) => value !== null);
       chat.last = { status: response.status, ms, headers, usage: data && data.usage };
       if (response.ok) {
@@ -777,7 +901,7 @@ function playgroundTab(container, page, deployment) {
         chat.turns.push({ role: 'assistant', ok: false, kind: error.code === 'content_filter' ? 'blocked' : 'failed',
           content: error.message || raw || response.statusText,
           meta: [`${response.status} ${error.code || ''}`, filtered.length && `filtered: ${filtered.join(', ')}`,
-            response.status === 401 && 'set the API key under Connection'].filter(Boolean).join(' · ') });
+            response.status === 401 && 'enter an API key above the chat'].filter(Boolean).join(' · ') });
       }
     } catch (error) {
       chat.turns.push({ role: 'assistant', ok: false, kind: 'failed', content: `The request did not complete: ${error.message}` });
@@ -786,11 +910,43 @@ function playgroundTab(container, page, deployment) {
       sendButton.disabled = false;
       renderTranscript();
       renderLast();
+      if (chat.last && chat.last.status === 401) askForKey(true);
     }
   }
 
   renderTranscript();
   renderLast();
+}
+
+/** Read a chat completion's server-sent events, reporting the text so far, into the shape of an unstreamed answer. */
+async function readStream(response, onText) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const answer = { choices: [{ message: { content: '' }, finish_reason: null }], usage: null };
+  const [choice] = answer.choices;
+  let pending = '';
+  let ended = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const events = (pending + value).split('\n\n');
+    pending = events.pop();
+    for (const event of events) {
+      if (!event.startsWith('data: ')) continue;
+      const data = event.slice('data: '.length);
+      if (data === '[DONE]') { ended = true; continue; }
+      const chunk = JSON.parse(data);
+      if (chunk.usage) answer.usage = chunk.usage;
+      const part = chunk.choices && chunk.choices[0];
+      if (!part) continue;
+      if (part.finish_reason) choice.finish_reason = part.finish_reason;
+      if (part.delta && part.delta.content) {
+        choice.message.content += part.delta.content;
+        onText(choice.message.content);
+      }
+    }
+  }
+  if (!ended) throw new Error('the stream stopped before [DONE].');
+  return answer;
 }
 
 // Monitor tab: one deployment's share of the request log.
@@ -810,7 +966,7 @@ function monitorTab(container, page, deployment) {
         recent.set(stateMsg(`No requests for ${name} in the log yet: send one from the Playground tab.`));
         return;
       }
-      tiles.replaceChildren(...summaryTiles(summary));
+      patch(tiles, ...summaryTiles(summary));
       recent.set(requestsTable(log.requests.slice(0, 200), false,
         log.requests.length > 200 ? `Newest 200 of the ${fmtNum(log.requests.length)} held for ${name}.` : null));
     } catch (error) {
@@ -1048,7 +1204,7 @@ function pageGuardrails(root, page) {
     try {
       const policies = await Promise.all(names.map((n) => mgmt(`/content-filters/${enc(n)}`)));
       if (isEditing()) return;
-      filters.replaceChildren(...(policies.length ? policies.map((p) => filterCard(p, deployments))
+      patch(filters, ...(policies.length ? policies.map((p) => filterCard(p, deployments))
         : [stateMsg('No content filters: create one above.')]));
     } catch (error) { filters.replaceChildren(errorMsg(error)); }
   }
@@ -1057,7 +1213,7 @@ function pageGuardrails(root, page) {
     try {
       const lists = await Promise.all(names.map(async (n) => ({ list: await mgmt(`/blocklists/${enc(n)}`), items: await blocklistItems(n) })));
       if (isEditing()) return;
-      blocklists.replaceChildren(...(lists.length ? lists.map(({ list, items }) => blocklistCard(list, items))
+      patch(blocklists, ...(lists.length ? lists.map(({ list, items }) => blocklistCard(list, items))
         : [stateMsg('No blocklists: create one above, then add it to a content filter.')]));
     } catch (error) { blocklists.replaceChildren(errorMsg(error)); }
   }
@@ -1068,9 +1224,9 @@ function pageGuardrails(root, page) {
     const body = h('div', { class: 'card-body' });
     const showView = () => body.replaceChildren(
       table([
-        { label: 'Category', value: ([c]) => c },
-        { label: 'Prompt blocks at', value: ([, level]) => level },
-        { label: 'Completion blocks at', value: ([c, level]) => (policy.output_filter ? (policy.output_categories || {})[c] || level : 'not checked') },
+        { label: 'Category', value: ([c]) => CATEGORY_LABELS[c] || c },
+        { label: 'Prompt blocks at', value: ([, level]) => levelLabel(level) },
+        { label: 'Completion blocks at', value: ([c, level]) => (policy.output_filter ? levelLabel((policy.output_categories || {})[c] || level) : 'Not checked') },
       ], Object.entries(policy.categories)),
       spacer(),
       kv([
@@ -1082,21 +1238,33 @@ function pageGuardrails(root, page) {
         ['Used by', users.length ? users.map((u, i) => [i ? ', ' : '', h('a', { href: `#/models/${enc(u)}` }, u)]) : 'No deployment'],
         policy.name === 'default' && ['Built in', 'Deployments that omit content_filter use it; it can be replaced but not deleted.'],
       ]));
-    const edit = h('button', { type: 'button' }, 'Edit JSON');
-    edit.addEventListener('click', () => {
-      const { name, ...writable } = policy;
-      const editor = jsonEditor(JSON.stringify(writable, null, 2), `Content filter ${name} as JSON`, async (value) => {
-        policy = await mgmt(`/content-filters/${enc(name)}`, { method: 'PUT', body: value });
-        toast(`Saved content filter ${name}.`, 'ok');
-        editors.delete(editor);
-        showView();
-        runRefresh(page);
-      }, () => { editors.delete(editor); showView(); });
-      editors.add(editor);
-      body.replaceChildren(editor);
-      editor.querySelector('textarea').focus();
-    });
-    const remove = confirmButton('Delete', async () => {
+    // Both editors start from the policy as it is now: the card may be older than a change made elsewhere.
+    const editWith = (label, build, focus) => {
+      const button = h('button', { type: 'button' }, label);
+      button.addEventListener('click', async () => {
+        editors.add(body); // a refresh that lands while the policy loads must not replace this card
+        try {
+          const [latest, status] = await Promise.all([mgmt(`/content-filters/${enc(policy.name)}`), mgmt('/status')]);
+          policy = latest;
+          const { name, ...writable } = policy;
+          const close = () => { editors.delete(editor); showView(); };
+          const editor = build(name, writable, status, async (value) => {
+            policy = await mgmt(`/content-filters/${enc(name)}`, { method: 'PUT', body: value });
+            toast(`Saved content filter ${name}.`, 'ok');
+            close();
+            runRefresh(page);
+          }, close);
+          editors.add(editor);
+          body.replaceChildren(editor);
+          editor.querySelector(focus).focus();
+        } catch (error) { toast(error.message, 'bad'); } finally { editors.delete(body); }
+      });
+      return button;
+    };
+    const edit = editWith('Edit', (name, writable, status, save, close) => filterForm(name, writable, status.blocklists, save, close), 'select');
+    const editJson = editWith('Edit JSON', (name, writable, status, save, close) => jsonEditor(JSON.stringify(writable, null, 2),
+      `Content filter ${name} as JSON`, save, close), 'textarea');
+    const remove = policy.name !== 'default' && confirmButton('Delete', async () => {
       await mgmt(`/content-filters/${enc(policy.name)}`, { method: 'DELETE' });
       toast(`Deleted content filter ${policy.name}.`, 'ok');
       runRefresh(page);
@@ -1104,7 +1272,7 @@ function pageGuardrails(root, page) {
     showView();
     const id = uid('filter');
     return h('section', { class: 'card', 'aria-labelledby': id },
-      h('div', { class: 'card-head' }, h('h2', { id }, policy.name), h('div', { class: 'card-actions' }, edit, remove)), body);
+      h('div', { class: 'card-head' }, h('h2', { id }, policy.name), h('div', { class: 'card-actions' }, edit, editJson, remove)), body);
   }
 
   function blocklistCard(list, items) {
@@ -1168,21 +1336,68 @@ function pageGuardrails(root, page) {
   }
 }
 
-/** A JSON textarea with Save (parses, then calls onSave) and Cancel; shows server errors in place. */
-function jsonEditor(text, label, onSave, onCancel) {
-  const area = h('textarea', { class: 'code', spellcheck: 'false', 'aria-label': label, value: text });
+const levelLabel = (level) => (LEVELS.find(([value]) => value === level) || [level, level])[1];
+
+/** A form whose submit calls onSave(read()); shows errors in place. */
+function editorForm(attrs, read, onSave, onCancel, ...content) {
   const error = h('div', { class: 'form-error', role: 'alert' });
   const save = h('button', { type: 'submit', class: 'primary' }, 'Save');
-  const form = h('form', null, area, error, h('div', { class: 'form-actions' }, save, h('button', { type: 'button', onclick: onCancel }, 'Cancel')));
+  const form = h('form', attrs, content, error, h('div', { class: 'form-actions' }, save, h('button', { type: 'button', onclick: onCancel }, 'Cancel')));
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     error.textContent = '';
-    let value;
-    try { value = JSON.parse(area.value); } catch (failure) { error.textContent = `Not valid JSON: ${failure.message}`; return; }
     save.disabled = true;
-    try { await onSave(value); } catch (failure) { error.textContent = failure.message; } finally { save.disabled = false; }
+    try { await onSave(read()); } catch (failure) { error.textContent = failure.message; } finally { save.disabled = false; }
   });
   return form;
+}
+
+/** The content filter form: a level for each category, the shield, and where each blocklist applies. */
+function filterForm(name, policy, blocklists, onSave, onCancel) {
+  const prompts = {};
+  const outputs = {};
+  const rows = Object.keys(policy.categories).map((category) => {
+    const label = CATEGORY_LABELS[category] || category;
+    prompts[category] = select(`prompt_${category}`, LEVELS, policy.categories[category]);
+    outputs[category] = select(`output_${category}`, [['', 'Same as prompts'], ...LEVELS], policy.output_categories[category] ?? '');
+    prompts[category].setAttribute('aria-label', `${label}: prompts`);
+    outputs[category].setAttribute('aria-label', `${label}: completions`);
+    return { label, prompt: prompts[category], output: outputs[category] };
+  });
+  const shield = select('prompt_shield', [['block', 'Block'], ['annotate', 'Annotate only'], ['off', 'Off']],
+    policy.prompt_shield ? (policy.prompt_shield_blocking ? 'block' : 'annotate') : 'off');
+  const outputFilter = h('input', { type: 'checkbox', checked: policy.output_filter });
+  const uses = [['blocklists', 'Block prompts'], ['output_blocklists', 'Block completions'], ['annotate_blocklists', 'Annotate only']];
+  const boxes = blocklists.map((list) => ({ list, use: Object.fromEntries(uses.map(([key, label]) => [key,
+    h('input', { type: 'checkbox', checked: policy[key].includes(list), 'aria-label': `${list}: ${label.toLowerCase()}` })])) }));
+
+  const read = () => ({
+    ...policy,
+    categories: Object.fromEntries(Object.entries(prompts).map(([category, control]) => [category, control.value])),
+    output_categories: Object.fromEntries(Object.entries(outputs).filter(([, control]) => control.value).map(([category, control]) => [category, control.value])),
+    prompt_shield: shield.value !== 'off',
+    prompt_shield_blocking: shield.value === 'off' ? policy.prompt_shield_blocking : shield.value === 'block',
+    output_filter: outputFilter.checked,
+    ...Object.fromEntries(uses.map(([key]) => [key, boxes.filter(({ use }) => use[key].checked).map(({ list }) => list)])),
+  });
+  return editorForm({ 'aria-label': `Edit content filter ${name}` }, read, onSave, onCancel,
+    table([{ label: 'Category', value: (row) => row.label }, { label: 'Prompt blocks at', value: (row) => row.prompt },
+      { label: 'Completion blocks at', value: (row) => row.output }], rows),
+    spacer(),
+    h('div', { class: 'form-grid' }, field('Prompt shield', shield, 'Jailbreak attempts'),
+      h('label', { class: 'check' }, outputFilter, 'Check completions')),
+    spacer(),
+    table([{ label: 'Blocklist', value: ({ list }) => list }, ...uses.map(([key, label]) => ({ label, value: ({ use }) => use[key] }))],
+      boxes, { empty: 'No blocklists to attach: create one below.' }));
+}
+
+/** A JSON textarea with Save (parses, then calls onSave) and Cancel; shows server errors in place. */
+function jsonEditor(text, label, onSave, onCancel) {
+  const area = h('textarea', { class: 'code', spellcheck: 'false', 'aria-label': label, value: text });
+  const read = () => {
+    try { return JSON.parse(area.value); } catch (failure) { throw new Error(`Not valid JSON: ${failure.message}`); }
+  };
+  return editorForm(null, read, onSave, onCancel, area);
 }
 
 function contentSafetyCounters(stats) {
@@ -1252,7 +1467,7 @@ function pageOperations(root, page) {
       return;
     }
     note.textContent = logNotice(log);
-    tiles.replaceChildren(...summaryTiles(summarise(log.requests)));
+    patch(tiles, ...summaryTiles(summarise(log.requests)));
     charts.set(requestCharts(log.requests));
     // Rebuild the deployment options only when the set changes, keeping the selection.
     const names = [...new Set([...Object.keys(log.summary), opsFilters.deployment].filter(Boolean))].sort();
@@ -1332,7 +1547,7 @@ function pageCache(root, page) {
   page.refresh = async () => {
     try {
       const [stats, status, log] = await Promise.all([mgmt('/semantic-cache'), mgmt('/status'), mgmt('/semantic-cache/events')]);
-      tiles.replaceChildren(
+      patch(tiles,
         tile('Entries', fmtNum(stats.entries)), tile('Lookups', fmtNum(stats.lookups)), tile('Hits', fmtNum(stats.hits)),
         tile('Misses', fmtNum(stats.misses)), tile('Hit rate', fmtPct(stats.hit_rate)), tile('Stores', fmtNum(stats.stores)),
         tile('Evictions', fmtNum(stats.evictions)), tile('Expirations', fmtNum(stats.expirations)));
@@ -1371,9 +1586,9 @@ function pageFaults(root, page) {
   pageHeader(root, { crumbs: [['Home', '#/home'], ['Simulator'], ['Faults']], title: 'Faults',
     subtitle: 'Simulator only: make inference requests fail or slow down on demand.', actions: [clear] });
   const rules = panel('Current rules');
-  const editorCard = panel('Edit the rule set');
+  const editorCard = panel('Edit the rule set as JSON');
   root.append(h('p', { class: 'notice sim' }, 'Not part of Foundry. Rules are tried in order; a PUT replaces the whole set and zeroes the fired counts. '
-    + 'See docs/FAULTS-AND-RESET.md for the fields.'), h('div', { class: 'grid two' }, rules.el, editorCard.el));
+    + 'See docs/FAULTS-AND-RESET.md for the fields.'), h('div', { class: 'grid two' }, rules.el, card('Add a rule', ruleForm()), editorCard.el));
 
   // The textarea is filled from the server until the user types in it; refreshes then leave it alone.
   let dirty = false;
@@ -1399,6 +1614,54 @@ function pageFaults(root, page) {
   });
   editorCard.set(form);
 
+  /** Read the rules as they are now, change them and PUT the set back. Refused while the JSON below has unsaved edits. */
+  async function changeRules(change) {
+    if (dirty) throw new Error('The JSON below has unsaved edits. Save or revert them first.');
+    const { seed, rules: now } = await mgmt('/faults');
+    await mgmt('/faults', { method: 'PUT', body: { seed, rules: change(now.map(({ fired, ...rule }) => rule)) } });
+    runRefresh(page);
+  }
+
+  function ruleForm() {
+    const name = h('input', { name: 'name', required: true, autocomplete: 'off' });
+    const deployment = h('select', { name: 'deployment' }, h('option', { value: '' }, 'Any'));
+    const fault = select('fault', FAULT_TYPES, 'rate_limit');
+    const retry = h('input', { type: 'number', min: '0', step: '1', value: '5' });
+    const latency = h('input', { type: 'number', min: '0', step: '1', value: '0' });
+    const probability = h('input', { type: 'number', min: '0', max: '1', step: 'any', required: true, value: '1' });
+    const times = h('input', { type: 'number', min: '1', step: '1' });
+    const problem = h('div', { class: 'form-error', role: 'alert' });
+    const add = h('button', { type: 'submit', class: 'primary' }, 'Add rule');
+    const onType = () => { retry.disabled = fault.value !== 'rate_limit'; };
+    fault.addEventListener('change', onType);
+    mgmt('/deployments').then(({ deployments }) => deployment.append(...deployments.map((d) => h('option', { value: d.name }, d.name))),
+      () => { /* the rules panel shows the failure */ });
+    const adder = h('form', { 'aria-label': 'Add a fault rule' }, h('div', { class: 'form-grid' },
+      field('Rule name', name), field('Deployment', deployment), field('Fault', fault),
+      field('Retry after (seconds)', retry, 'Rate limit only'), field('Added latency (ms)', latency),
+      field('Probability', probability, '0 to 1'), field('Times', times, 'Blank for no limit')),
+    problem, h('div', { class: 'form-actions' }, add, h('span', { class: 'muted' }, 'Adding or removing a rule sets every fired count back to 0.')));
+    adder.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      problem.textContent = '';
+      add.disabled = true;
+      const rule = {
+        name: name.value.trim(), deployment: deployment.value || null, probability: Number(probability.value),
+        times: times.value === '' ? null : Number(times.value), latency_ms: Number(latency.value),
+        fault: fault.value ? { type: fault.value, ...(fault.value === 'rate_limit' && retry.value !== '' ? { retry_after_seconds: Number(retry.value) } : {}) } : null,
+      };
+      try {
+        await changeRules((now) => [...now, rule]);
+        toast(`Added fault rule ${rule.name}.`, 'ok');
+        adder.reset();
+        for (const [input, value] of [[retry, '5'], [latency, '0'], [probability, '1']]) input.value = value;
+        fault.value = 'rate_limit';
+        onType();
+      } catch (failure) { problem.textContent = failure.message; } finally { add.disabled = false; }
+    });
+    return adder;
+  }
+
   page.refresh = () => fill(rules, async () => {
     const set = await mgmt('/faults');
     currentText = JSON.stringify({ seed: set.seed, rules: set.rules.map(({ fired, ...rule }) => rule) }, null, 2);
@@ -1412,9 +1675,13 @@ function pageFaults(root, page) {
         { label: 'Probability', num: true, value: (r) => String(r.probability) },
         { label: 'Times', num: true, value: (r) => orNone(r.times && fmtNum(r.times), 'No limit') },
         { label: 'Latency', num: true, value: (r) => fmtMs(r.latency_ms) },
-        { label: 'Fault', value: (r) => (r.fault ? `${r.fault.type}${r.fault.retry_after_seconds ? ` (retry after ${r.fault.retry_after_seconds} s)` : ''}` : 'Delay only') },
+        { label: 'Fault', value: (r) => (r.fault ? `${(FAULT_TYPES.find(([type]) => type === r.fault.type) || [0, r.fault.type])[1]}${r.fault.retry_after_seconds ? ` · retry after ${r.fault.retry_after_seconds} s` : ''}` : 'Delay only') },
         { label: 'Fired', num: true, value: (r) => fmtNum(r.fired) },
-      ], set.rules, { empty: 'No fault rules: requests behave normally. Insert the example in the editor and save it to try one.' }),
+        { label: 'Actions', value: (r) => confirmButton('Remove', async () => {
+          await changeRules((now) => now.filter((rule) => rule.name !== r.name));
+          toast(`Removed fault rule ${r.name}.`, 'ok');
+        }, { small: true, confirmLabel: 'Confirm' }) },
+      ], set.rules, { empty: 'No fault rules: requests behave normally. Add one below.' }),
     ];
   });
 }
@@ -1454,7 +1721,7 @@ function pageReset(root) {
 
 document.getElementById('skip-link').addEventListener('click', (event) => { event.preventDefault(); main.focus(); });
 document.getElementById('refresh-now').addEventListener('click', () => {
-  if (isEditing()) { toast('Save or cancel the open form first: the page was not refreshed.'); return; }
+  if (isEditing()) { toast('Finish or cancel the open form or confirmation first: the page was not refreshed.'); return; }
   pingHealth();
   runRefresh(current);
 });

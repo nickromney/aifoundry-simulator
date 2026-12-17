@@ -29,12 +29,12 @@ fault rules, are in a group of their own named **Simulator**.
 | Page | Shows | Reads and writes |
 | --- | --- | --- |
 | Home | Resource name, version, the endpoints to give a client, counts | `/`, `/foundry/management/status` |
-| Build › Models | Deployments; for each one its details, an edit form, a chat playground and its recent requests | `/foundry/management/deployments`, `/deployments/{name}`, `/openai/v1/chat/completions` |
-| Build › Guardrails | Content filters and blocklists with their items | `/foundry/management/content-filters/{name}`, `/blocklists/{name}`, `/blocklists/{name}/items/{id}` |
+| Build › Models | Deployments, and a form that creates one; for each one its details, an edit form, a chat playground and its recent requests | `/foundry/management/deployments`, `/deployments/{name}`, `/openai/v1/chat/completions` |
+| Build › Guardrails | Content filters, edited in a form or as JSON, and blocklists with their items | `/foundry/management/content-filters/{name}`, `/blocklists/{name}`, `/blocklists/{name}/items/{id}` |
 | Manage › Operations | Requests, tokens, outcomes and latency over the request log | `/foundry/management/requests` |
 | Manage › Quota | Each limited deployment's tokens used in the current 60-second window, requests not yet given back, and the seconds until the token window ends and until every request is given back (the next admission may come sooner; the API does not report it) | `/foundry/management/rate-limits` |
 | Simulator › Semantic cache | Entries, hits and misses per deployment, recent events, flush | `/foundry/management/semantic-cache`, `/semantic-cache/events` |
-| Simulator › Faults | The fault rule set, edited as JSON | `/foundry/management/faults` |
+| Simulator › Faults | The fault rules: add or remove one, or edit the set as JSON | `/foundry/management/faults` |
 | Simulator › Reset | Return to the config file's starting state | `/foundry/management/reset` |
 
 A blocklist's items are listed through the Content Safety route
@@ -44,6 +44,12 @@ key once and shares it with the playground.
 
 The playground sends a real request to the deployment with an API key you
 type in, so it is filtered, cached, rate limited and logged like any other.
+It asks for the key above the chat. Tick **Stream** to send `stream: true` and
+show the answer as its events arrive.
+
+Auto-refresh reads each page again every 5 seconds and changes only what
+differs, so scrolling, keyboard focus and selected text stay put. It waits
+while a form is being edited or a delete is waiting for its second click.
 
 ## Every page
 
@@ -57,7 +63,7 @@ Copy an endpoint into your app from here.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/home-dark.png">
-  <img src="screenshots/home-light.png" alt="Console home page: the resource, the three endpoints to give a client, counts of deployments, filters and blocklists, and a curl example.">
+  <img src="screenshots/home-light.png" alt="Console home page: the three endpoints to give a client, counts of deployments, filters and blocklists, a curl example and the resource.">
 </picture>
 
 ### Models
@@ -121,7 +127,7 @@ How much of its limits a deployment has used.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/quota-dark.png">
-  <img src="screenshots/quota-light.png" alt="Quota page: the gpt-limited deployment has used 250 of 300 tokens and 10 of 10 requests, with the seconds until each is given back.">
+  <img src="screenshots/quota-light.png" alt="Quota page: three limited deployments. gpt-limited has used 250 of 300 tokens and 10 of 10 requests, with the seconds until each is given back.">
 </picture>
 
 ### Semantic cache
@@ -139,7 +145,7 @@ Rules that make requests slow or fail, with a count of how often each fired.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/faults-dark.png">
-  <img src="screenshots/faults-light.png" alt="Faults page: three rules that delay, throttle or fail requests, how often each has fired, and the JSON editor.">
+  <img src="screenshots/faults-light.png" alt="Faults page: three rules that delay, throttle or fail requests, how often each has fired, a form that adds a rule, and the JSON editor.">
 </picture>
 
 ### Reset
@@ -191,8 +197,9 @@ calls. Azure reports the same things as the metrics `ModelRequests`,
 
 ## How it is built
 
-Three files in `app/console/` (`index.html`, `console.css`, `console.js`),
+Four files in `app/console/` (`index.html`, `console.css`, `console.js`, `icon.svg`),
 served by the app with no build step, no framework and nothing loaded from
 another host, so it works offline and inside the hardened image.
 `tests/test_console.py` fails if the page gains an inline script, an
-external URL, a use of `innerHTML`, or a stored credential.
+external URL, a use of `innerHTML`, or a stored credential. `make test-console`
+uses the pages in headless Chromium, and is part of `make local-ci`.

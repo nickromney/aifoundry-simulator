@@ -1,18 +1,24 @@
-"""The operator console is three static files the simulator serves itself."""
+"""The operator console is four static files the simulator serves itself."""
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 import pytest
 
 CONSOLE = Path(__file__).resolve().parents[1] / "app" / "console"
-FILES = {"index.html": "text/html", "console.css": "text/css", "console.js": "text/javascript"}
+FILES = {
+    "index.html": "text/html",
+    "console.css": "text/css",
+    "console.js": "text/javascript",
+    "icon.svg": "image/svg+xml",
+}
 
 
 @pytest.mark.contract("FDY-CONSOLE")
-def test_the_console_is_served_from_three_local_files(client):
+def test_the_console_is_served_from_local_files(client):
     assert sorted(path.name for path in CONSOLE.iterdir()) == sorted(FILES)
     index = client.get("/foundry/console/")
     assert index.status_code == 200
@@ -50,3 +56,16 @@ def test_the_console_loads_nothing_from_elsewhere_and_holds_no_key():
     assert "localStorage" not in script
     for text in (html, css, script):
         assert "local-foundry-admin-key" not in text
+
+
+@pytest.mark.contract("FDY-CONSOLE")
+def test_the_create_form_starts_from_the_defaults_the_api_would_fill_in():
+    script = (CONSOLE / "console.js").read_text()
+    block = re.search(r"const NEW_DEPLOYMENT = \{(.*?)\};", script, re.S)
+    assert block
+    written = {
+        name: json.loads(value.replace("'", '"')) for name, value in re.findall(r"(\w+): ('[^']*'|[^,\s]+),", block[1])
+    }
+    contract = json.loads((CONSOLE.parents[1] / "contracts" / "management_resources.json").read_text())
+    fields = contract["deployment"]["fields"]
+    assert written == {name: field["omitted"] for name, field in fields.items() if not field["required"]}

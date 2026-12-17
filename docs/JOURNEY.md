@@ -309,7 +309,7 @@ The picture is from the sample traffic in [CONSOLE.md](CONSOLE.md#every-page), n
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/faults-dark.png">
-  <img src="screenshots/faults-light.png" alt="Faults page: three rules that delay, throttle or fail requests, how often each has fired, and the JSON editor.">
+  <img src="screenshots/faults-light.png" alt="Faults page: three rules that delay, throttle or fail requests, how often each has fired, a form that adds a rule, and the JSON editor.">
 </picture>
 
 ## Step 9: the simulator's own record

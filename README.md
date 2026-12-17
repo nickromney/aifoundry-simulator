@@ -98,7 +98,7 @@ but never its text.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/quota-dark.png">
-  <img src="docs/screenshots/quota-light.png" alt="Quota page: the gpt-limited deployment has used 250 of 300 tokens and 10 of 10 requests, with the seconds until each is given back.">
+  <img src="docs/screenshots/quota-light.png" alt="Quota page: three limited deployments. gpt-limited has used 250 of 300 tokens and 10 of 10 requests, with the seconds until each is given back.">
 </picture>
 
 **Break things on purpose.** Fault rules delay, throttle or fail requests. Azure
@@ -106,7 +106,7 @@ has no equivalent.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/faults-dark.png">
-  <img src="docs/screenshots/faults-light.png" alt="Faults page: three rules that delay, throttle or fail requests, how often each has fired, and the JSON editor.">
+  <img src="docs/screenshots/faults-light.png" alt="Faults page: three rules that delay, throttle or fail requests, how often each has fired, a form that adds a rule, and the JSON editor.">
 </picture>
 
 [docs/CONSOLE.md](docs/CONSOLE.md) shows every page.
@@ -428,19 +428,21 @@ tools, but no running stack.
 Run `make local-ci` before pushing, or let the pre-push hook run it. It needs no
 running stack either, but also needs [Bats](https://bats-core.readthedocs.io/),
 Docker, [gitleaks](https://github.com/gitleaks/gitleaks) and
-[Go](https://go.dev/doc/install).
+[Go](https://go.dev/doc/install), and Chromium for the console's tests:
+`make test-console-browser` downloads it once.
 
 | Command | Does |
 | --- | --- |
 | `make diagrams` | Draws the README diagram. Needs [D2](https://d2lang.com/) |
 | `make fuzz` | Sends random requests to every route and random schemas through structured output, 5,000 new cases per check. `make test` runs the same 150 each time |
 | `make hooks` | Installs the pre-commit and pre-push hooks. Needs [lefthook](https://lefthook.dev/) |
+| `make test-console` | Uses the [console](docs/CONSOLE.md) in headless Chromium against its own simulator: refreshes, the playground, every form, and each page at desktop and phone width |
 | `make lint` | Runs [ruff](https://docs.astral.sh/ruff/) (format and lint checks), [ty](https://docs.astral.sh/ty/), shellcheck and yamllint |
-| `make local-ci` | Runs gitleaks, then `lint`, `test`, `compose-config`, `provider-check` and `verify-test` |
+| `make local-ci` | Runs gitleaks, then `lint`, `test`, `test-console`, `compose-config`, `provider-check` and `verify-test` |
 | `make journey` | Runs the [worked example](docs/JOURNEY.md) against its own simulator on port 8040 (`JOURNEY_PORT`), which stays up until `make journey-down`. Needs Docker; not part of `local-ci` |
 | `make replay` | Builds the image, starts it on a free port and checks that it answers the recorded live requests as Azure did. Needs Docker; not part of `local-ci` |
 | `make scan` | Builds the image and scans it and the Dockerfile with [Trivy](https://trivy.dev); fails on a HIGH or CRITICAL vulnerability that has a fix, a secret in the image or a Dockerfile misconfiguration. Writes the full report and a CycloneDX SBOM to `.run/scan/`. Needs Trivy and network access; not part of `local-ci` |
-| `make screenshots` | Retakes the pictures in `docs/screenshots/`, light and dark, against a throwaway simulator on port 8022. Needs Docker, curl and Playwright's Chromium (`uv run --with playwright==1.65.3 playwright install chromium`); not part of `local-ci` |
+| `make screenshots` | Retakes the pictures in `docs/screenshots/`, light and dark, against a throwaway simulator on port 8022. Needs Docker, curl and Playwright's Chromium (`make test-console-browser`); not part of `local-ci` |
 | `make mutation-gate` | Runs [mutmut](https://mutmut.readthedocs.io/) over the tool-calling, rate-limit, response-store and request-log modules and fails if a mutant survives. Takes several minutes; not part of `local-ci` |
 | `make test` | Runs [pytest](https://docs.pytest.org/) and fails below 75% branch coverage |
 

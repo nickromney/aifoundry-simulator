@@ -209,6 +209,7 @@ a.tile:hover { border-color: var(--accent); }
 .table-wrap { overflow: auto; max-height: 520px; border: 1px solid var(--line); border-radius: var(--radius); }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+tr:has(button, input, select) td { vertical-align: middle; }
 td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 160px; }
 th { position: sticky; top: 0; background: var(--panel-alt); font-weight: 600; color: var(--muted); font-size: 12px; z-index: 1; }
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
