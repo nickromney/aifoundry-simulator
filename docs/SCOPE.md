@@ -92,13 +92,22 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   SDKs (`azure-ai-inference`, `azure-ai-projects`, Semantic Kernel,
   LangChain) are not tested
 - Per-deployment rate limits (`tokens_per_minute`, `requests_per_minute`,
-  `request_window_seconds`): 429 with `Retry-After` and `x-ratelimit-*` headers
-  (limit, remaining, reset and renewal period) once a deployment's token
-  window or request limit is spent. The status, headers and `Retry-After` are
+  `request_window_seconds`): `x-ratelimit-*` headers (limit, remaining, reset
+  and renewal period) on every answer, on the few 400s recorded with them, and 429 with `Retry-After` once a
+  deployment's token window or request limit is spent. A deployment with no
+  limit sends none; the example config limits `gpt-demo` and
+  `text-embedding-demo`. The status, headers and `Retry-After` are
   the contract; admission is adapted (tokens are charged on arrival for an
   estimate of the prompt, as live charged them, over a fixed window; requests
   are given back one at a time, as live gave them back)
   ([RATE-LIMITS.md](RATE-LIMITS.md), [ADR 0004](adr/0004-deployment-rate-limits.md))
+- `apim-request-id`, a new id, on every data-plane reply, and
+  `x-ms-client-request-id` on the model routes that sent it live
+  ([FIDELITY.md](FIDELITY.md#whose-headers-they-are)). The names and routes are
+  the recorded ones; returning a caller's own id is adapted
+- `x-ms-region` (always `local-simulator`) and `x-request-id` on the replies
+  that had them live, refusals included
+  ([FIDELITY.md](FIDELITY.md#which-reply-has-which))
 - Operator fault rules on the inference routes (`/foundry/management/faults`):
   injected 429 with `Retry-After`, 500, 503 and added latency, selected by
   deployment, probability and a hit budget, reproducible from a seed. The
@@ -199,6 +208,14 @@ observation, with no new HTTP surface or hosted-agent capability.
   and has its default effort, spent when the last user message asks a
   question and no tool is called. No other deployment reasons unless asked
   ([MODEL-SERVING.md](MODEL-SERVING.md#reasoning))
+- A reasoning item sent back to Responses is taken when a stored response has
+  it, or when it carries `encrypted_content`, which is not read. Any other is a
+  400 in the simulator's own words: what live answers was not recorded
+- The Responses fields `user`, `safety_identifier`, `prompt_cache_key`,
+  `truncation` and the `include` values for hosted tools and images are checked,
+  reported back where a reply has the field, and change nothing. The fields and
+  values still refused are listed in
+  [MODEL-SERVING.md](MODEL-SERVING.md#smaller-v1-inputs)
 - `service_tier` (`auto`, `default`, `flex`, `priority`) is checked and
   reported back, with `auto` reported as `default`. Nothing is faster or slower
 - `x-ms-served-model` on a 200 when the deployment's model version is known,

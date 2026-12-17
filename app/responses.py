@@ -164,9 +164,22 @@ class _ResponsesRequest:
 
 # Fields Azure's Responses API takes and the simulator does not. Any other unlisted field is one Azure refuses too.
 NOT_SIMULATED_FIELDS = frozenset(
-    "background context_management include max_tool_calls moderation prompt prompt_cache_key prompt_cache_retention"
-    " safety_identifier stream_options top_logprobs user".split()
+    "background context_management max_tool_calls moderation prompt prompt_cache_retention stream_options"
+    " top_logprobs".split()
 )
+# Fields that say who is asking or what to cache alike. Nothing here depends on either, so they are only reported back.
+LABEL_FIELDS = ("user", "safety_identifier", "prompt_cache_key")
+# What ``include`` can ask for. These belong to hosted tools and images, which no answer here has, so asking adds nothing.
+INCLUDED_NOTHING = (
+    "code_interpreter_call.outputs",
+    "computer_call_output.output.image_url",
+    "file_search_call.results",
+    "message.input_image.image_url",
+    "web_search_call.action.sources",
+    "web_search_call.results",
+)
+# These would add a field to a text answer, which the simulator has no value for.
+NOT_SIMULATED_INCLUDES = ("message.output_text.logprobs", "reasoning.encrypted_content")
 NO_INPUT = "One of \"input\" or \"previous_response_id\" or 'prompt' or 'conversation' must be provided."
 # An id the service could have made. A project endpoint tells a malformed one from an unknown one.
 _SERVICE_ID = r"_[0-9A-Za-z]{16,}"
@@ -225,6 +238,47 @@ def _held_tools(
     return reported, used
 
 
+def _check_include(raw: Any) -> JSONResponse | None:
+    """The refusal for an ``include`` the simulator cannot honour, or None."""
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        return wire.validation_error("'include' must be an array of strings.", "include", model_inference=False)
+    for index, value in enumerate(raw):
+        field = f"include[{index}]"
+        if value in NOT_SIMULATED_INCLUDES:
+            return errors.openai_error(
+                400,
+                f"'{value}' in 'include' is not supported by the simulator.",
+                param=field,
+                code="parameter_not_supported",
+            )
+        if value not in INCLUDED_NOTHING:
+            known = ", ".join(sorted((*INCLUDED_NOTHING, *NOT_SIMULATED_INCLUDES)))
+            return wire.validation_error(f"'{field}' must be one of {known}.", field, model_inference=False)
+    return None
+
+
+def _check_text(text: Any, *, project: bool) -> JSONResponse | None:
+    """The refusal for a ``text`` whose own fields are wrong, naming the one at fault; the format is checked later."""
+    if not isinstance(text, dict):
+        return wire.validation_error("'text' must be an object.", "text", model_inference=False)
+    for field in text:
+        if field not in ("format", "verbosity"):
+            # Worded as live words an unknown field of the body itself; one in ``text`` was not recorded.
+            return errors.surface_error(
+                400,
+                f"Unknown parameter: 'text.{field}'.",
+                project=project,
+                param=f"text.{field}",
+                code="unknown_parameter",
+            )
+    # The verbosity every reply reports is taken, so a client can send it back.
+    if text.get("verbosity") not in (None, engine.TEXT_VERBOSITY):
+        return wire.unsupported_parameter("text.verbosity", text["verbosity"], model_inference=False)
+    return None
+
+
 def _validate_responses_body(  # noqa: C901 - one check per field
     body: dict[str, Any], rules: ReasoningModel | None = None, *, project: bool = False
 ) -> _ResponsesRequest | JSONResponse:
@@ -233,7 +287,9 @@ def _validate_responses_body(  # noqa: C901 - one check per field
     ``project`` is set for a request sent to a project endpoint, which named a missing ``input`` differently.
     """
     supported = {
+        *LABEL_FIELDS,
         "conversation",
+        "include",
         "input",
         "instructions",
         "max_output_tokens",
@@ -280,6 +336,12 @@ def _validate_responses_body(  # noqa: C901 - one check per field
     for field in ("stream", "store"):
         if field in body and not isinstance(body[field], bool):
             return wire.validation_error(f"'{field}' must be a boolean.", field, model_inference=False)
+    for field in LABEL_FIELDS:
+        if not isinstance(body.get(field), str | None):
+            return wire.validation_error(f"'{field}' must be a string.", field, model_inference=False)
+    refused_include = _check_include(body.get("include"))
+    if refused_include is not None:
+        return refused_include
     metadata = body.get("metadata", {})
     if not wire.is_metadata(metadata):
         return wire.validation_error(
@@ -288,30 +350,24 @@ def _validate_responses_body(  # noqa: C901 - one check per field
     text_format: dict[str, Any] | None | JSONResponse = None
     if "text" in body:
         text = body["text"]
-        if (
-            not isinstance(text, dict)
-            or set(text) - {"format", "verbosity"}
-            or not isinstance(text.get("format"), dict)
-        ):
-            return wire.unsupported_parameter("text", text, model_inference=False)
-        # The verbosity every reply reports is taken, so a client can send it back.
-        if text.get("verbosity", engine.TEXT_VERBOSITY) != engine.TEXT_VERBOSITY:
-            return wire.unsupported_parameter("text.verbosity", text["verbosity"], model_inference=False)
-        sent = text["format"]
-        if sent.get("type") == "json_schema" and "strict" not in sent and not project:
+        refused_text = _check_text(text, project=project)
+        if refused_text is not None:
+            return refused_text
+        sent = text.get("format")
+        if isinstance(sent, dict) and sent.get("type") == "json_schema" and "strict" not in sent and not project:
             # Live held an open schema that did not say ``strict`` to the strict rules, where a tool is closed instead.
             sent = {**sent, "strict": True}
         text_format = wire.parse_format(sent, "text.format", nested=False, project=project)
         if isinstance(text_format, JSONResponse):
             return text_format
-        if text_format is not None and "schema" in text_format and "schema" in sent:
+        if isinstance(sent, dict) and text_format is not None and "schema" in text_format and "schema" in sent:
             # Reported as it is held: a project endpoint may have closed it, and the account names a description.
             described = {} if project else {"description": None}
             held = {**described, **sent, "schema": text_format["schema"]}
             body = {**body, "text": {**text, "format": held}}
-    truncation = body.get("truncation", "disabled")
-    if truncation != "disabled":
-        return wire.unsupported_parameter("truncation", truncation, model_inference=False)
+    # Nothing here has a context window to run out of, so "auto" never drops a turn.
+    if body.get("truncation") not in (None, "auto", "disabled"):
+        return wire.validation_error("'truncation' must be 'auto' or 'disabled'.", "truncation", model_inference=False)
     parsed_tools = wire.parse_tools(body, nested=False, project=project)
     if isinstance(parsed_tools, JSONResponse):
         return parsed_tools
@@ -405,7 +461,7 @@ class _ResponsesWire:
 
     def build(self, deployment: Deployment, messages: list[Any], prompt_text: str | None) -> dict[str, Any]:
         request, body = self.request, self.request.body
-        text_format = body["text"]["format"] if "text" in body else None
+        text_format = body.get("text", {}).get("format")
         effort, spent = model_rules.effort_for(deployment, request.reasoning_effort, messages, self.tool_call)
         rules = model_rules.reasoning_model(deployment)
         # A reasoning model reports its own sampling defaults; any other reports what was sent.
@@ -440,6 +496,7 @@ class _ResponsesWire:
         )
         if request.service_tier is not None:
             payload["service_tier"] = tools.served_tier(request.service_tier)
+        payload.update({field: body[field] for field in (*LABEL_FIELDS, "truncation") if body.get(field) is not None})
         return payload
 
     def completion(self, payload: dict[str, Any]) -> str:
@@ -487,10 +544,33 @@ def _as_streamed(payload: dict[str, Any], body: dict[str, Any], *, project: bool
     return {**payload, "tool_choice": None} if project and "tool_choice" not in body else payload
 
 
-def _stream(payload: dict[str, Any], headers: dict[str, str]) -> StreamingResponse:
-    return StreamingResponse(
-        wire.replay(engine.response_sse_chunks(payload)), media_type="text/event-stream", headers=headers
-    )
+def _stream(payload: dict[str, Any]) -> StreamingResponse:
+    return StreamingResponse(wire.replay(engine.response_sse_chunks(payload)), media_type="text/event-stream")
+
+
+def _unknown_reasoning(state: AppState, entries: list[Entry]) -> JSONResponse | None:
+    """The simulator's refusal of a reasoning item it did not make, or None.
+
+    Adapted: what live answers was not recorded, so this is not worded or
+    coded as live's. Taking any id would let a client that replays the
+    reasoning of unstored answers pass here. An item with
+    ``encrypted_content`` carries its own reasoning, which cannot be checked.
+    """
+    for index, (item, _) in enumerate(entries):
+        sealed = item.get("encrypted_content")
+        if (
+            item["type"] != "reasoning"
+            or (isinstance(sealed, str) and sealed)
+            or state.responses.has_output(item["id"])
+        ):
+            continue
+        return errors.openai_error(
+            400,
+            f"The simulator has no reasoning item '{item['id']}': it is in no stored response, and it has no "
+            "'encrypted_content'. Azure's own answer to this is not recorded.",
+            param=f"input[{index}].id",
+        )
+    return None
 
 
 async def run_responses(state: AppState, deployment: Deployment, request: Request) -> Response:
@@ -504,6 +584,9 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     validated = _validate_responses_body(body, model_rules.reasoning_model(deployment), project=project)
     if isinstance(validated, JSONResponse):
         return validated
+    unknown = _unknown_reasoning(state, validated.entries)
+    if unknown is not None:
+        return unknown
     stream = body.get("stream", False)
 
     # What came before this request: a stored response's turns, or a conversation's.
@@ -517,6 +600,7 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
                     " requires an ID returned by a previous Responses operation. See the Responses API"
                     " response-chaining documentation for your Azure cloud.",
                     "previous_response_id",
+                    numbered=True,
                 )
             if not validated.previous_response_id.startswith("resp"):
                 return errors.openai_error(
@@ -565,7 +649,6 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
         validated.declared, mode, forced, context, triggers=state.config.simulation_triggers
     )
 
-    headers = wire.base_headers()
     prompt_tokens = engine.tokens_for_length(size.stripped)
     generation = await generate(
         state, deployment, messages, _ResponsesWire(validated, tool_call, prompt_tokens), prompt_tokens=prompt_tokens
@@ -573,10 +656,10 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     if generation.blocked is not None:
         refusal = generation.payload
         if refusal is None:
-            return wire.prompt_blocked(request, generation.blocked, headers, responses=True)
+            return wire.prompt_blocked(request, generation.blocked, responses=True)
         # Nothing is stored: the simulator keeps no record of a blocked turn.
         setattr(request.state, wire.PROMPT_BLOCKED, True)
-        return _stream(_as_streamed(refusal, body, project=project), headers)
+        return _stream(_as_streamed(refusal, body, project=project))
     payload = generation.payload
     assert payload is not None
     wire.note_tokens(request, payload)
@@ -587,5 +670,5 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     if validated.conversation is not None:
         state.conversations.append(validated.conversation, [*validated.entries, *output_entries])
     if stream:
-        return _stream(_as_streamed(payload, body, project=project), headers)
-    return JSONResponse(content=payload, headers=headers)
+        return _stream(_as_streamed(payload, body, project=project))
+    return JSONResponse(content=payload)

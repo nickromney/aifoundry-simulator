@@ -39,7 +39,7 @@ It does not mean "my prompts, thresholds, quotas or filters work".
 | Area | Simulator | Live Azure | For your tests | How we know |
 | --- | --- | --- | --- | --- |
 | Chat completions | Echoes the last user message. Text only. `n` above 1, `logprobs`, audio and images are refused. Reply `model` is the deployment name | A model answers. `model` was the model plus version (`gpt-6.1-terra-2026-10-26`). `system_fingerprint` was `null` | Shape and streaming: trust. Content: no. Do not assert `model` or `system_fingerprint` | Recorded, one model |
-| Responses | Text only. Echo. Streaming event family, `store`, `previous_response_id`, item paging. Hosted tools, `background`, multimodal input refused | Same shapes. A project endpoint answers some errors in its own shape | Wire and lifecycle: trust. Hosted tools and background: you will not find them here | Recorded, account and one project |
+| Responses | Text only. Echo. Streaming event family, `store`, `previous_response_id`, item paging. Hosted tools, `background`, multimodal input refused. `user`, `safety_identifier`, `prompt_cache_key`, `truncation` and most `include` values are taken and change nothing ([list](MODEL-SERVING.md#smaller-v1-inputs)) | Same shapes. A project endpoint answers some errors in its own shape | Wire and lifecycle: trust. Hosted tools and background: you will not find them here | Recorded, account and one project |
 | Embeddings | Feature-hash vectors, 256 dimensions by default. Similarity is lexical. Token-array input refused | A real model. `text-embedding-3-small` gave 1,536 dimensions | Shape: trust. Any similarity, threshold or ranking test here is wrong | Shape recorded. Vectors differ by design |
 | Tools and structured output | A tool is called only when `tool_choice` names or requires one, or the prompt holds `[simulate:tool_call=name]`. A `json_schema` answer is the smallest value that fits | A model decides whether to call a tool and fills the fields | Schema acceptance and refusal: trust for `gpt-6.1-terra`. Which tool is called and what it is given: not tested here | Recorded, 102 probes, one model. Other models not checked |
 | Reasoning and model rules | Only `gpt-6.1-terra` and `gpt-5.6-luna` carry rules. Any other model name (`gpt-4o-mini` in the example) takes every parameter. Each effort spends a fixed token count | The model decides how long to think. Each model refuses its own parameters | If your deployment is not one of those two, parameter errors will differ | Recorded for two models. Others not checked |
@@ -47,6 +47,7 @@ It does not mean "my prompts, thresholds, quotas or filters work".
 | Content Safety service | `text:analyze`, `text:shieldPrompt`, blocklists, same triggers and wordlists. Severities 0, 2, 4, 6. No image, groundedness or custom categories | A classifier service | Request and reply shapes: trust. Verdicts: no | One clean `text:analyze` recorded. Verdicts and `shieldPrompt` not recorded. Blocklist limits documented, their error code not checked |
 | PII (Language) | Regex for email, phone, card (Luhn), US SSN, UK NI number, IPv4. Names only through `[simulate:pii=Person:Jane]`. No dates | Trained model. It found a date (`Now`) that is not found here | Redaction shape, masks, offsets and versions: trust. What is detected: no | Recorded 15 December, five versions |
 | Rate limits | Per-deployment `tokens_per_minute` and `requests_per_minute`. 429 with `Retry-After` and `x-ratelimit-*`. A request is charged an estimate of its prompt on arrival | Same headers. A lowered limit was slow to apply. A burst gets one request more than the limit | Back-off and retry code: trust. Quota sizing, burst limits and timing after a quota change: no | Recorded at 10 RPM and 10,000 TPM. Deployment-route 429 body not recorded |
+| Request ids | `apim-request-id` on every data-plane reply. `x-ms-client-request-id` on model routes, with the caller's own value or `Not-Set` | The same two headers on the same routes. Every recorded value of the second was `Not-Set`, as no request sent one | Logging an id from a reply: trust. That your own id comes back: no | Names recorded on 358 replies. Repeating a sent id is a Choice ([how we know they are Foundry's](#whose-headers-they-are)) |
 | Auth | `api-key` or Bearer key. Opt-in Entra token checks with your own issuer and a flat role map. No RBAC inheritance, no token issuance | Entra and RBAC. Role and wrong-audience failures were recorded | Missing, wrong and disabled key paths: trust. Managed identity and role assignment: re-test | 401 shapes recorded. RBAC inheritance not checked |
 | Versions and errors | `api-version` is required on deployment routes, Content Safety and Language. Unknown path, method or version is 404 `Resource not found`. A past date that was never released is accepted | Same 404s. The oldest served versions were found by probing | Do not use the simulator to learn which version Azure serves. Check the version list in the docs | Recorded for the oldest and future dates. Versions between not checked |
 | Token counts | `usage` is about characters divided by four. A tool or schema adds nothing | The model's own count. One tool added 108 to 118 prompt tokens | Never assert `usage` numbers or cost | Recorded |
@@ -100,7 +101,16 @@ Each was checked against the current code or a test.
   seconds. What a refusal reports then was not recorded.
 - Token 429s: live sent `Retry-After: 30` and `x-ratelimit-reset-tokens: 0`. Here both are
   the seconds to the end of the window. Live `retry-after-ms` is exact. Here it is whole seconds.
-- A request that fails validation is counted and charged here. Live sent no rate-limit headers for one.
+- A request that fails validation is counted and charged here. Whether live counts one is not known: its 400 had no
+  rate-limit headers, and has none here.
+- A deployment with no configured limit sends no `x-ratelimit-*` headers. Every live deployment has a limit, and
+  sent them on each model answer. The example config limits `gpt-demo` and `text-embedding-demo`, not `gpt-nofilter`.
+- `x-ms-region` is always `local-simulator`. Live named a region. A refusal no recording covers has the headers of
+  the nearest one that was ([which reply has which](#which-reply-has-which)).
+- A reasoning item that is in no stored response is refused here, unless it has `encrypted_content`. What live
+  answers was not recorded, so the 400 is the simulator's own and says so.
+- The Responses fields `user`, `safety_identifier`, `prompt_cache_key`, `truncation` and `include` were never sent
+  in a recorded request. Here they are taken with no limit on length, and a `truncation` of `auto` never cuts.
 - Protected material and indirect attack are not detected. The simulator also adds a clear
   `indirect_attack` entry that a recorded live reply did not have.
 - The severity Azure reports for a harm-category block was never recorded.
@@ -131,6 +141,46 @@ provisioned throughput, private networking, real RBAC, harmful-text verdicts, th
 Service or Azure Monitor logs. One account is not all of Azure. See
 [LIVE-COMPARISON-2026-12-11.md](LIVE-COMPARISON-2026-12-11.md) and
 [LIVE-CAPTURE.md](LIVE-CAPTURE.md) for method.
+
+## Whose headers they are
+
+The recordings came through an API Management gateway, so a header could have been the
+gateway's. `apim-request-id` and `x-ms-client-request-id` are taken to be Foundry's because:
+
+- Microsoft documents `apim-request-id` on Foundry's own
+  [chat completions replies](https://learn.microsoft.com/en-us/azure/foundry/openai/latest), as
+  "A request ID used for troubleshooting purposes".
+- The replies the gateway made itself, for paths it did not know, had neither header.
+- `x-ms-client-request-id` came and went with the Foundry route while the gateway stayed the same. It was on
+  account chat, embeddings and Responses, and on a project's chat. It was not on a project's
+  Responses, on reading a stored response, or on Content Safety, Language or an unknown path.
+- The policy saved with the recordings sets neither. Policies it may have inherited were not saved.
+
+`apim-request-id` was on every recorded reply. `x-ms-client-request-id` was on model routes once
+the caller's credential was read: a token with no role got it, and a missing key did not. `/models`
+embeddings had it only on the 404 for an unknown model. No reply was recorded directly, without the gateway,
+so this is inference and not proof.
+
+### Which reply has which
+
+`x-request-id` and `x-ms-region` were on no reply the gateway made itself either. How far a request got
+decided what its reply carried, and does here:
+
+| Reply | `x-ms-region` | `x-request-id` | `x-ratelimit-*` |
+| --- | --- | --- | --- |
+| 401, or a path, method or version the account does not serve | No | No | No |
+| Unknown path on a project | Yes | No | No |
+| No such deployment, on the account | Yes | No | No |
+| A project's own check of `input` or `reasoning.effort` | Yes | No | No |
+| Blocked prompt on chat | Yes | No | No |
+| Content Safety and Language | Yes | No | No |
+| 429 on `/openai/v1/embeddings` | Yes | No | Token limit only |
+| Other 400s and 404s, and reading a stored response | Yes | Yes | No |
+| Blocked prompt on Responses, a chat budget too small to answer in | Yes | Yes | Yes |
+| An empty embeddings list, or an empty string in one | Yes | Yes | Tokens only |
+| Model answers, and other 429s | Yes | Yes | Yes |
+
+An injected fault has the first two, as other refusals do. No live 5xx was recorded.
 
 ## Before you ship
 

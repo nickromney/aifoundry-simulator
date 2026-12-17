@@ -352,6 +352,58 @@ contracts:
       - tests/test_reasoning.py::test_a_reasoning_model_reasons_by_default_when_asked_a_question
     assertion_kind: http-json
 
+  - id: V1-RESPONSES-REASONING-ITEMS
+    # The refusal is the simulator's own: live's answer to an unknown reasoning item is not recorded.
+    status: adapted
+    surface: inference
+    module: app/responses.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md, docs/FIDELITY.md]
+    owner_tests:
+      - tests/test_reasoning.py::test_a_reasoning_item_the_simulator_did_not_make_is_refused
+    assertion_kind: http-json
+
+  - id: V1-RESPONSES-NO-EFFECT-FIELDS
+    # No recorded request sent any of these fields.
+    status: adapted
+    surface: inference
+    module: app/responses.py
+    doc_refs: [docs/MODEL-SERVING.md, docs/SCOPE.md, docs/FIDELITY.md]
+    owner_tests:
+      - tests/test_responses_fields.py::test_a_label_is_taken_and_reported_and_changes_nothing_else
+      - tests/test_responses_fields.py::test_truncation_is_taken_and_reported
+      - tests/test_responses_fields.py::test_include_is_taken_for_what_a_text_answer_never_has
+      - tests/test_responses_fields.py::test_a_refused_text_names_the_field_at_fault
+      - tests/test_responses_fields.py::test_the_docs_list_what_is_still_refused
+    assertion_kind: http-json
+
+  - id: DATA-PLANE-REQUEST-IDS
+    # The header names and routes are recorded. Repeating a caller's own id is not.
+    status: adapted
+    surface: inference
+    module: app/main.py
+    doc_refs: [docs/FIDELITY.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_service_headers.py::test_every_recorded_reply_had_a_request_id_and_the_fixtures_hold_no_real_one
+      - tests/test_service_headers.py::test_every_data_plane_reply_has_its_own_request_id
+      - tests/test_service_headers.py::test_an_injected_fault_and_a_spent_limit_have_the_ids_too
+      - tests/test_service_headers.py::test_the_client_request_id_is_on_the_routes_the_recordings_show
+      - tests/test_service_headers.py::test_a_client_request_id_that_is_sent_comes_back
+      - tests/test_service_headers.py::test_the_recorded_header_names_are_on_the_simulators_reply
+      - tests/test_service_headers.py::test_only_a_caller_the_service_could_read_gets_the_client_request_id
+    assertion_kind: http-headers
+
+  - id: DATA-PLANE-REGION
+    # Where each header appears is recorded. The region's value, and refusals no recording covers, are the simulator's.
+    status: adapted
+    surface: inference
+    module: app/wire.py
+    doc_refs: [docs/FIDELITY.md, docs/SCOPE.md]
+    owner_tests:
+      - tests/test_service_headers.py::test_a_refusal_names_the_region_and_request_as_far_as_it_got
+      - tests/test_service_headers.py::test_a_request_id_is_new_each_time_and_the_region_is_the_simulators
+      - tests/test_service_headers.py::test_an_injected_fault_has_them_and_no_rate_headers
+    assertion_kind: http-headers
+
   - id: V1-RESPONSES-LIVE-SHAPE
     status: adapted
     surface: inference
@@ -1111,6 +1163,7 @@ contracts:
       - tests/test_rate_limits.py::test_limits_are_per_deployment_and_unlimited_deployments_send_no_headers
       - tests/test_rate_limits.py::test_rejected_and_refused_requests_are_not_counted
       - tests/test_rate_limits.py::test_every_route_family_shares_the_deployment_window
+      - tests/test_service_headers.py::test_the_shipped_example_sends_the_recorded_rate_headers
     assertion_kind: http-json
 
   - id: RATE-LIMIT-MANAGEMENT

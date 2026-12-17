@@ -10,7 +10,9 @@
   },
   "status": 400,
   "headers": {
-   "content-type": "application/json; charset=utf-8"
+   "content-type": "application/json; charset=utf-8",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -42,6 +44,7 @@
   "status": 200,
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -51,7 +54,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "1075"
+   "openai-processing-ms": "1075",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "metadata": {},
@@ -222,7 +227,9 @@
   },
   "status": 400,
   "headers": {
-   "content-type": "application/json; charset=utf-8"
+   "content-type": "application/json; charset=utf-8",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -257,7 +264,10 @@
   "status": 400,
   "headers": {
    "content-type": "application/json",
-   "openai-processing-ms": "89"
+   "x-request-id": "request-id",
+   "openai-processing-ms": "89",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -278,6 +288,7 @@
   "status": 200,
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -287,7 +298,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "1010"
+   "openai-processing-ms": "1010",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "metadata": {},
@@ -449,6 +462,7 @@
   "status": 400,
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -457,7 +471,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "openai-processing-ms": "2427"
+   "openai-processing-ms": "2427",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -516,6 +532,7 @@
   "status": 200,
   "headers": {
    "content-type": "text/event-stream; charset=utf-8",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -525,7 +542,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "209"
+   "openai-processing-ms": "209",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "events": [
    {
@@ -901,6 +920,7 @@
   "status": 200,
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -910,7 +930,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "888"
+   "openai-processing-ms": "888",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "metadata": {},
@@ -1087,7 +1109,10 @@
   "status": 400,
   "headers": {
    "content-type": "application/json",
-   "openai-processing-ms": "54"
+   "x-request-id": "request-id",
+   "openai-processing-ms": "54",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -1106,7 +1131,10 @@
   "status": 400,
   "headers": {
    "content-type": "application/json",
-   "openai-processing-ms": "63"
+   "x-request-id": "request-id",
+   "openai-processing-ms": "63",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -1130,6 +1158,7 @@
   "status": 200,
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -1139,7 +1168,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "796"
+   "openai-processing-ms": "796",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "metadata": {},
@@ -1328,6 +1359,7 @@
   "status": 200,
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -1337,7 +1369,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "1100"
+   "openai-processing-ms": "1100",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "metadata": {},
@@ -1532,6 +1566,7 @@
   "status": 200,
   "headers": {
    "content-type": "text/event-stream; charset=utf-8",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -1541,7 +1576,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "165"
+   "openai-processing-ms": "165",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "events": [
    {
@@ -2083,6 +2120,7 @@
   "status": 200,
   "headers": {
    "content-type": "text/event-stream; charset=utf-8",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -2092,7 +2130,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "175"
+   "openai-processing-ms": "175",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "events": [
    {
@@ -2443,6 +2483,7 @@
   "status": 200,
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -2452,7 +2493,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "1068"
+   "openai-processing-ms": "1068",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "metadata": {},
@@ -2630,7 +2673,10 @@
   "status": 400,
   "headers": {
    "content-type": "application/json",
-   "openai-processing-ms": "158"
+   "x-request-id": "request-id",
+   "openai-processing-ms": "158",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -2652,6 +2698,7 @@
   "headers": {
    "content-type": "application/json",
    "retry-after": "30",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "7",
    "x-ratelimit-reset-requests": "18",
    "x-ratelimit-limit-requests": "10",
@@ -2660,7 +2707,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "openai-processing-ms": "261"
+   "openai-processing-ms": "261",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -2703,6 +2752,7 @@
   "status": 200,
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -2712,7 +2762,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "941"
+   "openai-processing-ms": "941",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "metadata": {},
@@ -2914,6 +2966,7 @@
   "status": 200,
   "headers": {
    "content-type": "text/event-stream; charset=utf-8",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -2923,7 +2976,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "143"
+   "openai-processing-ms": "143",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "events": [
    {
@@ -3382,7 +3437,10 @@
   "status": 404,
   "headers": {
    "content-type": "application/json",
-   "openai-processing-ms": "158"
+   "x-request-id": "request-id",
+   "openai-processing-ms": "158",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -3403,7 +3461,10 @@
   },
   "status": 400,
   "headers": {
-   "content-type": "application/json; charset=utf-8"
+   "content-type": "application/json; charset=utf-8",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {
@@ -3439,6 +3500,7 @@
   "status": 200,
   "headers": {
    "content-type": "application/json",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "9",
    "x-ratelimit-reset-requests": "6",
    "x-ratelimit-limit-requests": "10",
@@ -3448,7 +3510,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "864"
+   "openai-processing-ms": "864",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "metadata": {},
@@ -3626,6 +3690,7 @@
   "headers": {
    "content-type": "application/json",
    "retry-after": "6",
+   "x-request-id": "request-id",
    "x-ratelimit-remaining-requests": "-1",
    "x-ratelimit-reset-requests": "65",
    "x-ratelimit-limit-requests": "10",
@@ -3635,7 +3700,9 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "retry-after-ms": "5808",
-   "openai-processing-ms": "342"
+   "openai-processing-ms": "342",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
   },
   "body": {
    "error": {

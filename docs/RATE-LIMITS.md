@@ -20,7 +20,11 @@ be exercised against a backend that throttles for a reason
 Both limits are positive integers; omitted or `null` means unlimited. They
 are ordinary deployment fields, so they can be set in the config file or with
 `PUT /foundry/management/deployments/{name}`, and a write takes effect on the
-next request. The shipped example configs set neither.
+next request. The shipped example configs give `gpt-demo` 1,000,000 TPM and 6,000
+RPM, and `text-embedding-demo` 1,000,000 TPM, so their answers carry the headers
+below as every live deployment's do. Those numbers are not a quota Azure would
+give you: they are high enough that ordinary tests never meet them. `gpt-nofilter`
+has no limit. Use it, or your own deployment, for a load test.
 
 Azure derives RPM from TPM, at a ratio that depends on the model. On a live
 resource in December 2026, `gpt-6.1-terra` and `gpt-5.6-luna` got 1 RPM per
@@ -121,7 +125,8 @@ also named the region after the model; the simulator leaves it out:
 The `/openai/deployments/` routes, embeddings included, keep the first form: their
 live refusals are not recorded.
 
-A deployment with no limits sends none of these headers.
+A deployment with no limits sends none of these headers. The simulator does not
+make up a limit for it.
 
 ## How requests are counted
 
@@ -177,7 +182,10 @@ is **adapted**:
   was refused before it ran), applied beyond what was recorded as above.
 - A live deployment answered a request that failed validation with no rate-limit
   headers at all, so it probably checks the body before the limiter. The
-  simulator counts and charges such a request.
+  simulator sends none either, but counts and charges such a request: see it
+  under "Inspecting and clearing". Four kinds of 400 did have them, and do
+  here: a blocked Responses prompt, a chat budget too small to answer in, an
+  empty embeddings list and an empty string in one.
 - Azure can throttle a burst before its limit is reached. The simulator does not.
 - Live's `retry-after-ms` is exact (`17547` beside `Retry-After: 18`). The
   simulator's is the whole seconds.
