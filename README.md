@@ -98,7 +98,7 @@ but never its text.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/quota-dark.png">
-  <img src="docs/screenshots/quota-light.png" alt="Quota page: the gpt-limited deployment has used 250 of 300 tokens and 10 of 10 requests, with the seconds until each is given back.">
+  <img src="docs/screenshots/quota-light.png" alt="Quota page: three limited deployments. gpt-limited has used 250 of 300 tokens and 10 of 10 requests, with the seconds until each is given back.">
 </picture>
 
 **Break things on purpose.** Fault rules delay, throttle or fail requests. Azure
