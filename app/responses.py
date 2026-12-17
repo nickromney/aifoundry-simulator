@@ -26,6 +26,7 @@ from app.refusals import Endpoint, Operation, Refusal
 from app.response_store import EMPTY
 from app.state import AppState
 from app.tools import FunctionTool, ToolCall
+from app.wire import Answer
 
 _INPUT_ROLES = {"assistant", "developer", "system", "user"}
 
@@ -528,7 +529,7 @@ def _check_reasoning_items(state: AppState, entries: list[Entry]) -> None:
         )
 
 
-async def run_responses(state: AppState, deployment: Deployment, request: Request, endpoint: Endpoint) -> Response:
+async def run_responses(state: AppState, deployment: Deployment, request: Request, endpoint: Endpoint) -> Answer:
     body = await wire.read_json_body(request)
     project = endpoint is Endpoint.PROJECT
     model_rules.check_responses(deployment, body)
@@ -594,17 +595,14 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
         if refusal is None:
             raise refusals.prompt_blocked(generation.blocked.content_filter_result(include_jailbreak=True))
         # Nothing is stored: the simulator keeps no record of a blocked turn.
-        setattr(request.state, wire.PROMPT_BLOCKED, True)
-        return _stream(_as_streamed(refusal, body, project=project))
+        return Answer(_stream(_as_streamed(refusal, body, project=project)), blocked=True, streamed=True)
     payload = generation.payload
     assert payload is not None
-    wire.note_tokens(request, payload)
     output_entries = [_output_entry(item) for item in payload["output"]]
     if payload.get("store", True):
         said = [message for _, message in output_entries if message is not None]
         state.responses.put(payload, input_items, before.extend([*asked, *said]))
     if validated.conversation is not None:
         state.conversations.append(validated.conversation, [*validated.entries, *output_entries])
-    if stream:
-        return _stream(_as_streamed(payload, body, project=project))
-    return JSONResponse(content=payload)
+    response = _stream(_as_streamed(payload, body, project=project)) if stream else JSONResponse(content=payload)
+    return Answer(response, tokens=payload["usage"]["total_tokens"], streamed=stream)

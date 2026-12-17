@@ -24,6 +24,7 @@ from app.generation import generate, latency_ms
 from app.refusals import Endpoint, Refusal
 from app.state import AppState
 from app.tools import ToolCall
+from app.wire import Answer
 
 _MESSAGE_ROLES = {"assistant", "developer", "system", "tool", "user"}
 _MODEL_INFERENCE_EXTRA_PARAMETERS = {"error", "drop", "pass-through"}
@@ -299,7 +300,7 @@ async def run_chat_completion(
     deployment: Deployment,
     request: Request,
     endpoint: Endpoint,
-) -> Response:
+) -> Answer:
     model_inference = endpoint is Endpoint.MODEL_INFERENCE
     body = await wire.read_json_body(request)
     body, messages = _validate_chat_body(
@@ -356,8 +357,12 @@ async def run_chat_completion(
         headers["x-semantic-cache-score"] = f"{generation.cache_hit.distance:.6f}"
         headers["age"] = str(int(generation.cache_hit.age_seconds))
     assert generation.payload is not None
-    wire.note_tokens(request, generation.payload, cached=generation.cache_hit is not None)
-    return _respond(generation.payload, stream=stream, include_usage=include_usage, headers=headers)
+    return Answer(
+        _respond(generation.payload, stream=stream, include_usage=include_usage, headers=headers),
+        tokens=generation.payload["usage"]["total_tokens"] if generation.cache_hit is None else 0,
+        cache=generation.cache_status,
+        streamed=stream,
+    )
 
 
 # What Azure OpenAI and OpenAI accept in one embeddings request; token limits are not modelled.
@@ -443,7 +448,7 @@ async def run_embeddings(
     deployment: Deployment,
     request: Request,
     endpoint: Endpoint,
-) -> Response:
+) -> Answer:
     model_inference = endpoint is Endpoint.MODEL_INFERENCE
     body = await wire.read_json_body(request)
     _, inputs, dimensions, encoding_format = _validate_embeddings_body(
@@ -463,5 +468,4 @@ async def run_embeddings(
         dimensions=dimensions,
         encoding_format=encoding_format,
     )
-    wire.note_tokens(request, payload)
-    return JSONResponse(content=payload)
+    return Answer(JSONResponse(content=payload), tokens=payload["usage"]["total_tokens"])

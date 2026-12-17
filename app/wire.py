@@ -1,8 +1,8 @@
 """What every inference wire format shares.
 
 Reading a JSON body, the checks on a parameter's value, the response headers,
-the token note the rate limiter reads, and the request fields chat completions
-and Responses both take (``tools``, a response format, ``service_tier``). A
+what a runner answers with, and the request fields chat completions and
+Responses both take (``tools``, a response format, ``service_tier``). A
 check raises what it refuses (app/refusals.py). app/pipeline.py (chat completions, embeddings) and
 app/responses.py build on it.
 """
@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any
 
 from starlette.requests import Request
@@ -23,17 +24,21 @@ from app.tools import FunctionTool
 
 REGION_HEADER_VALUE = "local-simulator"
 
-# request.state attribute a runner sets to the tokens its answer reports, for
-# the deployment's rate limit (app/rate_limits.py). Unset means none.
-TOKENS_USED = "foundry_tokens_used"
-# request.state attribute set when the prompt filter refused the request, for
-# the request log: Azure OpenAI's 400 for it carries no header that says so.
-PROMPT_BLOCKED = "foundry_prompt_blocked"
 
+@dataclass(frozen=True)
+class Answer:
+    """A reply to one inference request, with what the rate limiter and the request log need to know about it."""
 
-def note_tokens(request: Request, payload: dict[str, Any], *, cached: bool = False) -> None:
-    """Record what this answer costs: its reported total, or nothing for a semantic-cache hit."""
-    setattr(request.state, TOKENS_USED, 0 if cached else int(payload["usage"]["total_tokens"]))
+    response: Response
+    # What it cost: the total it reports, or nothing for a refusal or a semantic-cache hit.
+    tokens: int = 0
+    # Whether the prompt filter refused the request.
+    blocked: bool = False
+    # "hit" or "miss" when the semantic cache took part.
+    cache: str | None = None
+    streamed: bool = False
+    # Whether an operator's fault rule sent it.
+    injected: bool = False
 
 
 # What a live chat request was charged on top of a quarter of its text. Live charged the prompt's own token

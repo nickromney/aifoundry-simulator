@@ -30,6 +30,7 @@ from app.request_log import outcome_for
 from app.response_store import Page, StoredResponse
 from app.routing import RouteTable
 from app.state import AppState
+from app.wire import Answer
 
 azure_router = RouteTable(finish=wire.name_service)
 v1_router = RouteTable(prefix="/openai/v1", finish=wire.name_service)
@@ -196,56 +197,54 @@ async def _run(request: Request, deployment: Deployment, endpoint: Endpoint, ope
     """
     state = _state(request)
     started = time.perf_counter()
-    response, injected = await _answer(state, request, deployment, endpoint, operation)
+    answer = await _answer(state, request, deployment, endpoint, operation)
+    response = answer.response
     served = model_rules.served_model(deployment)
     # Every inference route names the model and version on an answer, and on no refusal.
-    if served and response.status_code == 200 and not injected:
+    if served and response.status_code == 200 and not answer.injected:
         response.headers["x-ms-served-model"] = served
     state.requests.record(
         deployment=deployment.name,
         operation=operation.value,
         status=response.status_code,
-        outcome=outcome_for(
-            response.status_code, blocked=getattr(request.state, wire.PROMPT_BLOCKED, False), injected=injected
-        ),
+        outcome=outcome_for(response.status_code, blocked=answer.blocked, injected=answer.injected),
         duration_ms=(time.perf_counter() - started) * 1000,
-        total_tokens=getattr(request.state, wire.TOKENS_USED, 0),
-        cache=response.headers.get("x-semantic-cache"),
-        stream=response.media_type == "text/event-stream",
+        total_tokens=answer.tokens,
+        cache=answer.cache,
+        stream=answer.streamed,
     )
     return response
 
 
 async def _answer(
     state: AppState, request: Request, deployment: Deployment, endpoint: Endpoint, operation: Operation
-) -> tuple[Response, bool]:
-    """The response for one request, and whether a fault rule produced it."""
+) -> Answer:
+    """The answer to one request: a fault rule's, the rate limit's, or its runner's."""
     decision = state.faults.decide(deployment.name)
     if decision.latency_ms > 0:
         await asyncio.sleep(decision.latency_ms / 1000)
     if decision.fault is not None:
-        return errors.injected_fault(decision.fault), True
+        return Answer(errors.injected_fault(decision.fault), injected=True)
     # Only a token limit needs the estimate, so only then is the body read here as well.
     estimate = await wire.arrival_tokens(request, state) if deployment.tokens_per_minute is not None else 0
     admission = state.rate_limits.admit(deployment, estimate)
     if admission is not None and not admission.allowed:
-        return refusals.rate_limited(admission, deployment.name).reply(endpoint, operation), False
+        return Answer(refusals.rate_limited(admission, deployment.name).reply(endpoint, operation))
     answering = _answering_endpoint(endpoint, operation, deployment)
     try:
-        response = await _RUNNERS[operation](state, deployment, request, answering)
+        answer = await _RUNNERS[operation](state, deployment, request, answering)
     except Refusal as refused:
         # Answered here, not by the route: a refused request is logged and charged like any other.
-        setattr(request.state, wire.PROMPT_BLOCKED, refused.blocked)
-        response = refused.reply(answering, operation)
+        answer = Answer(refused.reply(answering, operation), blocked=refused.blocked)
     if admission is None:
-        return response, False
+        return answer
     # The request was charged its estimate when it arrived. A semantic-cache hit used no model, so it gets that back.
-    cached = response.headers.get("x-semantic-cache") == "hit"
-    charged = state.rate_limits.settle(deployment, admission, estimate if cached else 0)
+    charged = state.rate_limits.settle(deployment, admission, estimate if answer.cache == "hit" else 0)
+    response = answer.response
     if response.status_code == 200 or isinstance(response, errors.Metered):
         # A live embeddings answer carried the token limit and what was left of it, and nothing else.
         response.headers.update(charged.headers(totals_only=deployment.kind == "embeddings"))
-    return response, False
+    return answer
 
 
 # --- Azure OpenAI deployment-scoped ---------------------------------------
