@@ -206,8 +206,9 @@ Still open:
 
 ## 10. Responses fields, reasoning items and a caller's request id
 
-**Not recorded.** Found missing on 17 December 2026, when no identity with a
-data-plane role was available. Until they are, the simulator's side is adapted.
+Found missing on 17 December 2026, and most of them recorded later that day in
+`tests/fixtures/live_refusals.json`. This table is the simulator's side; it is
+not corrected from the recordings yet.
 
 | Question | Simulator now |
 | --- | --- |
@@ -217,15 +218,15 @@ data-plane role was available. Until they are, the simulator's side is adapted.
 | `truncation: "auto"`, and an unknown value | Taken and reported; 400 |
 | `include` with each value, and an unknown one | Taken for hosted tools and images, else 400 |
 | `text: {"verbosity": "low"}`, and an unknown field in `text` | 400 naming `text.verbosity`; 400 `unknown_parameter` |
-| A request that sends `x-ms-client-request-id` | The value comes back |
+| A request that sends `x-ms-client-request-id` | The value comes back. Recorded on 17 December 2026: live did the same |
 | `apim-request-id` on a reply that no gateway passed on | Always sent |
 | Whether a request refused with a 400 counts against the rate limit | Counted and charged, and the 400 does not say so |
 | `x-request-id` and `x-ms-region` on a 500 or 503 | Both, on an injected fault |
 
 ## 11. Two project Responses refusals the simulator words as the account does
 
-**Recorded on 17 December 2026, in a change not merged when this was written;
-the simulator is not corrected yet.** `app/refusals.py` marks both
+**Recorded on 17 December 2026, in `tests/fixtures/live_refusals.json`; the
+simulator is not corrected yet.** `app/refusals.py` marks both
 `account_only`.
 
 | Request to a project's Responses | Live | Simulator now |

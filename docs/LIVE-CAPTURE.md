@@ -157,6 +157,16 @@ values in a mask, and the redaction options on the early Language versions.
 uv run python scripts/live_fixture.py --stable-ids --framing .run/last tests/fixtures/live_last.json
 ```
 
+`scripts/live_refusal_probes.py` writes the refusals, one condition at a time on
+every endpoint. Its docstring lists the groups, and which of them spend a limit or
+show in abuse metrics.
+
+```bash
+uv run python scripts/live_fixture.py --stable-ids --framing .run/refusals tests/fixtures/live_refusals.json
+```
+
+No test compares the simulator with this file yet: many of its replies differ.
+
 Do not add a GET of `/responses` through a project: it lists every stored
 response, other people's included.
 
