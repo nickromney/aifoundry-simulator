@@ -319,3 +319,29 @@ def test_another_model_keeps_every_parameter(reasoner):
     # And it has no default effort: a question is answered without reasoning.
     asked = reasoner.post(f"{V1}/responses", headers=API_HEADERS, json={**plain, "input": "Is 221 prime?"}).json()
     assert asked["reasoning"] is None and types(asked) == ["message"]
+
+
+@pytest.mark.contract("V1-RESPONSES-REASONING-ITEMS")
+def test_a_reasoning_item_the_simulator_did_not_make_is_refused(client):
+    """Adapted: live's answer was not recorded, so the refusal says whose it is and has no code of Azure's."""
+    ask = {"role": "user", "content": "And?"}
+
+    def replay(item, **extra):
+        return respond(client, input=[ask, item, ask], **extra)
+
+    made_up = {"type": "reasoning", "id": "rs_doesnotexist", "summary": []}
+    for extra in ({"store": False}, {}, {"stream": True}):
+        refused = error(replay(made_up, **extra))
+        assert (refused["param"], refused["code"]) == ("input[1].id", None)
+        assert "'rs_doesnotexist'" in refused["message"] and "not recorded" in refused["message"]
+    # Its reasoning is in the item itself, which is how a client that stores nothing sends it back.
+    assert replay({**made_up, "encrypted_content": "gAAAA"}).status_code == 200
+    for empty in ("", None, 5):
+        assert error(replay({**made_up, "encrypted_content": empty}))["param"] == "input[1].id"
+
+    stored = respond(client, reasoning={"effort": "low"}).json()
+    assert replay(stored["output"][0], store=False).status_code == 200
+    assert client.delete(f"{V1}/responses/{stored['id']}", headers=API_HEADERS).status_code == 200
+    assert error(replay(stored["output"][0]))["param"] == "input[1].id"
+    unstored = respond(client, reasoning={"effort": "low"}, store=False).json()
+    assert error(replay(unstored["output"][0]))["param"] == "input[1].id"

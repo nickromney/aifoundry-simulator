@@ -342,6 +342,58 @@ def test_every_delete_calls_referrers():
     assert not problems, problems
 
 
+# --- Refusals -------------------------------------------------------------
+
+# Content Safety and Language word their own errors; app/main.py answers for paths that no route has.
+ERROR_CALLERS = {
+    "app/errors.py",
+    "app/refusals.py",
+    "app/main.py",
+    "app/routes/content_safety_api.py",
+    "app/routes/language_api.py",
+}
+
+
+def _error_bodies(errors: Module) -> set[str]:
+    """The functions of app/errors.py that build a reply, but for an injected fault, which is no refusal."""
+    return {
+        node.name
+        for node in errors.tree.body
+        if isinstance(node, ast.FunctionDef) and isinstance(node.returns, ast.Name) and "Response" in node.returns.id
+    } - {"injected_fault"}
+
+
+def stray_refusals(modules: list[Module]) -> list[str]:
+    bodies = _error_bodies(next(module for module in modules if module.name == "app/errors.py"))
+    stray = []
+    for module in modules:
+        if module.name in ERROR_CALLERS:
+            continue
+        for call in module.calls(bodies):
+            receiver = call.func.value if isinstance(call.func, ast.Attribute) else None
+            # refusals.unauthorized() and errors.unauthorized() share a name.
+            if receiver is None or (
+                isinstance(receiver, ast.Name) and module.aliases.get(receiver.id, receiver.id) == "errors"
+            ):
+                stray.append(module.at(call, f"{module.call_name(call)}()"))
+    return stray
+
+
+def test_inference_refusals_are_chosen_in_one_place():
+    """Only app/refusals.py picks the body an inference request is refused with.
+
+    A check that builds its own reply has to know the endpoint and the
+    operation, and gets one of them wrong. An error shape written out by
+    hand is not detected.
+    """
+    modules = _modules()
+    assert {"openai_error", "unauthorized", "chat_rate_limit"} <= _error_bodies(
+        next(module for module in modules if module.name == "app/errors.py")
+    )
+    stray = stray_refusals(modules)
+    assert not stray, f"raise a refusal from app/refusals.py instead: {stray}"
+
+
 # --- The rules notice what they are meant to, and leave honest code alone --
 
 
@@ -452,3 +504,20 @@ def test_delete_rule_catches_del_pop_and_clear_and_ignores_copies(tmp_path):
     )
     problems, _ = unguarded_removals(modules)
     assert _lines(problems) == [3, 5, 7, 9]
+
+
+def test_refusal_rule_catches_a_built_error_and_ignores_a_raised_one(tmp_path):
+    modules = _planted(
+        tmp_path,
+        "from app import errors, refusals\n"
+        "from app import errors as bodies\n"
+        "from app.errors import openai_error as refuse\n"
+        "def route(request, fault):\n"
+        "    if errors.from_project(request):\n"
+        "        return errors.openai_error(400, 'no')\n"
+        "    bodies.resource_not_found()\n"
+        "    refuse(400, 'no')\n"
+        "    errors.injected_fault(fault)\n"
+        "    raise refusals.unauthorized(None)\n",
+    )
+    assert _lines(stray_refusals(modules)) == [6, 7, 8]

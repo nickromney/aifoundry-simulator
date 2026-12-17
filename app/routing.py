@@ -10,6 +10,7 @@ route; the simulator never answered HEAD on its API, so it is taken off again.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Awaitable, Callable
 
 from starlette.requests import Request
@@ -20,19 +21,33 @@ Endpoint = Callable[[Request], Awaitable[Response]]
 
 
 class RouteTable:
-    def __init__(self, prefix: str = "") -> None:
+    """``finish``, when given, is applied to every reply the table's handlers return."""
+
+    def __init__(self, prefix: str = "", *, finish: Callable[[Response], Response] | None = None) -> None:
         self.prefix = prefix
+        self.finish = finish
         self.routes: list[Route] = []
 
     def route(self, method: str, path: str, *, name: str | None = None) -> Callable[[Endpoint], Endpoint]:
         def register(endpoint: Endpoint) -> Endpoint:
-            route = Route(self.prefix + path, endpoint, methods=[method], name=name)
+            route = Route(self.prefix + path, self._finished(endpoint), methods=[method], name=name)
             assert route.methods is not None, "Route sets methods when it is given them"
             route.methods.discard("HEAD")
             self.routes.append(route)
             return endpoint
 
         return register
+
+    def _finished(self, endpoint: Endpoint) -> Endpoint:
+        finish = self.finish
+        if finish is None:
+            return endpoint
+
+        @functools.wraps(endpoint)
+        async def finished(request: Request) -> Response:
+            return finish(await endpoint(request))
+
+        return finished
 
     def get(self, path: str) -> Callable[[Endpoint], Endpoint]:
         return self.route("GET", path)

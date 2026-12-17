@@ -300,7 +300,8 @@ on the final, successful attempt. The app clears the rule afterwards. See
 for limits that throttle by token use instead of on demand.
 
 A real 429 from Azure also carries `x-ratelimit-*` headers. An injected one does
-not. A deployment with a configured rate limit sends them here too.
+not. An answer from a deployment with a configured rate limit, such as `gpt-demo`,
+has them here too.
 
 The console's Faults page shows each rule and how often it has fired.
 

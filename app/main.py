@@ -9,25 +9,52 @@ config paths.
 from __future__ import annotations
 
 import re
+import uuid
 from pathlib import Path
 from typing import Any
 
 from starlette.applications import Starlette
+from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.staticfiles import StaticFiles
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import SERVICE_NAME, SERVICE_VERSION, errors
+from app import SERVICE_NAME, SERVICE_VERSION, errors, wire
 from app.config import load_config
+from app.refusals import Refusal, v1_endpoint
 from app.routes import content_safety_api, inference, language_api, management
 from app.routing import RouteTable
 from app.state import AppState
 
 CONSOLE_DIR = Path(__file__).resolve().parent / "console"
 _PROJECT_V1 = re.compile(r"^/api/projects/([^/]+)(/openai/v1(?:/.*)?)$")
+
+
+def _is_own(path: str) -> bool:
+    """Whether a path is the simulator's own page or ``/foundry`` route, which Azure does not have."""
+    return path in ("/", "/openapi.json", "/foundry") or path.startswith("/foundry/")
+
+
+class ServiceRequestId:
+    """Give every data-plane reply an ``apim-request-id``, as every recorded one had, refusals and 404s included."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or _is_own(scope["path"]):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)[wire.SERVICE_REQUEST_ID] = str(uuid.uuid4())
+            await send(message)
+
+        await self.app(scope, receive, send_with_id)
 
 
 class ProjectEndpointAlias:
@@ -38,7 +65,7 @@ class ProjectEndpointAlias:
     name reaches the one resource: the prefix is dropped before routing.
     The project's name is kept in the request state
     (``errors.PROJECT_ROUTE``), because a project answered some errors in its
-    own shape (app/errors.py).
+    own shape (app/refusals.py).
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -109,18 +136,24 @@ async def _http_error(request: Request, exc: Exception) -> Response:
     """
     assert isinstance(exc, HTTPException)
     path = request.url.path
-    own = path in ("/", "/openapi.json", "/foundry") or path.startswith("/foundry/")
-    if exc.status_code in (404, 405) and not own:
+    if exc.status_code in (404, 405) and not _is_own(path):
         if path.startswith("/api/projects/") or errors.from_project(request):
-            return errors.project_path_not_found()
+            return wire.name_service(errors.project_path_not_found(), numbered=False)
         return errors.resource_not_found()
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+
+
+async def _refused(request: Request, exc: Exception) -> Response:
+    """A refusal from an inference route that serves no operation: stored responses, conversations and models."""
+    assert isinstance(exc, Refusal)
+    return wire.name_service(exc.reply(v1_endpoint(request)))
 
 
 def create_app(config_path: str | Path | None = None) -> Starlette:
     config = load_config(config_path)
     application = Starlette(routes=[Route("/openapi.json", serve_openapi, include_in_schema=False, name="openapi")])
     application.add_exception_handler(HTTPException, _http_error)
+    application.add_exception_handler(Refusal, _refused)
     application.state.foundry = AppState(config=config)
 
     def reset() -> AppState:
@@ -138,6 +171,7 @@ def create_app(config_path: str | Path | None = None) -> Starlette:
 
     application.state.reset = reset
     application.add_middleware(ProjectEndpointAlias)
+    application.add_middleware(ServiceRequestId)
 
     # Matched in this order: the first route whose path and method fit answers.
     for table in (

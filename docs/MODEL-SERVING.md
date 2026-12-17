@@ -222,6 +222,13 @@ rules. The Model Inference route (`/models/chat/completions`) has the chat rules
   reasoning item, and chat returns empty content with `finish_reason: "length"`.
 - Reasoning items can be sent back as input and are kept in conversations. They
   add nothing to the next prompt.
+- A reasoning item in a Responses `input` must be one the simulator can place: in
+  the output of a response it still stores, or with an `encrypted_content`, which
+  it takes unread. Any other is a 400 naming `input[n].id`. This is **adapted**.
+  What live answers to an unknown reasoning item was not recorded, so the message
+  says it is the simulator's own and there is no error `code`. It is there for the
+  client that sets `store: false` and replays reasoning items: the service has not
+  kept them. Items added to a conversation are not checked.
 
 Some things a real reasoning model does are not simulated. It decides for
 itself how long to think, and may spend nothing even at a named effort. A
@@ -246,12 +253,29 @@ curl -s "http://localhost:8020/openai/v1/responses" \
   Responses reports `default` when the request names none, as live does; chat
   reports only a tier the request names.
 - A Responses reply also has what the account endpoint reports for fields the
-  simulator does not take: `background: false`, `top_logprobs: 0`, the two
+  request left out: `background: false`, `top_logprobs: 0`, the two
   penalties at `0.0`, and `max_tool_calls`, `moderation`, `prompt_cache_key`,
   `safety_identifier` and `user` as `null`. `text.verbosity` is `medium`, the only
   value taken, and `tool_choice` is `auto` unless the request names one. A
   reasoning model's deployment reports `temperature: 1` and `top_p: 0.98` when
   they are not sent; any other reports `null`.
+- Responses takes these fields, which change nothing here. No recorded request
+  sent one, so this is **adapted**: the names and values are the API's, and what
+  live does with each was not checked.
+  - `user`, `safety_identifier` and `prompt_cache_key`: any string, reported back.
+    No length is enforced, and `cached_tokens` is always 0.
+  - `truncation`: `auto` or `disabled`, reported back. There is no context window
+    to run out of, so `auto` never drops a turn.
+  - `include`: the values for hosted tools and images, which no answer here has:
+    `code_interpreter_call.outputs`, `computer_call_output.output.image_url`,
+    `file_search_call.results`, `message.input_image.image_url`,
+    `web_search_call.action.sources` and `web_search_call.results`.
+- Responses refuses these with `parameter_not_supported`, because the answer would
+  lack what they ask for, or because nothing here does what they set:
+  - `include` with `reasoning.encrypted_content` or `message.output_text.logprobs`;
+  - `text.verbosity` other than `medium`;
+  - `background`, `context_management`, `max_tool_calls`, `moderation`, `prompt`,
+    `prompt_cache_retention`, `stream_options` and `top_logprobs`.
 - Every 200 from a model route carries `x-ms-served-model`, the
   model and its version (`gpt-6.1-terra-2026-10-26`), when the version is known:
   the deployment sets `model_version`, or its model is listed in
@@ -269,6 +293,7 @@ The following are not implemented and therefore return a structured
 - hosted tools: file search, code interpreter, web search, computer use, MCP;
 - image, audio, and other multimodal content;
 - background jobs, compaction, reasoning summaries and encrypted reasoning;
+- the Responses fields listed under [Smaller v1 inputs](#smaller-v1-inputs);
 - agent hosting or orchestration;
 - durable response storage and cross-instance state.
 

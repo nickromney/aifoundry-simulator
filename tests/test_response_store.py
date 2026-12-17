@@ -57,6 +57,18 @@ def test_a_stored_response_is_read_back_as_copies_and_deleted_once():
     assert store.count() == 0
 
 
+def test_an_output_item_is_known_while_its_response_is_stored():
+    store = ResponseStore()
+    assert store.has_output("rs_1") is False
+    store.put({"id": "resp_1", "output": [{"id": "rs_1"}, {"id": "msg_1"}]}, [{"id": "msg_sent"}])
+    store.put({"id": "resp_2", "output": [{"id": "rs_2"}]}, [])
+    assert [store.has_output(item) for item in ("rs_1", "msg_1", "rs_2")] == [True, True, True]
+    # Only what a response said: an item the caller sent, or the response itself, is not its output.
+    assert [store.has_output(item) for item in ("msg_sent", "resp_1", "rs_3")] == [False, False, False]
+    assert store.delete("resp_1") is True
+    assert [store.has_output(item) for item in ("rs_1", "msg_1", "rs_2")] == [False, False, True]
+
+
 def retained(*contexts):
     """(segments, message references) reachable from ``contexts``, each segment counted once."""
     seen: set[int] = set()

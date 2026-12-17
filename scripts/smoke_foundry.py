@@ -35,6 +35,13 @@ def smoke_chat() -> dict:
     require(int(payload["usage"]["total_tokens"]) > 0, f"expected usage in payload, got {payload}")
     require(response.headers.get("x-ms-region") == "local-simulator", "expected x-ms-region header")
     require("x-request-id" in response.headers, "expected x-request-id header")
+    for header in (
+        "apim-request-id",
+        "x-ms-client-request-id",
+        "x-ratelimit-limit-requests",
+        "x-ratelimit-limit-tokens",
+    ):
+        require(header in response.headers, f"expected a {header} header")
     require("prompt_filter_results" in payload, "expected RAI annotations on filtered deployment")
     return payload
 
