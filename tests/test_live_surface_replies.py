@@ -1,4 +1,4 @@
-"""Every request recorded on 15 December 2026, sent to the simulator and compared with the live answer.
+"""Every request recorded on 15 and 17 December 2026, sent to the simulator and compared with the live answer.
 
 scripts/live_replay.py holds the comparison, which ``make replay`` repeats
 against the built image. The tests after the first cover what one request
@@ -16,7 +16,7 @@ from starlette.testclient import TestClient
 from app.main import create_app
 from app.response_store import EMPTY
 from scripts import live_replay
-from scripts.live_replay import LAST, ROUTES, SURFACES
+from scripts.live_replay import LAST, REFUSALS, ROUTES, SURFACES
 from tests.conftest import sse_data_events
 from tests.test_live_replies import assert_same_header_names
 
@@ -36,9 +36,10 @@ def paging_ids(client):
 
 
 def test_the_recording_is_whole():
-    assert (len(SURFACES), len(ROUTES), len(LAST), len(RECORDED)) == (108, 87, 9, 294)
-    assert live_replay.SEPARATE.keys() <= SURFACES.keys() | ROUTES.keys() | LAST.keys()
-    names = [*live_replay.SCHEMA, *SURFACES, *ROUTES, *LAST]
+    assert (len(SURFACES), len(ROUTES), len(LAST), len(REFUSALS), len(RECORDED)) == (108, 87, 9, 109, 377)
+    left_out = live_replay.SEPARATE.keys() | live_replay.STILL_DIFFERENT.keys()
+    assert left_out <= SURFACES.keys() | ROUTES.keys() | LAST.keys() | REFUSALS.keys()
+    names = [*live_replay.SCHEMA, *SURFACES, *ROUTES, *LAST, *REFUSALS]
     assert len(names) == len(set(names))
 
 

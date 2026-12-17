@@ -50,13 +50,12 @@ def test_requests_per_minute_refuses_the_request_after_the_limit(make_client):
     assert third.headers["retry-after"] == "1"
     assert third.headers["x-ratelimit-reset-requests"] == "60"
     assert third.headers["retry-after-ms"] == "1000"
-    assert third.headers["x-ms-error-code"] == "429"
+    assert "x-ms-error-code" not in third.headers
     assert third.headers["x-ratelimit-remaining-requests"] == "0"
     assert "x-foundry-injected-fault" not in third.headers
     error = third.json()["error"]
-    assert error["code"] == "429"
+    assert (error["code"], error["type"]) == ("rate_limit_exceeded", "too_many_requests")
     assert "request rate limit" in error["message"]
-    assert "retry after 1 seconds" in error["message"]
 
     clock.now += 1
     assert chat(client).headers["x-ratelimit-remaining-requests"] == "-1"
@@ -180,14 +179,17 @@ def test_embeddings_and_responses_are_charged(make_client):
     first = client.post(EMBEDDINGS_PATH, headers=API_HEADERS, json={"input": "twelve chars"})
     assert first.status_code == 200
     assert first.headers["x-ratelimit-remaining-tokens"] == "0"
-    # An answered embeddings request carries the token limit and what is left, as live did; a refusal has them all.
+    # An answered embeddings request carries the token limit and what is left, as live did.
     assert {name for name in first.headers if name.startswith("x-ratelimit")} == {
         "x-ratelimit-limit-tokens",
         "x-ratelimit-remaining-tokens",
     }
     refused = client.post(EMBEDDINGS_PATH, headers=API_HEADERS, json={"input": "more"})
     assert refused.status_code == 429
-    assert refused.headers["x-ratelimit-remaining-requests"] == "4"
+    assert {name for name in refused.headers if name.startswith("x-ratelimit")} == {
+        "x-ratelimit-limit-tokens",
+        "x-ratelimit-reset-tokens",
+    }
 
     body = {
         "input": [
@@ -533,21 +535,17 @@ def test_when_both_limits_are_spent_the_longer_wait_is_reported():
 
 @pytest.mark.contract("RATE-LIMIT-REQUESTS")
 def test_a_request_window_shorter_than_a_minute(make_client):
-    client, clock = limited_client(make_client, embeddings={"requests_per_minute": 6, "request_window_seconds": 10})
+    client, clock = limited_client(make_client, chat={"requests_per_minute": 6, "request_window_seconds": 10})
 
-    def embed():
-        return client.post(EMBEDDINGS_PATH, headers=API_HEADERS, json={"input": "hi"})
-
-    first, refused = embed(), embed()
+    first, refused = chat(client), chat(client)
     assert [first.status_code, refused.status_code] == [200, 429]
-    assert not [name for name in first.headers if name.startswith("x-ratelimit")]
     assert refused.headers["x-ratelimit-limit-requests"] == "1"
     assert refused.headers["x-ratelimit-renewalperiod-requests"] == "10"
     assert refused.headers["retry-after"] == "1"
     # A live deployment with this limit answered two inside ten seconds.
     clock.now += 1
-    assert embed().status_code == 200
-    assert embed().headers["retry-after"] == "9"
+    assert chat(client).status_code == 200
+    assert chat(client).headers["retry-after"] == "9"
 
 
 @pytest.mark.contract("RATE-LIMIT-MANAGEMENT")

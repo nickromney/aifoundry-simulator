@@ -35,7 +35,6 @@ from app.wire import Answer
 azure_router = RouteTable(finish=wire.name_service)
 v1_router = RouteTable(prefix="/openai/v1", finish=wire.name_service)
 models_router = RouteTable(prefix="/models", finish=wire.name_service)
-MODEL_INFERENCE_API_VERSION = "2024-05-01-preview"
 MODEL_ROUTER_AUTO = "auto"
 
 _RUNNERS = {
@@ -103,13 +102,11 @@ async def _model_inference_model(request: Request, kind: str) -> str:
     model = (await wire.read_json_body(request)).get("model")
     if model not in (None, ""):
         if not isinstance(model, str):
-            raise refusals.model_not_a_name()
+            raise refusals.no_model()
         return model
     candidates = [deployment for deployment in _state(request).config.deployments.values() if deployment.kind == kind]
     if len(candidates) != 1:
-        raise refusals.model_required(
-            "The model parameter is required when more than one compatible deployment is configured."
-        )
+        raise refusals.no_model()
     return candidates[0].name
 
 
@@ -117,7 +114,7 @@ async def _v1_model(request: Request, kind: str) -> str:
     """The deployment a v1 request names, or the one the model router picks."""
     model = (await wire.read_json_body(request)).get("model")
     if not isinstance(model, str) or not model:
-        raise refusals.own_words("'model' is required and must name a deployment.", param="model")
+        raise refusals.no_model()
     deployments = _state(request).config.deployments
     if model == MODEL_ROUTER_AUTO and kind == "chat" and model not in deployments:
         # Azure picks a model and names it in the response. Here the first chat deployment answers, unless one is
@@ -136,7 +133,7 @@ async def _deployment(request: Request, endpoint: Endpoint, operation: Operation
         name = request.path_params["deployment_name"]
     elif endpoint is Endpoint.MODEL_INFERENCE:
         # Live took this one version, or none at all.
-        if version not in (None, MODEL_INFERENCE_API_VERSION):
+        if version not in (None, errors.MODEL_INFERENCE_API_VERSION):
             raise refusals.not_served()
         await _authenticate(request)
         name = await _model_inference_model(request, kind)
@@ -145,14 +142,9 @@ async def _deployment(request: Request, endpoint: Endpoint, operation: Operation
         name = await _v1_model(request, kind)
     deployment = _state(request).config.deployment(name)
     if deployment is None:
-        raise refusals.no_deployment(name)
+        raise refusals.no_deployment()
     if deployment.kind != kind:
-        asked = "chatCompletion" if kind == "chat" else "embeddings"
-        raise refusals.own_words(
-            f"The {asked} operation does not work with the specified model, "
-            f"'{deployment.model}' (deployment '{deployment.name}').",
-            code="OperationNotSupported",
-        )
+        raise refusals.wrong_operation(deployment.model)
     return deployment
 
 
@@ -169,8 +161,12 @@ async def _dispatch(request: Request, endpoint: Endpoint, operation: Operation) 
     if endpoint is Endpoint.PROJECT and operation is Operation.RESPONSES:
         # A project's Responses replies never had it, though its chat replies did.
         return response
-    if endpoint is Endpoint.MODEL_INFERENCE and operation is Operation.EMBEDDINGS and response.status_code != 404:
-        # Nor did /models embeddings, but for a model with no deployment.
+    if (
+        endpoint is Endpoint.MODEL_INFERENCE
+        and operation is Operation.EMBEDDINGS
+        and response.status_code not in (404, 429)
+    ):
+        # Nor did /models embeddings, but for a model with no deployment or a spent limit.
         return response
     return _name_client_request(request, response)
 
@@ -179,7 +175,7 @@ def _answering_endpoint(endpoint: Endpoint, operation: Operation, deployment: De
     """The endpoint whose request rules and refusals ``deployment`` answers with.
 
     An Azure OpenAI reasoning model answered /models chat as it answers /openai/v1, on 15 December 2026. Any other
-    chat model keeps the shapes Microsoft documents for Model Inference.
+    chat model has the shapes recorded for Mistral-Large-3.
     """
     if endpoint is Endpoint.MODEL_INFERENCE and operation is Operation.CHAT and model_rules.reasoning_model(deployment):
         return Endpoint.ACCOUNT
@@ -385,11 +381,7 @@ def _list_options(query: Mapping[str, str]) -> tuple[str, int]:
     """
     order = query.get("order", "desc")
     if order not in ("asc", "desc"):
-        raise refusals.azure_words(
-            f"Invalid value: '{order}'. Supported values are: 'asc' and 'desc'.",
-            param="order",
-            code="invalid_value",
-        )
+        raise refusals.invalid_value(order, ("asc", "desc"), "order")
     raw = query.get("limit", "20")
     if re.fullmatch(r"-?[0-9]+", raw) is None:
         raise refusals.azure_words(

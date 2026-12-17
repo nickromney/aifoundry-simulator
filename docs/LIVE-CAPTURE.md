@@ -165,7 +165,8 @@ show in abuse metrics.
 uv run python scripts/live_fixture.py --stable-ids --framing .run/refusals tests/fixtures/live_refusals.json
 ```
 
-No test compares the simulator with this file yet: many of its replies differ.
+`make replay` sends these too. The requests that one side still refuses and the
+other does not are named in `STILL_DIFFERENT` in `scripts/live_replay.py`.
 
 Do not add a GET of `/responses` through a project: it lists every stored
 response, other people's included.

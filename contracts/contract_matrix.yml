@@ -510,6 +510,7 @@ contracts:
       - tests/test_live_surface_replies.py::test_a_recorded_request_is_answered_as_live
       - tests/test_live_surface_replies.py::test_a_project_stream_reports_no_tool_choice
       - tests/test_live_v1_replies.py::test_a_project_responses_answer_has_the_live_shape
+      - tests/test_live_refusals.py::test_a_project_checks_types_itself_and_leaves_values_to_the_model
     assertion_kind: http-json
 
   - id: MODELS-API-CHAT
@@ -528,6 +529,7 @@ contracts:
     owner_tests:
       - tests/test_chat.py::test_model_inference_extra_parameters_are_not_silent
       - tests/test_chat.py::test_model_inference_embeddings_can_select_the_only_compatible_deployment
+      - tests/test_live_refusals.py::test_another_publishers_model_is_told_apart_by_its_name
     assertion_kind: http-json
 
   - id: AOAI-EMBEDDINGS
@@ -1141,6 +1143,7 @@ contracts:
       - tests/test_rate_limits.py::test_requests_are_given_back_one_at_a_time
       - tests/test_rate_limits.py::test_the_window_reopens_after_sixty_seconds
       - tests/test_rate_limits.py::test_a_request_window_shorter_than_a_minute
+      - tests/test_live_refusals.py::test_a_spent_limit_is_refused_as_live_on_every_endpoint
     assertion_kind: http-json
 
   - id: RATE-LIMIT-TOKENS

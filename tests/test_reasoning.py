@@ -323,7 +323,7 @@ def test_another_model_keeps_every_parameter(reasoner):
 
 @pytest.mark.contract("V1-RESPONSES-REASONING-ITEMS")
 def test_a_reasoning_item_the_simulator_did_not_make_is_refused(client):
-    """Adapted: live's answer was not recorded, so the refusal says whose it is and has no code of Azure's."""
+    """Worded as live refused an id it never made. Live took one from an unstored answer, which this still refuses."""
     ask = {"role": "user", "content": "And?"}
 
     def replay(item, **extra):
@@ -332,16 +332,17 @@ def test_a_reasoning_item_the_simulator_did_not_make_is_refused(client):
     made_up = {"type": "reasoning", "id": "rs_doesnotexist", "summary": []}
     for extra in ({"store": False}, {}, {"stream": True}):
         refused = error(replay(made_up, **extra))
-        assert (refused["param"], refused["code"]) == ("input[1].id", None)
-        assert "'rs_doesnotexist'" in refused["message"] and "not recorded" in refused["message"]
+        assert (refused["param"], refused["code"]) == ("input", None)
+        assert refused["message"].startswith("Item with id 'rs_doesnotexist' not found.")
+        assert ("`store` is set to false" in refused["message"]) == (extra.get("store") is False)
     # Its reasoning is in the item itself, which is how a client that stores nothing sends it back.
     assert replay({**made_up, "encrypted_content": "gAAAA"}).status_code == 200
     for empty in ("", None, 5):
-        assert error(replay({**made_up, "encrypted_content": empty}))["param"] == "input[1].id"
+        assert error(replay({**made_up, "encrypted_content": empty}))["param"] == "input"
 
     stored = respond(client, reasoning={"effort": "low"}).json()
     assert replay(stored["output"][0], store=False).status_code == 200
     assert client.delete(f"{V1}/responses/{stored['id']}", headers=API_HEADERS).status_code == 200
-    assert error(replay(stored["output"][0]))["param"] == "input[1].id"
+    assert error(replay(stored["output"][0]))["param"] == "input"
     unstored = respond(client, reasoning={"effort": "low"}, store=False).json()
-    assert error(replay(unstored["output"][0]))["param"] == "input[1].id"
+    assert error(replay(unstored["output"][0]))["param"] == "input"

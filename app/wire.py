@@ -132,10 +132,10 @@ def name_service(response: Response, *, numbered: bool = True) -> Response:
 async def read_json_body(request: Request) -> dict[str, Any]:
     try:
         body = await json_body.read(request)
-    except Exception:
-        raise refusals.unreadable("Request body must be valid JSON.") from None
+    except Exception as problem:
+        raise refusals.unreadable(problem) from None
     if not isinstance(body, dict):
-        raise refusals.unreadable("Request body must be a JSON object.")
+        raise refusals.not_an_object()
     return body
 
 
@@ -184,7 +184,7 @@ def parse_tools(body: dict[str, Any], *, nested: bool) -> tuple[list[FunctionToo
                 )
             declared.append(FunctionTool(name=name, parameters=parameters))
     if "parallel_tool_calls" in body and not isinstance(body["parallel_tool_calls"], bool):
-        raise refusals.invalid("'parallel_tool_calls' must be a boolean.", "parallel_tool_calls")
+        raise refusals.wrong_type("parallel_tool_calls", body["parallel_tool_calls"], "boolean")
     choice = body.get("tool_choice")
     if choice is None:
         return declared, ("auto", None)
@@ -242,20 +242,8 @@ def _strict(described: dict[str, Any], field: str) -> bool:
     """A schema's ``strict`` flag: absent or null is the legacy, unchecked mode."""
     strict = described.get("strict")
     if strict is not None and not isinstance(strict, bool):
-        param = f"{field}.strict"
-        raise refusals.azure_words(
-            f"Invalid type for '{param}': expected a boolean, but got {json_kind(strict)} instead.",
-            param=param,
-            code="invalid_type",
-            account_only=True,
-        )
+        raise refusals.wrong_strict(f"{field}.strict", strict)
     return strict is True
-
-
-def json_kind(value: Any) -> str:
-    """A JSON value's type with its article, as an invalid_type message names it."""
-    kinds = {str: "a string", int: "an integer", float: "a decimal", list: "an array", dict: "an object"}
-    return {**kinds, bool: "a boolean", type(None): "null"}[type(value)]
 
 
 def _check_schema(schema: dict[str, Any], *, strict: bool, subject: str, param: str, code: str | None) -> None:
@@ -266,11 +254,19 @@ def _check_schema(schema: dict[str, Any], *, strict: bool, subject: str, param: 
         raise refusals.azure_words(f"Invalid schema for {subject}: {problem}", param=param, code=code) from None
 
 
-def parse_service_tier(body: dict[str, Any]) -> str | None:
+# As Responses lists them. The simulator does not serve "fast".
+LIVE_SERVICE_TIERS = ("auto", "default", "fast", "flex", "priority")
+
+
+def parse_service_tier(body: dict[str, Any], *, chat: bool) -> str | None:
     tier = body.get("service_tier")
     if tier is None:
         return None
     if not isinstance(tier, str) or tier not in tools.SERVICE_TIERS:
+        if tier == "fast":
+            raise refusals.unsupported("service_tier", tier)
+        if not chat:
+            raise refusals.invalid_service_tier(tier, LIVE_SERVICE_TIERS)
         raise refusals.invalid(f"'service_tier' must be one of {', '.join(tools.SERVICE_TIERS)}.", "service_tier")
     return tier
 
@@ -312,11 +308,13 @@ def non_negative_integer(value: Any, field: str) -> int | None:
     return value
 
 
-def validate_range(value: Any, field: str, low: float, high: float) -> float | None:
+def validate_range(value: Any, field: str, low: float, high: float, *, other_publisher: bool = False) -> float | None:
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int | float) or not low <= float(value) <= high:
+    if isinstance(value, bool) or not isinstance(value, int | float):
         raise refusals.invalid(f"'{field}' must be between {low} and {high}.", field)
+    if not low <= value <= high:
+        raise refusals.out_of_range(field, value, low, high, other_publisher=other_publisher)
     return float(value)
 
 

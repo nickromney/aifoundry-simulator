@@ -76,40 +76,16 @@ answer reports what was left when its request arrived.
 
 An answered embeddings request carries only `x-ratelimit-limit-tokens` and
 `x-ratelimit-remaining-tokens`, as live did, and nothing when only a request
-limit is set. Its 429 on `/openai/v1/embeddings` was recorded on 15 December 2026:
-code `RateLimitReached`, with the token headers only.
+limit is set.
 
 A refused request is a 429 with `Retry-After` (whole seconds, at least 1, until
 one request is given back or the token window ends; the longer wait when both
-limits are spent), `retry-after-ms`, `x-ms-error-code: 429` and:
+limits are spent) and no `x-ms-error-code`. All but embeddings also have
+`retry-after-ms` and the `x-ratelimit-*` headers above. The bodies are those
+recorded in December 2026. Live also named the region, and on embeddings the
+pricing tier; the simulator leaves them out.
 
-```json
-{
-  "error": {
-    "code": "429",
-    "message": "Requests to this deployment have exceeded the token rate limit of its configured quota. Please retry after 42 seconds."
-  }
-}
-```
-
-On Responses the error has the code, type and `additionalInfo.rate_limit_source`
-a live deployment returned in December 2026, the simulator's own message, and no
-`x-ms-error-code` header:
-
-```json
-{
-  "error": {
-    "code": "rate_limit_exceeded",
-    "message": "Model deployment rate limit exceeded. Your requests have exceeded token rate limit. Please retry after 42 seconds.",
-    "type": "error",
-    "additionalInfo": {"rate_limit_source": "rapi"}
-  }
-}
-```
-
-On v1 chat completions the error has the type, code and null `param` a live
-deployment returned on 11 December 2026, and no `x-ms-error-code` header. Live
-also named the region after the model; the simulator leaves it out:
+Chat on every endpoint, and Responses on the account:
 
 ```json
 {
@@ -122,8 +98,23 @@ also named the region after the model; the simulator leaves it out:
 }
 ```
 
-The `/openai/deployments/` routes, embeddings included, keep the first form: their
-live refusals are not recorded.
+Responses on a project has the simulator's own message:
+
+```json
+{
+  "error": {
+    "code": "rate_limit_exceeded",
+    "message": "Model deployment rate limit exceeded. Your requests have exceeded token rate limit. Please retry after 42 seconds.",
+    "type": "error",
+    "additionalInfo": {"rate_limit_source": "rapi"}
+  }
+}
+```
+
+Embeddings have only `code` and `message`, and of the `x-ratelimit-*` headers
+only the token limit and its reset. The code is `RateLimitReached`, and `429` on
+`/models/embeddings`. The refusal on the deployment route is not recorded and
+follows the account's.
 
 A deployment with no limits sends none of these headers. The simulator does not
 make up a limit for it.

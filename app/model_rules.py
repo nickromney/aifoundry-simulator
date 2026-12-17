@@ -24,6 +24,7 @@ own rule for when it does.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -131,6 +132,14 @@ def budget_too_small(deployment: Deployment, budget: int | None, *, tool_call: b
     if tool_call:
         return budget <= UNFINISHED_CALL
     return budget <= (UNFINISHED_FORMAT if formatted == "json_schema" else UNFINISHED_PLAIN)
+
+
+def other_publisher(deployment: Deployment) -> bool:
+    """Whether the deployment's model is not one of Azure OpenAI's, going by its name.
+
+    The service refused some chat arguments for such a model itself, in words of its own.
+    """
+    return re.match(r"(chat)?gpt-|o\d|codex|text-embedding-", deployment.model) is None
 
 
 def check_responses(deployment: Deployment, body: dict[str, Any]) -> None:

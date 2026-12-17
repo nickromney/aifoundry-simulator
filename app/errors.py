@@ -8,6 +8,7 @@ request gets is decided in app/refusals.py.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from datetime import UTC, datetime
@@ -30,7 +31,11 @@ class Unnumbered(JSONResponse):
 
 
 class Metered(JSONResponse):
-    """A 400 recorded with the deployment's rate headers, as an answer has them."""
+    """A refusal recorded with the deployment's rate headers, as an answer has them."""
+
+
+class MeteredUnnumbered(Metered, Unnumbered):
+    """One recorded with the rate headers and x-ms-region, and no x-request-id."""
 
 
 def openai_error(
@@ -74,16 +79,8 @@ def api_version_unserved(version: str | None, earliest: str) -> bool:
     return dated is None or not earliest <= dated.group(1) <= datetime.now(UTC).date().isoformat()
 
 
-def deployment_not_found(deployment: str) -> JSONResponse:
-    code = "DeploymentNotFound"
-    message = (
-        f"The API deployment for this resource does not exist. Deployment '{deployment}' is not "
-        "configured in the simulator config. Check /foundry/management/deployments for the loaded set."
-    )
-    return Unnumbered(
-        status_code=404, content={"error": {"code": code, "message": message}}, headers={"x-ms-error-code": code}
-    )
-
+# The one version the ``/models`` routes took.
+MODEL_INFERENCE_API_VERSION = "2024-05-01-preview"
 
 V1_DEPLOYMENT_NOT_FOUND = (
     "The API deployment for this resource does not exist. If you created the deployment within the last "
@@ -92,13 +89,34 @@ V1_DEPLOYMENT_NOT_FOUND = (
 
 
 def missed_model_deployment() -> JSONResponse:
-    """Model Inference chat's 400 for a ``model`` that is not a name (15 December 2026)."""
+    """The 400 for a ``model`` that is absent or is not a name (15 and 17 December 2026)."""
     error = {"type": "invalid_request_error", "message": "Missed model deployment"}
     return Unnumbered(status_code=400, content={"error": error})
 
 
+def unparsed_body(problem: str) -> JSONResponse:
+    """The 400 for a chat or account Responses body that is not JSON (17 December 2026)."""
+    message = f"Failed to parse request body as json with error: {problem}"
+    return Unnumbered(status_code=400, content={"error": {"type": "invalid_request_error", "message": message}})
+
+
+def operation_unsupported() -> JSONResponse:
+    """The 400 for chat or Responses on an embeddings deployment (17 December 2026)."""
+    return Unnumbered(status_code=400, content={"error": {"message": "The requested operation is unsupported."}})
+
+
+def embeddings_unsupported(model: str) -> JSONResponse:
+    """The 400 for embeddings on a chat deployment (17 December 2026)."""
+    message = (
+        f"The embeddings operation does not work with the specified model, {model}. Please choose different model and "
+        "try again. You can learn more about which models can be used with each operation here: "
+        "https://go.microsoft.com/fwlink/?linkid=2197993."
+    )
+    return Unnumbered(status_code=400, content={"error": {"code": "OperationNotSupported", "message": message}})
+
+
 def v1_deployment_not_found(*, embeddings: bool = False) -> JSONResponse:
-    """The 404 a v1 route answered on 11 December 2026 for a ``model`` that names no deployment.
+    """The 404 every endpoint answered for a name with no deployment, but for a project's Responses.
 
     Chat and Responses add ``type``; embeddings did not. Neither sent x-ms-error-code.
     """
@@ -152,6 +170,29 @@ def project_invalid_payload(message: str, param: str, *, numbered: bool = False)
                 "type": "invalid_request_error",
                 "details": [
                     {"code": "ValidationError", "message": message, "param": param, "type": "error", "details": []}
+                ],
+                "additionalInfo": {"request_id": request_id},
+            }
+        },
+    )
+
+
+def project_unreadable(problem: str) -> JSONResponse:
+    """The project's 400 for a Responses body that is not JSON."""
+    request_id = uuid.uuid4().hex
+    missing = "The createResponseRequest field is required."
+    return Unnumbered(
+        status_code=400,
+        media_type="application/json; charset=utf-8",
+        content={
+            "error": {
+                "code": "invalid_payload",
+                "message": f"Invalid payload: {problem}",
+                "param": "$",
+                "type": "invalid_request_error",
+                "details": [
+                    {"code": "ValidationError", "message": message, "param": param, "type": "error", "details": []}
+                    for message, param in ((problem, "$"), (missing, "createResponseRequest"))
                 ],
                 "additionalInfo": {"request_id": request_id},
             }
@@ -326,28 +367,31 @@ def language_error(status_code: int, code: str, message: str, *, inner_code: str
     return JSONResponse(status_code=status_code, content={"error": error}, headers={"x-ms-error-code": code})
 
 
-def model_inference_error(
-    status_code: int,
-    code: str,
-    message: str,
-    *,
-    location: list[str] | None = None,
-    input_value: Any = None,
-) -> JSONResponse:
-    """Azure AI Model Inference validation envelope.
+# --- A chat model that is not Azure OpenAI's, recorded on 17 December 2026 for Mistral-Large-3 ---
+#
+# Microsoft documents another 422 for Model Inference: ``status``, ``code``, ``detail`` and ``message`` with no
+# ``error`` around them. The live one was this.
 
-    The ``/models`` family does not use the OpenAI ``{"error": ...}``
-    envelope for parameter validation.  Its documented 422 response puts the
-    location and offending value in ``detail`` alongside ``status``/``code``.
-    """
-    detail: dict[str, Any] = {}
-    if location is not None:
-        detail["loc"] = ["body", *location]
-    if input_value is not None:
-        detail["input"] = input_value
-    return JSONResponse(
-        status_code=status_code,
-        content={"status": status_code, "code": code, "detail": detail, "message": message},
+
+def model_input_error(details: list[dict[str, Any]]) -> JSONResponse:
+    """Model Inference chat's 422 for a value the model's server refused; each detail names one."""
+    error = {"code": "Invalid input", "status": 422, "message": "invalid input error", "details": details}
+    return Metered(status_code=422, content={"error": error})
+
+
+def model_extra_input(field: str, value: Any) -> JSONResponse:
+    """The same for a field it does not know, whose details are JSON in the message."""
+    detail = {"type": "extra_forbidden", "loc": ["body", field], "msg": "Extra inputs are not permitted"}
+    message = json.dumps({"detail": [{**detail, "input": value}]}, separators=(",", ":"))
+    return Metered(status_code=422, content={"error": {"code": "Invalid input", "message": message, "status": 422}})
+
+
+def model_argument_error(code: str, message: str) -> JSONResponse:
+    """The 400 for an argument refused before the model's server saw it."""
+    return MeteredUnnumbered(
+        status_code=400,
+        media_type="application/json; charset=utf-8",
+        content={"error": {"code": code, "message": message, "details": message}},
         headers={"x-ms-error-code": code},
     )
 
@@ -394,31 +438,44 @@ def _retry_headers(admission: Any) -> dict[str, str]:
     return {"Retry-After": str(retry_after), "retry-after-ms": str(retry_after * 1000), **admission.headers()}
 
 
+def _embeddings_limit_headers(admission: Any) -> dict[str, str]:
+    return {
+        "Retry-After": str(admission.retry_after_seconds),
+        "x-ratelimit-reset-tokens": str(admission.retry_after_seconds),
+        **{k: v for k, v in admission.headers().items() if k == "x-ratelimit-limit-tokens"},
+    }
+
+
 def embeddings_rate_limit(admission: Any, model: str) -> JSONResponse:
     """What v1 embeddings returned on 15 December 2026, which also named the region and tier."""
-    retry_after = admission.retry_after_seconds
+    message = (
+        f"Your requests to {model} for {model} have exceeded the call rate limit. This request was for "
+        "Creates an embedding vector representing the input text. under OpenAI Language Model Instance "
+        f"API. Please retry after {admission.retry_after_seconds} seconds."
+    )
     return Unnumbered(
         status_code=429,
-        content={
-            "error": {
-                "code": "RateLimitReached",
-                "message": (
-                    f"Your requests to {model} for {model} have exceeded the call rate limit. This request was for "
-                    "Creates an embedding vector representing the input text. under OpenAI Language Model Instance "
-                    f"API. Please retry after {retry_after} seconds."
-                ),
-            }
-        },
-        headers={
-            "Retry-After": str(retry_after),
-            "x-ratelimit-reset-tokens": str(retry_after),
-            **{k: v for k, v in admission.headers().items() if k == "x-ratelimit-limit-tokens"},
-        },
+        content={"error": {"code": "RateLimitReached", "message": message}},
+        headers=_embeddings_limit_headers(admission),
+    )
+
+
+def model_inference_embeddings_rate_limit(admission: Any) -> JSONResponse:
+    """What ``/models`` embeddings returned on 17 December 2026, which also named the tier."""
+    message = (
+        "Requests to the Creates an embedding vector representing the input text. Operation under Azure AI Model "
+        f"Inference API version {MODEL_INFERENCE_API_VERSION} have exceeded call rate limit. "
+        f"Please retry after {admission.retry_after_seconds} seconds."
+    )
+    return Unnumbered(
+        status_code=429,
+        content={"error": {"code": "429", "message": message}},
+        headers=_embeddings_limit_headers(admission),
     )
 
 
 def chat_rate_limit(admission: Any, model: str) -> JSONResponse:
-    """What v1 chat completions returned on 11 December 2026. It sent no x-ms-error-code."""
+    """What chat completions returned on every endpoint, and Responses on the account. It sent no x-ms-error-code."""
     return JSONResponse(
         status_code=429,
         content={
@@ -434,7 +491,7 @@ def chat_rate_limit(admission: Any, model: str) -> JSONResponse:
 
 
 def responses_rate_limit(admission: Any) -> JSONResponse:
-    """What Responses returned on 11 December 2026, recorded through a project. It sent no x-ms-error-code."""
+    """What a project's Responses returned on 11 December 2026. It sent no x-ms-error-code."""
     return JSONResponse(
         status_code=429,
         content={
@@ -449,21 +506,4 @@ def responses_rate_limit(admission: Any) -> JSONResponse:
             }
         },
         headers=_retry_headers(admission),
-    )
-
-
-def deployment_rate_limit(admission: Any) -> JSONResponse:
-    """The simulator's own, for the routes that had no recording when it was written."""
-    return JSONResponse(
-        status_code=429,
-        content={
-            "error": {
-                "code": "429",
-                "message": (
-                    f"Requests to this deployment have exceeded the {_limit_kind(admission)} rate limit of its "
-                    f"configured quota. Please retry after {admission.retry_after_seconds} seconds."
-                ),
-            }
-        },
-        headers={"x-ms-error-code": "429", **_retry_headers(admission)},
     )

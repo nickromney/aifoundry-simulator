@@ -444,14 +444,16 @@ def test_a_spent_limit_is_refused_in_the_live_shape(make_client, name):
     config["deployments"][0] |= {"requests_per_minute": 1, "tokens_per_minute": 10_000}
     client = make_client(config)
     body = {"model": "gpt-demo", "input": "Return pong."}
+    # Recorded through a project. The account answers as chat does: tests/test_live_refusals.py.
+    path = "/api/projects/demo/openai/v1/responses"
     if name == "tokens":
         # The recorded prompt, which the fixture holds only by its length: more than the limit, refused unrun.
         assert LIVE[name]["request"]["input"] == "<74400 characters>"
         body["input"] = "x" * 74_400
     else:
         client.app.state.foundry.rate_limits.clock = lambda: 1000.0
-        assert client.post("/openai/v1/responses", headers=API_HEADERS, json=body).status_code == 200
-    refused = client.post("/openai/v1/responses", headers=API_HEADERS, json=body)
+        assert client.post(path, headers=API_HEADERS, json=body).status_code == 200
+    refused = client.post(path, headers=API_HEADERS, json=body)
     live = LIVE[name]
     if name == "tokens":
         assert refused.headers["x-ratelimit-remaining-tokens"] == live["headers"]["x-ratelimit-remaining-tokens"] == "0"

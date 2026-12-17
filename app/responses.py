@@ -58,7 +58,7 @@ Entry = tuple[dict[str, Any], dict[str, Any] | None]
 def _input_entry(raw_item: Any, field: str) -> Entry:  # noqa: C901 - one branch per item type
     """One Responses input item as (the item as stored and listed, the chat message it stands for)."""
     if not isinstance(raw_item, dict):
-        raise refusals.own_words(f"'{field}' must be an input item object.", param=field)
+        raise refusals.not_an_item(field, raw_item)
     kind = raw_item.get("type", "message")
     if kind == "function_call":
         call_id, name, arguments = raw_item.get("call_id"), raw_item.get("name"), raw_item.get("arguments")
@@ -185,6 +185,17 @@ INCLUDED_NOTHING = (
 )
 # These would add a field to a text answer, which the simulator has no value for.
 NOT_SIMULATED_INCLUDES = ("message.output_text.logprobs", "reasoning.encrypted_content")
+# Every one, in the order live lists them.
+INCLUDES = (
+    "file_search_call.results",
+    "web_search_call.results",
+    "web_search_call.action.sources",
+    "message.input_image.image_url",
+    "computer_call_output.output.image_url",
+    "code_interpreter_call.outputs",
+    "reasoning.encrypted_content",
+    "message.output_text.logprobs",
+)
 NO_INPUT = "One of \"input\" or \"previous_response_id\" or 'prompt' or 'conversation' must be provided."
 # An id the service could have made. A project endpoint tells a malformed one from an unknown one.
 _SERVICE_ID = r"_[0-9A-Za-z]{16,}"
@@ -200,7 +211,7 @@ def _check_input(body: dict[str, Any]) -> None:
         )
     raw = body["input"]
     if not isinstance(raw, str | list):
-        raise refusals.wrong_input_type(wire.json_kind(raw))
+        raise refusals.wrong_input_type(raw)
     if not raw and body.get("previous_response_id") is None and body.get("conversation") is None:
         raise refusals.azure_words(NO_INPUT, code="missing_required_parameter")
 
@@ -247,8 +258,9 @@ def _check_include(raw: Any) -> None:
                 code="parameter_not_supported",
             )
         if value not in INCLUDED_NOTHING:
-            known = ", ".join(sorted((*INCLUDED_NOTHING, *NOT_SIMULATED_INCLUDES)))
-            raise refusals.invalid(f"'{field}' must be one of {known}.", field)
+            if not isinstance(value, str):
+                raise refusals.invalid("'include' must be an array of strings.", field)
+            raise refusals.invalid_value(value, INCLUDES, field)
 
 
 def _check_text(text: Any) -> None:
@@ -257,12 +269,7 @@ def _check_text(text: Any) -> None:
         raise refusals.invalid("'text' must be an object.", "text")
     for field in text:
         if field not in ("format", "verbosity"):
-            # Worded as live words an unknown field of the body itself; one in ``text`` was not recorded.
-            raise refusals.azure_words(
-                f"Unknown parameter: 'text.{field}'.",
-                param=f"text.{field}",
-                code="unknown_parameter",
-            )
+            raise refusals.unknown_field(f"text.{field}", text[field])
     # The verbosity every reply reports is taken, so a client can send it back.
     if text.get("verbosity") not in (None, engine.TEXT_VERBOSITY):
         raise refusals.unsupported("text.verbosity", text["verbosity"])
@@ -301,9 +308,9 @@ def _validate_responses_body(  # noqa: C901 - one check per field
         if field in NOT_SIMULATED_FIELDS:
             raise refusals.unsupported(field, body[field])
         if field not in supported:
-            raise refusals.azure_words(f"Unknown parameter: '{field}'.", param=field, code="unknown_parameter")
+            raise refusals.unknown_field(field, body[field])
     if "instructions" in body and not isinstance(body["instructions"], str):
-        raise refusals.invalid("'instructions' must be a string.", "instructions")
+        raise refusals.wrong_type("instructions", body["instructions"], "string")
     max_output_tokens = wire.positive_integer(body.get("max_output_tokens"), "max_output_tokens")
     if max_output_tokens is not None and max_output_tokens < MIN_OUTPUT_TOKENS:
         raise refusals.azure_words(
@@ -311,17 +318,16 @@ def _validate_responses_body(  # noqa: C901 - one check per field
             f"but got {max_output_tokens} instead.",
             param="max_output_tokens",
             code="integer_below_min_value",
-            account_only=True,
         )
     for field in ("temperature", "top_p"):
         low, high = (0.0, 2.0) if field == "temperature" else (0.0, 1.0)
         wire.validate_range(body.get(field), field, low, high)
     for field in ("stream", "store"):
         if field in body and not isinstance(body[field], bool):
-            raise refusals.invalid(f"'{field}' must be a boolean.", field)
+            raise refusals.wrong_type(field, body[field], "boolean")
     for field in LABEL_FIELDS:
         if not isinstance(body.get(field), str | None):
-            raise refusals.invalid(f"'{field}' must be a string.", field)
+            raise refusals.wrong_type(field, body[field], "string")
     _check_include(body.get("include"))
     metadata = body.get("metadata", {})
     if not wire.is_metadata(metadata):
@@ -341,13 +347,16 @@ def _validate_responses_body(  # noqa: C901 - one check per field
             held = {**described, **sent, "schema": text_format["schema"]}
             body = {**body, "text": {**text, "format": held}}
     # Nothing here has a context window to run out of, so "auto" never drops a turn.
-    if body.get("truncation") not in (None, "auto", "disabled"):
-        raise refusals.invalid("'truncation' must be 'auto' or 'disabled'.", "truncation")
+    truncation = body.get("truncation")
+    if truncation not in (None, "auto", "disabled"):
+        if not isinstance(truncation, str):
+            raise refusals.invalid("'truncation' must be 'auto' or 'disabled'.", "truncation")
+        raise refusals.invalid_value(truncation, ("auto", "disabled"), "truncation")
     declared, tool_choice = wire.parse_tools(body, nested=False)
     if declared:
         reported, declared = _held_tools(body["tools"], declared, project=project)
         body = {**body, "tools": reported}
-    service_tier = wire.parse_service_tier(body)
+    service_tier = wire.parse_service_tier(body, chat=False)
     reasoning = body.get("reasoning")
     if reasoning is None:
         reasoning = {}
@@ -366,9 +375,7 @@ def _validate_responses_body(  # noqa: C901 - one check per field
     effort = reasoning.get("effort")
     if project and effort is not None and effort not in PROJECT_EFFORTS:
         # ``max`` among them, which the account endpoint takes.
-        raise refusals.project_invalid_payload(
-            "Required discriminator 'effort' is missing or not a string", "reasoning.effort"
-        )
+        raise refusals.unknown_project_effort()
     reasoning_effort = wire.parse_reasoning_effort(effort, "reasoning.effort", chat=False)
     previous = body.get("previous_response_id")
     if previous is not None and (not isinstance(previous, str) or not previous):
@@ -506,15 +513,14 @@ def _stream(payload: dict[str, Any]) -> StreamingResponse:
     return StreamingResponse(wire.replay(engine.response_sse_chunks(payload)), media_type="text/event-stream")
 
 
-def _check_reasoning_items(state: AppState, entries: list[Entry]) -> None:
-    """Refuse a reasoning item the simulator did not make.
+def _check_reasoning_items(state: AppState, entries: list[Entry], *, store: bool) -> None:
+    """Refuse a reasoning item that is in no stored response, as live refused an id it never made.
 
-    Adapted: what live answers was not recorded, so this is not worded or
-    coded as live's. Taking any id would let a client that replays the
-    reasoning of unstored answers pass here. An item with
-    ``encrypted_content`` carries its own reasoning, which cannot be checked.
+    Live took one from an unstored answer, recorded once, where this refuses
+    it. An item with ``encrypted_content`` carries its own reasoning, which
+    cannot be checked.
     """
-    for index, (item, _) in enumerate(entries):
+    for item, _ in entries:
         sealed = item.get("encrypted_content")
         if (
             item["type"] != "reasoning"
@@ -522,11 +528,11 @@ def _check_reasoning_items(state: AppState, entries: list[Entry]) -> None:
             or state.responses.has_output(item["id"])
         ):
             continue
-        raise refusals.own_words(
-            f"The simulator has no reasoning item '{item['id']}': it is in no stored response, and it has no "
-            "'encrypted_content'. Azure's own answer to this is not recorded.",
-            param=f"input[{index}].id",
+        unstored = (
+            " Items are not persisted when `store` is set to false. Try again with `store` set to true, or remove "
+            "this item from your input."
         )
+        raise refusals.azure_words(f"Item with id '{item['id']}' not found.{'' if store else unstored}", param="input")
 
 
 async def run_responses(state: AppState, deployment: Deployment, request: Request, endpoint: Endpoint) -> Answer:
@@ -534,7 +540,7 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     project = endpoint is Endpoint.PROJECT
     model_rules.check_responses(deployment, body)
     validated = _validate_responses_body(body, model_rules.reasoning_model(deployment), project=project)
-    _check_reasoning_items(state, validated.entries)
+    _check_reasoning_items(state, validated.entries, store=body.get("store", True))
     stream = body.get("stream", False)
 
     # What came before this request: a stored response's turns, or a conversation's.

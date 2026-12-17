@@ -1,7 +1,8 @@
 """Responses fields that change nothing in a text simulation, and the refusals of those that would.
 
-No recorded request sent any of them, so what live does with each value is
-not known. Their names and values are the API's, as the openai client has them.
+Their names and values are the API's, as the openai client has them. What live
+does with each is in tests/fixtures/live_refusals.json, and
+tests/test_live_refusals.py says where the simulator still differs.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from typing import Any, get_args
 import pytest
 from openai.types.responses import ResponseIncludable
 
-from app.responses import INCLUDED_NOTHING, LABEL_FIELDS, NOT_SIMULATED_FIELDS, NOT_SIMULATED_INCLUDES
+from app.responses import INCLUDED_NOTHING, INCLUDES, LABEL_FIELDS, NOT_SIMULATED_FIELDS, NOT_SIMULATED_INCLUDES
 from tests.conftest import API_HEADERS, REPO_ROOT, sse_data_events
 
 VARIES = {"id", "created_at", "completed_at", "output"}
@@ -42,20 +43,21 @@ def test_a_label_is_taken_and_reported_and_changes_nothing_else(client, field):
     assert streamed[0]["response"][field] == streamed[-1]["response"][field] == "tenant-7"
     # Every reply reports null when none was sent, so a client can send that back.
     assert respond(client, **{field: None}).json()[field] is None
-    assert refusal(respond(client, **{field: 7})) == (field, None)
+    assert refusal(respond(client, **{field: 7})) == (field, "invalid_type")
 
 
 @pytest.mark.contract("V1-RESPONSES-NO-EFFECT-FIELDS")
 def test_truncation_is_taken_and_reported(client):
     for sent, reported in (("auto", "auto"), ("disabled", "disabled"), (None, "disabled")):
         assert respond(client, truncation=sent).json()["truncation"] == reported
-    for wrong in ("middle", 1, ["auto"]):
+    assert refusal(respond(client, truncation="middle")) == ("truncation", "invalid_value")
+    for wrong in (1, ["auto"]):
         assert refusal(respond(client, truncation=wrong)) == ("truncation", None)
 
 
 @pytest.mark.contract("V1-RESPONSES-NO-EFFECT-FIELDS")
 def test_include_is_taken_for_what_a_text_answer_never_has(client):
-    assert {*INCLUDED_NOTHING, *NOT_SIMULATED_INCLUDES} == set(get_args(ResponseIncludable))
+    assert {*INCLUDED_NOTHING, *NOT_SIMULATED_INCLUDES} == set(INCLUDES) == set(get_args(ResponseIncludable))
     plain = respond(client).json()
     for sent in (None, [], list(INCLUDED_NOTHING)):
         answered = respond(client, include=sent).json()
@@ -66,7 +68,8 @@ def test_include_is_taken_for_what_a_text_answer_never_has(client):
         assert f"'{value}'" in refused.json()["error"]["message"]
     for wrong in ("reasoning.encrypted_content", {}, 1):
         assert refusal(respond(client, include=wrong)) == ("include", None)
-    for wrong in ("nothing", 1, None, []):
+    assert refusal(respond(client, include=["nothing"])) == ("include[0]", "invalid_value")
+    for wrong in (1, None, []):
         assert refusal(respond(client, include=[wrong])) == ("include[0]", None)
 
 

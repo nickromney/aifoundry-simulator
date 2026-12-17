@@ -102,7 +102,7 @@ def test_chat_on_embeddings_deployment_rejected(client):
         json=chat_body("hello"),
     )
     assert response.status_code == 400
-    assert response.json()["error"]["code"] == "OperationNotSupported"
+    assert response.json() == {"error": {"message": "The requested operation is unsupported."}}
 
 
 @pytest.mark.contract("AOAI-CHAT")
@@ -263,7 +263,7 @@ def test_v1_model_required(client):
         json={"messages": [{"role": "user", "content": "hello"}]},
     )
     assert response.status_code == 400
-    assert response.json()["error"]["param"] == "model"
+    assert response.json()["error"]["message"] == "Missed model deployment"
 
 
 @pytest.mark.contract("V1-MODELS")
@@ -414,8 +414,10 @@ def test_model_inference_extra_parameters_are_not_silent(client):
         },
     )
     assert response.status_code == 422
-    assert response.json()["code"] == "parameter_not_supported"
-    assert response.json()["detail"] == {"loc": ["body", "response_format"], "input": "json_object"}
+    # The service takes it, so the refusal says it is the simulator's.
+    (detail,) = response.json()["error"]["details"]
+    assert (detail["loc"], detail["input"]) == (["body", "response_format"], {"type": "json_object"})
+    assert "not supported by the simulator" in detail["msg"]
     body_header = client.post(
         "/models/chat/completions?api-version=2024-05-01-preview",
         headers=API_HEADERS,
@@ -436,7 +438,7 @@ def test_model_inference_extra_parameters_are_not_silent(client):
         },
     )
     assert openai_only.status_code == 422
-    assert openai_only.json()["detail"]["loc"] == ["body", "user"]
+    assert openai_only.json()["error"]["details"][0]["loc"] == ["body", "user"]
     dropped = client.post(
         "/models/chat/completions?api-version=2024-05-01-preview",
         headers={**API_HEADERS, "extra-parameters": "drop"},

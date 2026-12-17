@@ -25,15 +25,15 @@ Labels follow the sibling APIM simulator's discipline, enforced by
   under a project only, `/openai/v1/conversations`
 - Azure AI Model Inference routes: `POST /models/chat/completions`,
   `/models/embeddings` with `2024-05-01-preview` or no version, as live, and
-  `extra-parameters` request-header handling (`error`/`drop`; unsupported
-  pass-through is reported rather than silently ignored). Azure treats this
+  `extra-parameters` request-header handling (`error`, `drop` and
+  `pass-through`, which refuses an unknown field as `error` does). Azure treats this
   surface as legacy: the `azure-ai-inference` SDK is retired and its
   [migration guide](https://learn.microsoft.com/en-us/azure/foundry/how-to/model-inference-to-openai-migration)
   sends callers to `/openai/v1`. The REST routes are kept here for gateways
   and clients that still call them
 - Auth via `api-key` header or `Authorization: Bearer`, Azure-shaped 401/404
-  error envelopes, `DeploymentNotFound` (on deployment paths and, in the live
-  v1 body, for an unknown `model`), `model_not_found` (`/openai/v1/models/{id}`),
+  error envelopes, `DeploymentNotFound` (in the live
+  v1 body, for an unknown deployment or `model`), `model_not_found` (`/openai/v1/models/{id}`),
   and 404 `Resource not found` for an unknown path, a wrong method, or an
   `api-version` that is not served: absent (except on `/models`), older than the
   first one, or dated in the future
@@ -210,7 +210,7 @@ observation, with no new HTTP surface or hosted-agent capability.
   ([MODEL-SERVING.md](MODEL-SERVING.md#reasoning))
 - A reasoning item sent back to Responses is taken when a stored response has
   it, or when it carries `encrypted_content`, which is not read. Any other is a
-  400 in the simulator's own words: what live answers was not recorded
+  400, worded as live refused an id it never made
 - The Responses fields `user`, `safety_identifier`, `prompt_cache_key`,
   `truncation` and the `include` values for hosted tools and images are checked,
   reported back where a reply has the field, and change nothing. The fields and

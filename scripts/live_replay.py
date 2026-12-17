@@ -34,6 +34,7 @@ FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 SURFACES: dict[str, Any] = json.loads((FIXTURES / "live_surfaces.json").read_text())
 ROUTES: dict[str, Any] = json.loads((FIXTURES / "live_routes.json").read_text())
 LAST: dict[str, Any] = json.loads((FIXTURES / "live_last.json").read_text())
+REFUSALS: dict[str, Any] = json.loads((FIXTURES / "live_refusals.json").read_text())
 SCHEMA: dict[str, Any] = json.loads((FIXTURES / "live_schema.json").read_text())
 
 KEY = "replay-key"
@@ -57,6 +58,42 @@ SEPARATE = {
 }
 # Live found a date in the word "Now" of the second document. The simulator detects no dates, so
 # tests/test_live_surface_replies.py compares the first document of each.
+SEPARATE |= {
+    "s1-burst": "a spent limit; tests/test_live_refusals.py asks with one",
+    "s2-chat-deployment": "the same",
+    "s2-chat-models": "the same",
+    "s2-chat-project": "the same",
+    "s2-responses-account": "the same",
+    "t3-tokens-models": "the same",
+}
+# Refused by one side and not by the other. tests/test_live_refusals.py holds that each of them still is.
+STILL_DIFFERENT = {
+    **dict.fromkeys(
+        ("e-unknown-field-account", "e-unknown-field-deployment", "e-unknown-field-models"),
+        "live embeddings took a field they do not know",
+    ),
+    **dict.fromkeys(("e-extra-error-models", "e-extra-pass-through-models"), "the same, whatever the header said"),
+    **dict.fromkeys(
+        ("e-dimensions-1-account", "e-dimensions-1-deployment", "e-dimensions-1-models"),
+        "live embeddings took fewer than 8 dimensions",
+    ),
+    "e-missing-model-models": "the simulator picks the only embeddings deployment there is",
+    "e-chat-model-models": "live answered 200 with no body, which is taken for a fault of its own",
+    "p-extra-drop-models": "live refused the field that the header said to drop",
+    "p-stream-text-models": "live took text for a boolean",
+    **dict.fromkeys(
+        ("f-label-600-user", "f-label-600-safety_identifier", "f-label-600-prompt_cache_key"),
+        "live limits their length",
+    ),
+    **dict.fromkeys(
+        ("f-include-message.output_text.logprobs", "f-include-reasoning.encrypted_content", "f-reasoning-made"),
+        "the simulator has no value to include",
+    ),
+    "f-text-verbosity": "the simulator has one verbosity",
+    "g-reasoning-without-encrypted": "live took a reasoning item from an unstored answer",
+}
+# Rate headers live sent on a refusal the simulator makes before it asks the limit.
+UNMETERED = {"e-chat-model-account", "e-chat-model-deployment"}
 SEPARATE |= {
     name: "a date, which the simulator does not detect"
     for name, seen in LAST.items()
@@ -93,6 +130,8 @@ def config() -> dict[str, Any]:
                 "kind": "embeddings",
                 "tokens_per_minute": 10_000_000,
             },
+            # The only model recorded that does not reason.
+            {"name": "tmp-mistral", "model": "Mistral-Large-3", **chat},
         ],
     }
 
@@ -102,8 +141,15 @@ def send(client: Any, name: str, seen: dict[str, Any], path: str | None = None) 
     base = {"root": "", "project": f"{PROJECT}/openai/v1", "account": "/openai/v1"}[place]
     token = next((token for prefix, token in TOKENS.items() if name.startswith(prefix)), None)
     headers = {"authorization": f"Bearer {token}"} if token else {"api-key": KEY}
+    if "sent_header" in seen:
+        sent, _, value = seen["sent_header"].partition(": ")
+        headers[sent] = value
     method = seen.get("method", "POST")
-    body = {} if method == "GET" else {"json": seen["request"]}
+    body: dict[str, Any] = {} if method == "GET" else {"json": seen["request"]}
+    if seen.get("raw"):
+        # Not JSON, so it is sent as the text it is.
+        body = {"content": seen["request"]}
+        headers["content-type"] = "application/json"
     return client.request(method, f"{base}{path or seen['path']}", headers=headers, **body)
 
 
@@ -148,6 +194,19 @@ def _decided(body: dict[str, Any], *, project: bool) -> Any:
     return {"fields": sorted(body)} if "categoriesAnalysis" in body else {"object": body.get("object")}
 
 
+# What each side's own JSON parser found wrong, up to where it found it.
+PARSER_WORDS = re.compile(r"(body as json with error: |Invalid payload: |^)[^:]*?(\. Path)(: \$ | 'model'| '')")
+
+
+def _service_said(refused: Any) -> Any:
+    """A refusal without the JSON parser's wording, or the entry the simulator adds to a prompt's verdict."""
+    if isinstance(refused, dict):
+        return {key: _service_said(value) for key, value in refused.items() if key != "indirect_attack"}
+    if isinstance(refused, list):
+        return [_service_said(item) for item in refused]
+    return PARSER_WORDS.sub(r"\1...\2", refused) if isinstance(refused, str) else refused
+
+
 def sometimes(headers: Any) -> set[str]:
     """The names in ``headers`` of those live sent on some replies only."""
     return {name for name in map(str.lower, headers) if name in SOMETIMES or name.startswith("x-ratelimit-")}
@@ -164,6 +223,8 @@ def difference(client: Any, name: str, seen: dict[str, Any], ids: dict[str, str]
         if _media(response.headers, header) != _media(seen["headers"], header):
             return f"{header} {response.headers.get(header)!r}, live {seen['headers'].get(header)!r}"
     missing = seen["headers"].keys() - HEADERS_NOT_SIMULATED.keys() - {name.lower() for name in response.headers}
+    if name in UNMETERED:
+        missing = {header for header in missing if not header.startswith("x-ratelimit-")}
     extra = sorted(sometimes(response.headers) - seen["headers"].keys())
     if missing or extra:
         return f"headers live sent and this did not: {sorted(missing)}; the reverse: {extra}"
@@ -176,8 +237,8 @@ def difference(client: Any, name: str, seen: dict[str, Any], ids: dict[str, str]
         project = seen.get("endpoint") == "project" or name.startswith("2-project-")
         ours, live = _decided(ours, project=project), _decided(live, project=project)
     else:
-        ours = clean(ours)
-        live = clean(live)
+        ours = _service_said(clean(ours))
+        live = _service_said(clean(live))
     return None if ours == live else f"{json.dumps(ours, sort_keys=True)}\n    live {json.dumps(live, sort_keys=True)}"
 
 
@@ -188,7 +249,9 @@ def _media(headers: Any, name: str) -> str | None:
 
 def recorded() -> dict[str, dict[str, Any]]:
     """Every recorded request both runs send."""
-    return {**SCHEMA, **{name: seen for name, seen in {**SURFACES, **ROUTES, **LAST}.items() if name not in SEPARATE}}
+    rest = {**SURFACES, **ROUTES, **LAST, **REFUSALS}
+    left_out = SEPARATE.keys() | STILL_DIFFERENT.keys()
+    return {**SCHEMA, **{name: seen for name, seen in rest.items() if name not in left_out}}
 
 
 def main() -> int:

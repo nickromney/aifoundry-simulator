@@ -44,6 +44,44 @@ _MODEL_INFERENCE_CHAT_FIELDS = {
 _MODEL_INFERENCE_EMBEDDING_FIELDS = {"dimensions", "encoding_format", "input", "input_type", "model"}
 
 
+# Chat fields the service takes and the simulator does nothing with. It says so, where live would not have refused.
+_CHAT_NOT_SIMULATED = {
+    "audio",
+    "data_sources",
+    "function_call",
+    "functions",
+    "logit_bias",
+    "logprobs",
+    "max_completion_tokens",
+    "metadata",
+    "modalities",
+    "n",
+    "parallel_tool_calls",
+    "prediction",
+    "prompt_cache_key",
+    "prompt_cache_retention",
+    "reasoning_effort",
+    "response_format",
+    "safety_identifier",
+    "service_tier",
+    "store",
+    "stream_options",
+    "tool_choice",
+    "tools",
+    "top_logprobs",
+    "user",
+    "user_security_context",
+    "verbosity",
+    "web_search_options",
+}
+
+
+def _field_refused(field: str, value: Any, *, other_publisher: bool = False) -> Refusal:
+    if field in _CHAT_NOT_SIMULATED:
+        return refusals.unsupported(field, value)
+    return refusals.unknown_field(field, value, other_publisher=other_publisher)
+
+
 def _prepare_model_inference_body(body: dict[str, Any], supported: set[str], extra_parameters: str) -> dict[str, Any]:
     """Apply the documented ``extra-parameters`` policy before validation."""
     if extra_parameters not in _MODEL_INFERENCE_EXTRA_PARAMETERS:
@@ -54,9 +92,11 @@ def _prepare_model_inference_body(body: dict[str, Any], supported: set[str], ext
     if extra_parameters == "drop":
         return {key: value for key, value in body.items() if key not in unsupported}
     if unsupported:
-        if extra_parameters == "pass-through":
-            raise refusals.unsupported("extra-parameters", extra_parameters)
-        raise refusals.unsupported(unsupported[0], body[unsupported[0]])
+        # ``pass-through`` sends it to the model, which refused it just the same.
+        field = unsupported[0]
+        if supported is _MODEL_INFERENCE_EMBEDDING_FIELDS:
+            raise refusals.unsupported(field, body[field])
+        raise _field_refused(field, body[field])
     return {key: value for key, value in body.items() if key != "extra-parameters"}
 
 
@@ -96,7 +136,10 @@ def _valid_tool_calls(calls: Any) -> bool:
 
 def _validate_messages(messages: Any, *, model_inference: bool) -> list[dict[str, Any]]:
     if not isinstance(messages, list) or not messages:
-        raise refusals.invalid("'messages' is required and must be a non-empty array.", "messages")
+        problem = "'messages' is required and must be a non-empty array."
+        if isinstance(messages, list) or messages is None:
+            raise refusals.invalid(problem, "messages")
+        raise refusals.messages_not_a_list(messages, problem)
     validated: list[dict[str, Any]] = []
     for index, message in enumerate(messages):
         field = f"messages.{index}"
@@ -104,7 +147,7 @@ def _validate_messages(messages: Any, *, model_inference: bool) -> list[dict[str
             raise refusals.invalid(f"{field} must be an object.", field)
         role = message.get("role")
         if not isinstance(role, str) or role not in _MESSAGE_ROLES:
-            raise refusals.invalid(f"{field}.role must be one of {sorted(_MESSAGE_ROLES)}.", f"{field}.role")
+            raise refusals.unknown_role(f"{field}.role", role, f"{field}.role must be one of {sorted(_MESSAGE_ROLES)}.")
         if model_inference and role == "tool":
             raise refusals.unsupported("messages.role", role)
         if model_inference and "tool_calls" in message:
@@ -132,7 +175,7 @@ def _validate_messages(messages: Any, *, model_inference: bool) -> list[dict[str
 
 
 def _validate_chat_body(
-    body: dict[str, Any], *, model_inference: bool, extra_parameters: str = "error"
+    body: dict[str, Any], *, model_inference: bool, extra_parameters: str = "error", other_publisher: bool = False
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     supported = (
         _MODEL_INFERENCE_CHAT_FIELDS
@@ -163,10 +206,8 @@ def _validate_chat_body(
     if model_inference:
         body = _prepare_model_inference_body(body, supported, extra_parameters)
     for field in body:
-        # Everything not listed is refused by name: audio, logprobs, modalities,
-        # prediction and the legacy functions/function_call among them.
         if field not in supported:
-            raise refusals.unsupported(field, body[field])
+            raise _field_refused(field, body[field], other_publisher=other_publisher)
     messages = _validate_messages(body.get("messages"), model_inference=model_inference)
     max_tokens = body.get("max_tokens")
     max_completion_tokens = body.get("max_completion_tokens")
@@ -179,11 +220,11 @@ def _validate_chat_body(
     if isinstance(n, bool) or not isinstance(n, int) or n != 1:
         raise refusals.unsupported("n", n)
     for field in ("temperature", "top_p"):
-        # Azure OpenAI takes a temperature up to 2; the Model Inference API stops at 1.
-        high = 2.0 if field == "temperature" and not model_inference else 1.0
-        wire.validate_range(body.get(field), field, 0.0, high)
+        # Azure OpenAI takes a temperature up to 2. The Model Inference API and other publishers' models stop at 1.
+        high = 2.0 if field == "temperature" and not (model_inference or other_publisher) else 1.0
+        wire.validate_range(body.get(field), field, 0.0, high, other_publisher=other_publisher)
     for field in ("presence_penalty", "frequency_penalty"):
-        wire.validate_range(body.get(field), field, -2.0, 2.0)
+        wire.validate_range(body.get(field), field, -2.0, 2.0, other_publisher=other_publisher)
     if "seed" in body and (isinstance(body["seed"], bool) or not isinstance(body["seed"], int)):
         raise refusals.invalid("'seed' must be an integer.", "seed")
     if "user" in body and not isinstance(body["user"], str):
@@ -306,6 +347,7 @@ async def run_chat_completion(
     body, messages = _validate_chat_body(
         body,
         model_inference=model_inference,
+        other_publisher=model_rules.other_publisher(deployment),
         extra_parameters=request.headers.get("extra-parameters", "error"),
     )
     stream = body.get("stream", False)
@@ -318,7 +360,7 @@ async def run_chat_completion(
     if not model_inference:
         model_rules.check_chat(deployment, body, tools=bool(declared))
     response_format = wire.parse_format(body.get("response_format"), "response_format", nested=True)
-    service_tier = wire.parse_service_tier(body)
+    service_tier = wire.parse_service_tier(body, chat=True)
     reasoning_effort = wire.parse_reasoning_effort(body.get("reasoning_effort"), "reasoning_effort", chat=True)
     tool_call = tools.decide_tool_call(declared, mode, forced, messages, triggers=state.config.simulation_triggers)
     if not model_inference:
@@ -429,7 +471,10 @@ def _validate_embeddings_body(
         raise refusals.unsupported("input_type", input_type)
     encoding_format = body.get("encoding_format", "float")
     if encoding_format not in ("float", "base64"):
-        raise refusals.unsupported("encoding_format", encoding_format)
+        raise refusals.azure_words(
+            f"Invalid value for 'encoding_format' = {encoding_format}. Supported values: ['float', 'base64'].",
+            metered=True,
+        )
     dimensions = deployment.dimensions
     if "dimensions" in body:
         requested = body["dimensions"]
