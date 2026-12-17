@@ -10,6 +10,7 @@ server, HTTP parsing and the config file on disk (``make replay``).
 A refusal has to be the live one, field for field. An answer is a model's, so
 it is compared where the service decides: the status, how the tools and the
 format are reported, which items a page holds and where PII was found.
+Every header name a recording holds has to be on the simulator's answer too.
 """
 
 from __future__ import annotations
@@ -36,6 +37,10 @@ SCHEMA: dict[str, Any] = json.loads((FIXTURES / "live_schema.json").read_text())
 
 KEY = "replay-key"
 PROJECT = "/api/projects/demo"
+# The recorded headers the simulator never sends, and why.
+HEADERS_NOT_SIMULATED = {"openai-processing-ms": "the live service's own timing"}
+# Sent on some routes and not others, so an answer without one live had, or with one it had not, is a difference.
+REQUEST_IDS = ("apim-request-id", "x-ms-client-request-id")
 # Each needs a state of its own, and has its own test in tests/test_live_surface_replies.py.
 SEPARATE = {
     "5e-too-many": "a deployment that has used its tokens",
@@ -58,8 +63,11 @@ TOKENS = {"7-token-opaque": "not-a-token", "7-token-jwt": "eyJhbGciOiJSUzI1NiJ9.
 
 
 def config() -> dict[str, Any]:
-    """Deployments named and modelled as the live ones were, with Entra on so a JWT is read as one."""
-    chat = {"kind": "chat", "latency_ms": 0}
+    """Deployments named and modelled as the live ones were, with Entra on so a JWT is read as one.
+
+    Each is limited, as every live deployment is, so its answers have the rate headers; a whole run stays far under.
+    """
+    chat = {"kind": "chat", "latency_ms": 0, "tokens_per_minute": 10_000_000, "requests_per_minute": 60_000}
     return {
         "name": "live-replay",
         "auth": {
@@ -80,6 +88,7 @@ def config() -> dict[str, Any]:
                 "model": "text-embedding-3-small",
                 "model_version": "1",
                 "kind": "embeddings",
+                "tokens_per_minute": 10_000_000,
             },
         ],
     }
@@ -146,6 +155,10 @@ def difference(client: Any, name: str, seen: dict[str, Any], ids: dict[str, str]
             continue  # Live's own omission, on one 404.
         if _media(response.headers, header) != _media(seen["headers"], header):
             return f"{header} {response.headers.get(header)!r}, live {seen['headers'].get(header)!r}"
+    missing = seen["headers"].keys() - HEADERS_NOT_SIMULATED.keys() - {name.lower() for name in response.headers}
+    extra = [name for name in REQUEST_IDS if name in response.headers and name not in seen["headers"]]
+    if missing or extra:
+        return f"headers live sent and this did not: {sorted(missing)}; the reverse: {extra}"
     if "body" not in seen:
         return None
     if seen["body"] is None:

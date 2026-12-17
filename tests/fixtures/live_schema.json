@@ -43,7 +43,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -196,7 +198,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -353,7 +357,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_1",
@@ -580,7 +586,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_2",
@@ -810,7 +818,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -966,7 +976,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -1126,7 +1138,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_3",
@@ -1359,7 +1373,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_4",
@@ -1589,7 +1605,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -1742,7 +1760,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -1899,7 +1919,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_5",
@@ -2124,7 +2146,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_6",
@@ -2351,7 +2375,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -2504,7 +2530,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -2661,7 +2689,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_7",
@@ -2886,7 +2916,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_8",
@@ -3102,7 +3134,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -3149,7 +3183,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -3190,7 +3226,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -3232,7 +3270,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -3275,7 +3315,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -3321,7 +3363,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -3361,7 +3405,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -3402,7 +3448,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -3455,7 +3503,8 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "1253"
+   "openai-processing-ms": "1253",
+   "apim-request-id": "request-id"
   },
   "body": {
    "metadata": {},
@@ -3674,7 +3723,8 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "1214"
+   "openai-processing-ms": "1214",
+   "apim-request-id": "request-id"
   },
   "body": {
    "metadata": {},
@@ -3893,7 +3943,8 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "1149"
+   "openai-processing-ms": "1149",
+   "apim-request-id": "request-id"
   },
   "body": {
    "metadata": {},
@@ -4118,7 +4169,8 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "1179"
+   "openai-processing-ms": "1179",
+   "apim-request-id": "request-id"
   },
   "body": {
    "metadata": {},
@@ -4337,7 +4389,8 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "849"
+   "openai-processing-ms": "849",
+   "apim-request-id": "request-id"
   },
   "body": {
    "metadata": {},
@@ -4555,7 +4608,8 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "1191"
+   "openai-processing-ms": "1191",
+   "apim-request-id": "request-id"
   },
   "body": {
    "metadata": {},
@@ -4769,7 +4823,8 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "800"
+   "openai-processing-ms": "800",
+   "apim-request-id": "request-id"
   },
   "body": {
    "metadata": {},
@@ -4975,7 +5030,8 @@
   "path": "/responses",
   "headers": {
    "content-type": "application/json",
-   "openai-processing-ms": "127"
+   "openai-processing-ms": "127",
+   "apim-request-id": "request-id"
   },
   "body": {
    "error": {
@@ -5029,7 +5085,8 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "844"
+   "openai-processing-ms": "844",
+   "apim-request-id": "request-id"
   },
   "body": {
    "metadata": {},
@@ -5247,7 +5304,8 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "1082"
+   "openai-processing-ms": "1082",
+   "apim-request-id": "request-id"
   },
   "body": {
    "metadata": {},
@@ -5471,7 +5529,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -5535,7 +5595,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -5593,7 +5655,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -5652,7 +5716,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -5691,7 +5757,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -5733,7 +5801,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -5769,7 +5839,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -5806,7 +5878,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -5852,7 +5926,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -5900,7 +5976,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -5947,7 +6025,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -5992,7 +6072,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -6044,7 +6126,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_18",
@@ -6259,7 +6343,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -6311,7 +6397,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_19",
@@ -6532,7 +6620,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -6578,7 +6668,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -6633,7 +6725,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_20",
@@ -6860,7 +6954,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_21",
@@ -7075,7 +7171,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -7127,7 +7225,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_22",
@@ -7345,7 +7445,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -7397,7 +7499,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_23",
@@ -7612,7 +7716,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -7664,7 +7770,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_24",
@@ -7883,7 +7991,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -7932,7 +8042,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -7988,7 +8100,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_25",
@@ -8209,7 +8323,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -8255,7 +8371,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -8298,7 +8416,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -8344,7 +8464,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -8476,7 +8598,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -8563,7 +8687,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_26",
@@ -8871,7 +8997,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_27",
@@ -9188,7 +9316,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_28",
@@ -9517,7 +9647,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_29",
@@ -9851,7 +9983,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_30",
@@ -10525,7 +10659,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_31",
@@ -11559,7 +11695,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_32",
@@ -12203,7 +12341,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -12364,7 +12504,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_33",
@@ -12592,7 +12734,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -12745,7 +12889,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_34",
@@ -12959,7 +13105,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -13001,7 +13149,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -13055,7 +13205,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -13209,7 +13361,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_35",
@@ -13438,7 +13592,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -13596,7 +13752,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_36",
@@ -13815,7 +13973,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -13858,7 +14018,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -13922,7 +14084,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -13975,7 +14139,9 @@
   "status": 400,
   "path": "/responses",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -14040,7 +14206,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -14203,7 +14371,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -14370,7 +14540,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_37",
@@ -14617,7 +14789,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_38",
@@ -14864,7 +15038,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -15027,7 +15203,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -15194,7 +15372,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_39",
@@ -15439,7 +15619,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_40",
@@ -15685,7 +15867,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "events": [
    {
@@ -16569,7 +16753,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "events": [
    {
@@ -17265,7 +17451,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "events": [
    {
@@ -18014,7 +18202,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "events": [
    {
@@ -18677,7 +18867,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -18809,7 +19001,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_43",

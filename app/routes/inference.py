@@ -48,10 +48,26 @@ def _state(request: Request) -> AppState:
     return request.app.state.foundry
 
 
+# request.state attribute set once the caller's credential has been read, whether or not it was then refused.
+_CALLER_READ = "foundry_caller_read"
+
+
 async def _auth_or_error(request: Request) -> JSONResponse | None:
     state = _state(request)
     failure = await authorize(request, state.config, state.jwks, "inference")
+    setattr(request.state, _CALLER_READ, failure is None or failure.kind != "key")
     return None if failure is None else errors.auth_failure(failure)
+
+
+def _name_client_request(request: Request, response: Response) -> Response:
+    """``response`` with the ``x-ms-client-request-id`` a model route's reply carried on 11 and 15 December 2026.
+
+    A caller with no credential, or one that is neither a key nor a token,
+    got none. A token that was refused got it.
+    """
+    if getattr(request.state, _CALLER_READ):
+        response.headers[wire.CLIENT_REQUEST_ID] = request.headers.get(wire.CLIENT_REQUEST_ID) or wire.NOT_SET
+    return response
 
 
 # Live refused 2022-12-01 for chat and took 2023-05-15; Microsoft's first version with chat is between them.
@@ -208,40 +224,43 @@ def _model_not_found(model: str) -> JSONResponse:
 # --- Azure OpenAI deployment-scoped surface -------------------------------
 
 
+async def _azure_dispatch(request: Request, kind: str, earliest: str, runner: Any) -> Response:
+    if (refused := await _auth_or_error(request)) is not None:
+        return _name_client_request(request, refused)
+    if (unserved := _api_version_or_error(request, earliest)) is not None:
+        # A version it does not serve is a path the account does not have, so no model route names the request.
+        return unserved
+    deployment = _resolve(request, request.path_params["deployment_name"], kind)
+    if isinstance(deployment, JSONResponse):
+        return _name_client_request(request, deployment)
+    return _name_client_request(request, await _run(request, deployment, runner))
+
+
 @azure_router.post("/openai/deployments/{deployment_name}/chat/completions")
 async def azure_chat_completions(request: Request) -> Response:
-    deployment_name = request.path_params["deployment_name"]
-    for gate in (await _auth_or_error(request), _api_version_or_error(request, EARLIEST_CHAT)):
-        if gate is not None:
-            return gate
-    deployment = _resolve(request, deployment_name, "chat")
-    if isinstance(deployment, JSONResponse):
-        return deployment
-    return await _run(request, deployment, pipeline.run_chat_completion)
+    return await _azure_dispatch(request, "chat", EARLIEST_CHAT, pipeline.run_chat_completion)
 
 
 @azure_router.post("/openai/deployments/{deployment_name}/embeddings")
 async def azure_embeddings(request: Request) -> Response:
-    deployment_name = request.path_params["deployment_name"]
-    for gate in (await _auth_or_error(request), _api_version_or_error(request, EARLIEST_EMBEDDINGS)):
-        if gate is not None:
-            return gate
-    deployment = _resolve(request, deployment_name, "embeddings")
-    if isinstance(deployment, JSONResponse):
-        return deployment
-    return await _run(request, deployment, pipeline.run_embeddings)
+    return await _azure_dispatch(request, "embeddings", EARLIEST_EMBEDDINGS, pipeline.run_embeddings)
 
 
 # --- Foundry v1 surface ---------------------------------------------------
 
 
-async def _v1_dispatch(
-    request: Request,
-    kind: str,
-    runner: Any,
-    *,
-    model_inference: bool = False,
-) -> Response:
+async def _v1_dispatch(request: Request, kind: str, runner: Any, *, model_inference: bool = False) -> Response:
+    response = await _v1_answer(request, kind, runner, model_inference=model_inference)
+    if runner is responses.run_responses and errors.from_project(request):
+        # A project's Responses replies never had it, though its chat replies did.
+        return response
+    if model_inference and kind == "embeddings" and response.status_code != 404:
+        # Nor did /models embeddings, but for a model with no deployment.
+        return response
+    return _name_client_request(request, response)
+
+
+async def _v1_answer(request: Request, kind: str, runner: Any, *, model_inference: bool) -> Response:
     if (gate := await (_auth_or_error(request) if model_inference else _v1_gates(request))) is not None:
         return gate
     model = await _model_from_body(

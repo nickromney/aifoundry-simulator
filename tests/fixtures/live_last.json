@@ -4,7 +4,8 @@
     "status": 404,
     "path": "/conversations",
     "headers": {
-      "content-type": "application/json"
+      "content-type": "application/json",
+      "apim-request-id": "request-id"
     },
     "body": {
       "error": {
@@ -40,7 +41,8 @@
     "path": "/language/:analyze-text?api-version=2022-05-01",
     "endpoint": "root",
     "headers": {
-      "content-type": "application/json; charset=utf-8"
+      "content-type": "application/json; charset=utf-8",
+      "apim-request-id": "request-id"
     },
     "body": {
       "kind": "PiiEntityRecognitionResults",
@@ -139,7 +141,8 @@
     "path": "/language/:analyze-text?api-version=2022-05-01",
     "endpoint": "root",
     "headers": {
-      "content-type": "application/json; charset=utf-8"
+      "content-type": "application/json; charset=utf-8",
+      "apim-request-id": "request-id"
     },
     "body": {
       "kind": "PiiEntityRecognitionResults",
@@ -234,7 +237,8 @@
     "path": "/language/:analyze-text?api-version=2022-05-01",
     "endpoint": "root",
     "headers": {
-      "content-type": "application/json; charset=utf-8"
+      "content-type": "application/json; charset=utf-8",
+      "apim-request-id": "request-id"
     },
     "body": {
       "error": {
@@ -274,7 +278,8 @@
     "path": "/language/:analyze-text?api-version=2023-04-01",
     "endpoint": "root",
     "headers": {
-      "content-type": "application/json; charset=utf-8"
+      "content-type": "application/json; charset=utf-8",
+      "apim-request-id": "request-id"
     },
     "body": {
       "kind": "PiiEntityRecognitionResults",
@@ -373,7 +378,8 @@
     "path": "/language/:analyze-text?api-version=2023-04-01",
     "endpoint": "root",
     "headers": {
-      "content-type": "application/json; charset=utf-8"
+      "content-type": "application/json; charset=utf-8",
+      "apim-request-id": "request-id"
     },
     "body": {
       "kind": "PiiEntityRecognitionResults",
@@ -468,7 +474,8 @@
     "path": "/language/:analyze-text?api-version=2023-04-01",
     "endpoint": "root",
     "headers": {
-      "content-type": "application/json; charset=utf-8"
+      "content-type": "application/json; charset=utf-8",
+      "apim-request-id": "request-id"
     },
     "body": {
       "error": {
@@ -512,7 +519,8 @@
     "path": "/language/:analyze-text?api-version=2026-05-01",
     "endpoint": "root",
     "headers": {
-      "content-type": "application/json; charset=utf-8"
+      "content-type": "application/json; charset=utf-8",
+      "apim-request-id": "request-id"
     },
     "body": {
       "kind": "PiiEntityRecognitionResults",
@@ -655,7 +663,9 @@
       "content-type": "application/json",
       "retry-after": "60",
       "x-ratelimit-reset-tokens": "60",
-      "x-ratelimit-limit-tokens": "1000"
+      "x-ratelimit-limit-tokens": "1000",
+      "x-ms-client-request-id": "Not-Set",
+      "apim-request-id": "request-id"
     },
     "body": {
       "error": {

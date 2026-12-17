@@ -125,12 +125,18 @@ class StoredResponse:
     context: Context
 
 
+def _output_ids(payload: dict[str, Any]) -> set[str]:
+    return {item["id"] for item in payload.get("output", ())}
+
+
 class ResponseStore:
     """Thread-safe process-local response records."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._responses: dict[str, StoredResponse] = {}
+        # The id of every output item of a stored response, so looking one up does not walk them all.
+        self._outputs: set[str] = set()
 
     def put(
         self,
@@ -145,6 +151,7 @@ class ResponseStore:
                 input_items=[dict(item) for item in input_items],
                 context=context,
             )
+            self._outputs |= _output_ids(payload)
 
     def get(self, response_id: str) -> StoredResponse | None:
         with self._lock:
@@ -161,6 +168,11 @@ class ResponseStore:
         with self._lock:
             return response_id in self._responses
 
+    def has_output(self, item_id: str) -> bool:
+        """Whether a stored response's output has an item with this id."""
+        with self._lock:
+            return item_id in self._outputs
+
     def input_items(self, response_id: str, *, limit: int, order: str, after: str | None = None) -> Page | None:
         """A page of the response's input items, or None when there is no such response or ``after`` item."""
         with self._lock:
@@ -169,7 +181,11 @@ class ResponseStore:
 
     def delete(self, response_id: str) -> bool:
         with self._lock:
-            return self._responses.pop(response_id, None) is not None
+            record = self._responses.pop(response_id, None)
+            if record is None:
+                return False
+            self._outputs -= _output_ids(record.payload)
+            return True
 
     def count(self) -> int:
         with self._lock:

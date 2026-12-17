@@ -48,7 +48,7 @@ settings.load_profile(os.getenv("HYPOTHESIS_PROFILE", "gate"))
 
 
 def base_config() -> dict[str, Any]:
-    """Mirror of examples/foundry.json with zero latency for fast tests."""
+    """Mirror of examples/foundry.json with zero latency for fast tests, and no rate limits: a test sets its own."""
     return {
         "name": "test-foundry",
         "auth": {

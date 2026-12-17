@@ -22,7 +22,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -151,7 +153,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -259,7 +263,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "events": [
    {
@@ -393,7 +399,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -448,7 +456,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -511,7 +521,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -641,7 +653,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -761,7 +775,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -787,7 +803,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -825,7 +843,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "6",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "events": [
    {
@@ -1241,7 +1261,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -1296,7 +1318,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "44",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "choices": [
@@ -1446,7 +1470,9 @@
   "status": 400,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -1505,7 +1531,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "42",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "events": [
    {
@@ -1831,7 +1859,10 @@
   },
   "status": 404,
   "path": "/chat/completions",
-  "headers": {},
+  "headers": {
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
+  },
   "body": {
    "error": {
     "type": "invalid_request_error",
@@ -1849,9 +1880,11 @@
   "path": "/embeddings",
   "headers": {
    "content-type": "application/json",
+   "apim-request-id": "request-id",
    "x-ratelimit-remaining-tokens": "999",
    "x-ratelimit-limit-tokens": "1000",
-   "x-ms-served-model": "text-embedding-3-small-1"
+   "x-ms-served-model": "text-embedding-3-small-1",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "object": "list",
@@ -3420,9 +3453,11 @@
   "path": "/embeddings",
   "headers": {
    "content-type": "application/json",
+   "apim-request-id": "request-id",
    "x-ratelimit-remaining-tokens": "997",
    "x-ratelimit-limit-tokens": "1000",
-   "x-ms-served-model": "text-embedding-3-small-1"
+   "x-ms-served-model": "text-embedding-3-small-1",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "object": "list",
@@ -3458,9 +3493,11 @@
   "path": "/embeddings",
   "headers": {
    "content-type": "application/json",
+   "apim-request-id": "request-id",
    "x-ratelimit-remaining-tokens": "995",
    "x-ratelimit-limit-tokens": "1000",
-   "x-ms-served-model": "text-embedding-3-small-1"
+   "x-ms-served-model": "text-embedding-3-small-1",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "object": "list",
@@ -3509,7 +3546,9 @@
   "status": 404,
   "path": "/embeddings",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "x-ms-client-request-id": "Not-Set",
+   "apim-request-id": "request-id"
   },
   "body": {
    "error": {
@@ -3532,7 +3571,8 @@
   "status": 401,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id"
   },
   "body": {
    "error": {
@@ -3555,7 +3595,9 @@
   "status": 401,
   "path": "/chat/completions",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -3572,7 +3614,9 @@
   "status": 401,
   "path": "/embeddings",
   "headers": {
-   "content-type": "application/json"
+   "content-type": "application/json",
+   "x-ms-client-request-id": "Not-Set",
+   "apim-request-id": "request-id"
   },
   "body": {
    "error": {
@@ -3603,7 +3647,8 @@
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
-   "openai-processing-ms": "1119"
+   "openai-processing-ms": "1119",
+   "apim-request-id": "request-id"
   },
   "body": {
    "metadata": {},
@@ -3792,7 +3837,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_id",
@@ -3983,7 +4030,9 @@
    "x-ratelimit-remaining-tokens": "9985",
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
-   "x-ratelimit-renewalperiod-tokens": "60"
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {
@@ -4052,7 +4101,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "id": "resp_id",
@@ -4241,7 +4292,9 @@
    "x-ratelimit-reset-tokens": "0",
    "x-ratelimit-limit-tokens": "10000",
    "x-ratelimit-renewalperiod-tokens": "60",
-   "x-ms-served-model": "gpt-6.1-terra-2026-10-26"
+   "x-ms-served-model": "gpt-6.1-terra-2026-10-26",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "events": [
    {
@@ -4774,7 +4827,10 @@
   },
   "status": 404,
   "path": "/responses",
-  "headers": {},
+  "headers": {
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
+  },
   "body": {
    "error": {
     "type": "invalid_request_error",
@@ -4807,7 +4863,9 @@
    "x-ratelimit-renewalperiod-requests": "60",
    "x-ratelimit-renewalperiod-tokens": "60",
    "x-ratelimit-reset-requests": "65",
-   "x-ratelimit-reset-tokens": "0"
+   "x-ratelimit-reset-tokens": "0",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set"
   },
   "body": {
    "error": {

@@ -102,6 +102,14 @@ async def arrival_tokens(request: Request, state: AppState) -> int:
     return characters // 4 + (_chat_overhead(body) if "messages" in body else 0)
 
 
+# Every recorded reply had an ``apim-request-id`` of its own, whatever its status and route (app/main.py sends it).
+SERVICE_REQUEST_ID = "apim-request-id"
+# A model route's answer to a caller it recognised had this too. Every recorded one said NOT_SET, because no
+# recorded request sent the header; repeating a value that is sent is the simulator's reading of that word.
+CLIENT_REQUEST_ID = "x-ms-client-request-id"
+NOT_SET = "Not-Set"
+
+
 def base_headers() -> dict[str, str]:
     return {"x-request-id": uuid.uuid4().hex, "x-ms-region": REGION_HEADER_VALUE}
 

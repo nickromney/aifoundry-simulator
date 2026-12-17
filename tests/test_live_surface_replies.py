@@ -18,6 +18,7 @@ from app.response_store import EMPTY
 from scripts import live_replay
 from scripts.live_replay import LAST, ROUTES, SURFACES
 from tests.conftest import sse_data_events
+from tests.test_live_replies import assert_same_header_names
 
 RECORDED = live_replay.recorded()
 
@@ -115,8 +116,7 @@ def test_a_spent_embeddings_limit_is_refused_in_the_live_shape(tmp_path):
         " in region have exceeded the call rate limit for your current AIServices S0 pricing tier",
         " have exceeded the call rate limit",
     )
-    headers = {name for name in refused.headers if name.startswith(("x-ratelimit", "retry", "x-ms-error"))}
-    assert headers == live["headers"].keys() - {"content-type"}
+    assert_same_header_names(live["headers"], refused.headers)
     assert refused.headers["x-ratelimit-limit-tokens"] == live["headers"]["x-ratelimit-limit-tokens"]
 
 
