@@ -36,11 +36,10 @@ def row(page, cell):
     return page.locator("tr").filter(has=page.get_by_role("cell", name=cell, exact=True))
 
 
-def confirm(page, scope, label, confirmation):
+def confirm(scope, label, confirmation):
     """Both clicks of a destructive button."""
     button(scope, label).click()
     button(scope, confirmation).click()
-    page.wait_for_load_state("networkidle")
 
 
 # ===== Auto-refresh =====
@@ -95,7 +94,7 @@ def test_a_refresh_waits_for_a_delete_that_is_half_confirmed(open_console, simul
     button(card(page, "words"), "Delete blocklist").click()
     page.clock.run_for(4000)
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # a refresh that lands while it is armed
-    page.wait_for_load_state("networkidle")
+    console.settle()
     button(card(page, "words"), "Confirm delete").click()
     card(page, "words").wait_for(state="detached")
     assert "words" not in simulator.manage("GET", "/status")["blocklists"]
@@ -109,7 +108,7 @@ def test_a_button_belongs_to_the_row_that_took_anothers_place(open_console, simu
     page = console.open("/faults", "main table")
     simulator.manage("PUT", "/faults", {"rules": [{"name": "third", "latency_ms": 1}, second]})
     console.auto_refresh()
-    confirm(page, row(page, "third"), "Remove", "Confirm")
+    confirm(row(page, "third"), "Remove", "Confirm")
     row(page, "third").wait_for(state="detached")
     assert [rule["name"] for rule in simulator.manage("GET", "/faults")["rules"]] == ["second"]
 
@@ -123,7 +122,7 @@ def test_a_button_belongs_to_its_row_when_the_rows_move_up(open_console, simulat
     simulator.manage("DELETE", "/blocklists/words/items/one")  # every later row moves up
     console.auto_refresh()
     assert card(page, "words").locator("tbody tr").count() == 3
-    confirm(page, row(page, "three").first, "Delete", "Confirm")
+    confirm(row(page, "three").first, "Delete", "Confirm")
     row(page, "three").first.wait_for(state="detached")
     assert sorted(simulator.blocklist_items("words")) == ["four", "two"]
 
@@ -250,6 +249,29 @@ def test_the_content_filter_form(open_console, simulator):
     }
 
 
+def test_a_refresh_that_lands_while_a_filter_loads_does_not_lose_the_edit(open_console, simulator):
+    simulator.manage("PUT", "/content-filters/mine", {})
+    console = open_console()
+    page = console.open("/guardrails", "main table")
+    held = []
+    page.route("**/foundry/management/content-filters/mine", lambda route: held.append(route))
+
+    def wait_for_held(count):
+        while len(held) < count:
+            page.wait_for_timeout(5)
+
+    page.clock.run_for(5000)  # the refresh asks for the filter first
+    wait_for_held(1)
+    button(card(page, "mine"), "Edit").click()
+    wait_for_held(2)
+    simulator.manage("PUT", "/content-filters/mine", {"output_filter": False})  # so the refresh redraws the card
+    with page.expect_response("**/content-filters/mine"):
+        held[0].continue_()
+    page.wait_for_timeout(50)
+    held[1].continue_()
+    card(page, "mine").get_by_label("Prompt shield").wait_for()
+
+
 def test_adding_and_removing_a_fault_rule(open_console, simulator):
     simulator.manage("PUT", "/faults", {"seed": 3, "rules": [{"name": "slow", "latency_ms": 5}]})
     page = open_console().open("/faults", "main table")
@@ -258,7 +280,7 @@ def test_adding_and_removing_a_fault_rule(open_console, simulator):
     form.get_by_label("Times").fill("2")
     button(form, "Add rule").click()
     row(page, "busy").wait_for()
-    confirm(page, row(page, "slow"), "Remove", "Confirm")
+    confirm(row(page, "slow"), "Remove", "Confirm")
     row(page, "slow").wait_for(state="detached")
     rules = simulator.manage("GET", "/faults")
     assert rules["seed"] == 3

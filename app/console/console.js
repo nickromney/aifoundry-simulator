@@ -1242,6 +1242,7 @@ function pageGuardrails(root, page) {
     const editWith = (label, build, focus) => {
       const button = h('button', { type: 'button' }, label);
       button.addEventListener('click', async () => {
+        editors.add(body); // a refresh that lands while the policy loads must not replace this card
         try {
           const [latest, status] = await Promise.all([mgmt(`/content-filters/${enc(policy.name)}`), mgmt('/status')]);
           policy = latest;
@@ -1256,7 +1257,7 @@ function pageGuardrails(root, page) {
           editors.add(editor);
           body.replaceChildren(editor);
           editor.querySelector(focus).focus();
-        } catch (error) { toast(error.message, 'bad'); }
+        } catch (error) { toast(error.message, 'bad'); } finally { editors.delete(body); }
       });
       return button;
     };
