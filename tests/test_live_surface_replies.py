@@ -36,7 +36,7 @@ def paging_ids(client):
 
 
 def test_the_recording_is_whole():
-    assert (len(SURFACES), len(ROUTES), len(LAST), len(REFUSALS), len(RECORDED)) == (108, 87, 9, 175, 404)
+    assert (len(SURFACES), len(ROUTES), len(LAST), len(REFUSALS), len(RECORDED)) == (108, 87, 9, 175, 458)
     left_out = live_replay.SEPARATE.keys() | live_replay.STILL_DIFFERENT.keys()
     assert left_out <= SURFACES.keys() | ROUTES.keys() | LAST.keys() | REFUSALS.keys()
     names = [*live_replay.SCHEMA, *SURFACES, *ROUTES, *LAST, *REFUSALS]

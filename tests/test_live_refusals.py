@@ -6,6 +6,7 @@ tests/test_live_surface_replies.py sends the rest of tests/fixtures/live_refusal
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -17,12 +18,7 @@ from scripts.live_replay import REFUSALS, STILL_DIFFERENT
 from tests.conftest import API_HEADERS, CHAT_PATH, EMBEDDINGS_PATH, base_config
 from tests.test_live_replies import assert_same_header_names
 
-# Recorded on 18 December 2026. The code and headers are live's; its message names the operation another way.
-NOT_YET = {"l-tokens-deployment": "live says 'Embeddings_Create under Azure OpenAI API version 2024-10-21'"}
-SPENT = [
-    pytest.param(name, marks=pytest.mark.xfail(reason=NOT_YET[name], strict=True)) if name in NOT_YET else name
-    for name in sorted(name for name, seen in REFUSALS.items() if seen["status"] == 429)
-]
+SPENT = sorted(name for name, seen in REFUSALS.items() if seen["status"] == 429)
 V1 = "/openai/v1"
 PROJECT_V1 = "/api/projects/demo/openai/v1"
 
@@ -38,7 +34,7 @@ def replay_client(tmp_path, **limits):
 
 def without_place(message: str) -> str:
     """Live's message without the region and pricing tier, which the simulator does not have."""
-    message = message.replace(" in region", "").replace(" of your current AIServices S0 pricing tier", "")
+    message = re.sub(r" in region| (of|for) your current AIServices S0 pricing tier", "", message)
     return message.partition(" Please contact Azure support")[0]
 
 
