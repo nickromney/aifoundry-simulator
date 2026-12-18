@@ -232,3 +232,24 @@ corrected.**
 | --- | --- | --- |
 | `max_output_tokens` below 16 | The account's error with a `request_id` | No `request_id` |
 | A `strict` that is not a boolean, on a tool or a format | 400 `invalid_payload` | The account's `invalid_type` |
+
+## 12. What the corrections of 17 December left as a guess
+
+**To record.** `scripts/live_refusal_probes.py` writes these as the groups
+`openai`, `other`, `loose` and `kept`. The first two each need a temporary
+deployment, and each sends one jailbreak prompt.
+
+| Question | Group | Simulator now |
+| --- | --- | --- |
+| `/models` chat on an Azure OpenAI model that does not reason: whose errors does it answer with | `openai` | The 422 recorded for `Mistral-Large-3` |
+| The same on a second publisher's model, and that model's errors on the account | `other` | As `Mistral-Large-3` |
+| On those models: `stream` as `"true"` or 1, empty `messages`, an unknown `service_tier`, `logprobs`, no `model`, a body that is not JSON, and a blocked prompt | `openai`, `other` | The 422 with the simulator's own `msg`, but for the last three, which are the account's |
+| A reasoning item of an unstored answer, sent back without `encrypted_content`: unstored, stored, and through a project | `kept` | 400 `Item with id '...' not found.` Live took one on 17 December |
+| A body that is JSON but not an object, on chat, Responses and embeddings | `loose` | 400 in the simulator's words; 404 on embeddings |
+| Chat on the account with an unknown `service_tier`, text for `stream`, `messages` as text or empty, an unknown role, and `temperature: 9` | `loose` | 400 in the simulator's words, `code` null |
+| Embeddings with a number as `input`, and `dimensions` of 0 or of text | `loose` | 400 in the simulator's words |
+| More than a minute's tokens at once on deployment-route embeddings | `loose` | 429 `RateLimitReached`, as the account |
+
+Not possible on a resource with two chat deployments: whether `/models` chat
+with no `model` is refused when only one deployment could answer. The simulator
+refuses it, as live refused embeddings.

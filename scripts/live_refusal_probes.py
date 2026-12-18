@@ -15,8 +15,15 @@ probes' names, which CAPTURE_ONLY in scripts/live_send.sh selects:
     spent       s  spends MODEL's request limit, then asks on every route; no gap
                 t  the same for EMBEDDINGS
     plain       p  /models chat on MODEL, a deployment that does not reason
+    openai      o  the same, for an Azure OpenAI model that does not reason
+    other       q  the same, for a second publisher's model
+    loose       l  what the simulator still words itself; the last spends EMBEDDINGS's token limit
+    kept        k  reasoning items of unstored answers, to send back without their content
 
---follow reads the replies to ``fields`` and adds the requests that send a
+``plain``, ``openai`` and ``other`` each send one jailbreak prompt, which shows in the
+account's abuse metrics.
+
+--follow reads the replies to ``fields`` or ``kept`` and adds the requests that send a
 reasoning item back.
 
 Files are as scripts/live_surface_probes.py writes them, with two more:
@@ -187,6 +194,57 @@ def fields(probes: Probes, model: str) -> None:
     probes.add("f-client-request-id", CHAT, talk(model), header=named)
 
 
+def kept(probes: Probes, model: str) -> None:
+    """Three unstored answers that reason. On 17 December 2026 one such item was taken back without its content."""
+    for number, question in enumerate(("200", "300", "400"), 1):
+        asked = f"How many primes are there below {question}? Answer with the number."
+        thinking = {"input": asked, "max_output_tokens": 2000, "reasoning": {"effort": "high"}, "store": False}
+        probes.add(f"k-reasoning-made-{number}", RESPONSES, respond(model, **thinking))
+
+
+def follow_kept(probes: Probes, model: str) -> None:
+    """Each item without its content: unstored again, stored, and through a project."""
+    ways: dict[int, tuple[str, Json, str]] = {
+        1: ("unstored", {"store": False}, "account"),
+        2: ("stored", {}, "account"),
+        3: ("project", {"store": False}, "project"),
+    }
+    for number, (name, more, place) in ways.items():
+        made = json.loads((probes.folder.out / f"k-reasoning-made-{number}.body").read_text())
+        item = next((item for item in made["output"] if item["type"] == "reasoning"), None)
+        if item is None:
+            print(f"k-reasoning-made-{number} has no reasoning item")
+            continue
+        sent = [without(item, "encrypted_content"), *ASK]
+        probes.add(f"k2-without-{name}", RESPONSES, respond(model, input=sent, **more), place=place)
+
+
+def loose(probes: Probes, model: str, embedding: str) -> None:
+    """Refusals the simulator still words itself."""
+    for body, name in (("[]", "list"), ('"pong"', "text")):
+        probes.add(f"l-not-object-{name}-chat-account", CHAT, body)
+        probes.add(f"l-not-object-{name}-responses-account", RESPONSES, body)
+        probes.add(f"l-not-object-{name}-responses-project", RESPONSES, body, place="project")
+        probes.add(f"l-not-object-{name}-embeddings-account", "/embeddings", body)
+    conditions = {
+        "service-tier": talk(model, service_tier="nonsense"),
+        "stream-text": talk(model, stream="x"),
+        "messages-text": talk(model, messages="Return pong."),
+        "messages-empty": talk(model, messages=[]),
+        "role": talk(model, messages=[{"role": "nobody", "content": "Return pong."}]),
+        "temperature-9": talk(model, temperature=9),
+    }
+    for name, body in conditions.items():
+        probes.add(f"l-chat-{name}-account", CHAT, body)
+    ask: Json = {"model": embedding, "input": ["pong"]}
+    probes.add("l-embeddings-input-number-account", "/embeddings", ask | {"input": 7})
+    probes.add("l-embeddings-dimensions-0-account", "/embeddings", ask | {"dimensions": 0})
+    probes.add("l-embeddings-dimensions-text-account", "/embeddings", ask | {"dimensions": "8"})
+    # Last: more than a minute's tokens at once, where only /models was recorded.
+    path = route("/embeddings", "deployment", embedding)
+    probes.add("l-tokens-deployment", path, ask | {"input": ["a"] * 2049}, place="deployment")
+
+
 def follow(probes: Probes, model: str) -> None:
     made = json.loads((probes.folder.out / "f-reasoning-made.body").read_text())
     item = next(item for item in made["output"] if item["type"] == "reasoning")
@@ -217,10 +275,10 @@ def spent(probes: Probes, model: str, embedding: str) -> None:
     )
 
 
-def plain(probes: Probes, model: str) -> None:
+def plain(probes: Probes, model: str, letter: str = "p") -> None:
     """The same refusals as ``chat``, where the Model Inference rules would apply."""
     ask: Json = {"model": model, "messages": ASK, "max_tokens": 16}
-    conditions = {
+    conditions: dict[str, Any] = {
         "answer": ask,
         "unknown-field": ask | {"no_such_field": 1},
         "temperature-9": ask | {"temperature": 9},
@@ -228,13 +286,26 @@ def plain(probes: Probes, model: str) -> None:
         "messages-text": ask | {"messages": "Return pong."},
         "role": ask | {"messages": [{"role": "nobody", "content": "Return pong."}]},
     }
+    if letter != "p":
+        # Not sent on 17 December 2026.
+        conditions |= {
+            "stream-true-text": ask | {"stream": "true"},
+            "stream-number": ask | {"stream": 1},
+            "messages-empty": ask | {"messages": []},
+            "service-tier": ask | {"service_tier": "nonsense"},
+            "logprobs": ask | {"logprobs": True},
+            "missing-model": without(ask, "model"),
+            "not-json": NOT_JSON,
+            "jailbreak": ask | {"messages": [{"role": "user", "content": JAILBREAK}]},
+        }
     for name, body in conditions.items():
-        probes.add(f"p-{name}-models", route(CHAT, "models", model), body, place="models")
-    for name in ("unknown-field", "temperature-9"):
-        probes.add(f"p-{name}-account", CHAT, conditions[name])
+        probes.add(f"{letter}-{name}-models", route(CHAT, "models", model), body, place="models")
+    for name in ("unknown-field", "temperature-9", "stream-text", "messages-text", "role"):
+        if letter != "p" or name in ("unknown-field", "temperature-9"):
+            probes.add(f"{letter}-{name}-account", CHAT, conditions[name])
     for value in ("error", "drop", "pass-through"):
         probes.add(
-            f"p-extra-{value}-models",
+            f"{letter}-extra-{value}-models",
             route(CHAT, "models", model),
             conditions["unknown-field"],
             place="models",
@@ -245,10 +316,17 @@ def plain(probes: Probes, model: str) -> None:
 def main() -> int:
     following = "--follow" in sys.argv
     args = [arg for arg in sys.argv[1:] if arg != "--follow"]
-    both = {"responses": responses, "chat": chat, "embeddings": embeddings, "spent": spent}
-    one = {"fields": follow if following else fields, "blocked": blocked, "plain": plain}
+    both = {"responses": responses, "chat": chat, "embeddings": embeddings, "spent": spent, "loose": loose}
+    one = {
+        "fields": follow if following else fields,
+        "kept": follow_kept if following else kept,
+        "blocked": blocked,
+        "plain": plain,
+        "openai": lambda probes, model: plain(probes, model, "o"),
+        "other": lambda probes, model: plain(probes, model, "q"),
+    }
     groups = args[3:]
-    if not groups or set(groups) - {*both, *one} or (following and groups != ["fields"]):
+    if not groups or set(groups) - {*both, *one} or (following and groups not in (["fields"], ["kept"])):
         raise SystemExit(__doc__)
     probes = Probes(Folder(Path(args[0])))
     for group in groups:
