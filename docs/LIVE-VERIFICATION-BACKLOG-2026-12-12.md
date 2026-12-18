@@ -213,7 +213,7 @@ what [FIDELITY.md](FIDELITY.md) says still differs.
 | Question | Simulator now |
 | --- | --- |
 | A reasoning item with an unknown id, with `store` true and false | 400 `Item with id '...' not found.`, as live |
-| The reasoning item of an answer made with `store: false`, sent back with and without `encrypted_content` | Refused without, where live took it; taken with |
+| The reasoning item of an answer made with `store: false`, sent back with and without `encrypted_content` | Taken either way, as live, when the simulator made the item ([section 12](#12-what-the-corrections-of-17-december-left-as-a-guess)) |
 | `user`, `safety_identifier` and `prompt_cache_key`: are they reported back, and how long may they be | Reported back; 400 above 64, 128 and 64 characters, as live |
 | `truncation: "auto"`, and an unknown value | Taken and reported; 400 `invalid_value`, as live |
 | `include` with each value, and an unknown one | Taken, but for log probabilities; 400 `invalid_value`, as live |
