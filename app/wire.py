@@ -19,6 +19,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app import engine, errors, json_body, refusals, tools
+from app.refusals import Publisher
 from app.state import AppState
 from app.tools import FunctionTool
 
@@ -139,7 +140,7 @@ async def read_json_body(request: Request) -> dict[str, Any]:
     except Exception as problem:
         raise refusals.unreadable(problem) from None
     if not isinstance(body, dict):
-        raise refusals.not_an_object()
+        raise refusals.not_an_object(body)
     return body
 
 
@@ -262,7 +263,8 @@ def _check_schema(schema: dict[str, Any], *, strict: bool, subject: str, param: 
 LIVE_SERVICE_TIERS = ("auto", "default", "fast", "flex", "priority")
 
 
-def parse_service_tier(body: dict[str, Any], *, chat: bool) -> str | None:
+def parse_service_tier(body: dict[str, Any], *, chat: bool, openai: bool = True) -> str | None:
+    """The tier a request asks for. ``openai`` is unset for a chat model that is not Azure OpenAI's."""
     tier = body.get("service_tier")
     if tier is None:
         return None
@@ -271,6 +273,9 @@ def parse_service_tier(body: dict[str, Any], *, chat: bool) -> str | None:
             raise refusals.unsupported("service_tier", tier)
         if not chat:
             raise refusals.invalid_service_tier(tier, LIVE_SERVICE_TIERS)
+        if openai and isinstance(tier, str):
+            raise refusals.invalid_value(tier, LIVE_SERVICE_TIERS, "service_tier")
+        # Not recorded.
         raise refusals.invalid(f"'service_tier' must be one of {', '.join(tools.SERVICE_TIERS)}.", "service_tier")
     return tier
 
@@ -312,13 +317,15 @@ def non_negative_integer(value: Any, field: str) -> int | None:
     return value
 
 
-def validate_range(value: Any, field: str, low: float, high: float, *, other_publisher: bool = False) -> float | None:
+def validate_range(
+    value: Any, field: str, low: float, high: float, *, publisher: Publisher = Publisher.AZURE_OPENAI
+) -> float | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise refusals.invalid(f"'{field}' must be between {low} and {high}.", field)
     if not low <= value <= high:
-        raise refusals.out_of_range(field, value, low, high, other_publisher=other_publisher)
+        raise refusals.out_of_range(field, value, low, high, publisher=publisher)
     return float(value)
 
 

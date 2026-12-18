@@ -13,8 +13,10 @@ error with a request id for a value that is out of bounds.
 ``own_words``, ``invalid`` and ``unsupported`` are the simulator's, for what it
 does not do or what has not been recorded, and have no request id.
 
-Chat on Model Inference has a body of its own for a model that does not reason,
-recorded for one model, Mistral-Large-3.
+Chat is worded by the model's ``Publisher`` as well. Three were recorded, one
+model each, and no two refuse alike: an Azure OpenAI model in OpenAI's words on
+every endpoint, Mistral-Large-3 with a 422 on Model Inference, and
+Phi-4-mini-instruct with a 422 on the account too.
 """
 
 from __future__ import annotations
@@ -50,6 +52,15 @@ class Operation(Enum):
     CHAT = "chat.completions"
     EMBEDDINGS = "embeddings"
     RESPONSES = "responses"
+
+
+class Publisher(Enum):
+    """Whose model a chat deployment serves, for the publishers whose refusals were recorded."""
+
+    AZURE_OPENAI = "Azure OpenAI"
+    # Also what a publisher nobody recorded is taken for: it refuses more than Phi does.
+    MISTRAL = "Mistral"
+    PHI = "Phi"
 
 
 Shape = Callable[[Endpoint, Operation | None], Response]
@@ -137,15 +148,20 @@ def _location(param: str) -> list[str | int]:
     return ["body", *(int(part) if part.isdigit() else part for part in param.split("."))]
 
 
-def unknown_field(field: str, value: Any, *, other_publisher: bool = False) -> Refusal:
-    """A field the service does not know. ``other_publisher`` is set for a model that is not Azure OpenAI's."""
+def unknown_field(
+    field: str, value: Any, *, publisher: Publisher = Publisher.AZURE_OPENAI, reasons: bool = True
+) -> Refusal:
+    """A field the service does not know. ``reasons`` is unset for a chat model that does not reason."""
 
     def shape(endpoint: Endpoint, operation: Operation | None) -> Response:
         if _model_inference_chat(endpoint, operation):
             return errors.model_extra_input(field, value)
-        if other_publisher and operation is Operation.CHAT:
+        if operation is Operation.CHAT and publisher is not Publisher.AZURE_OPENAI:
             message = f"Unrecognized request argument supplied: {field}"
             return errors.model_argument_error("unrecognized_request_argument", message)
+        if operation is Operation.CHAT and not reasons:
+            # gpt-4o-mini's words, where a reasoning model sent the ones below.
+            return errors.openai_error(400, f"Unrecognized request argument supplied: {field}")
         message = f"Unknown parameter: '{field}'."
         if _project_responses(endpoint, operation):
             return errors.project_openai_error(400, message, param=field, code="unknown_parameter")
@@ -154,47 +170,109 @@ def unknown_field(field: str, value: Any, *, other_publisher: bool = False) -> R
     return Refusal(shape)
 
 
-def messages_not_a_list(messages: Any, message: str) -> Refusal:
+def _server_refuses(publisher: Publisher, endpoint: Endpoint, operation: Operation | None) -> bool:
+    """Whether the model's own server refuses a chat value, with a 422: Phi's on every endpoint, Mistral's on one."""
+    return operation is Operation.CHAT and (publisher is Publisher.PHI or endpoint is Endpoint.MODEL_INFERENCE)
+
+
+def _openai_chat(publisher: Publisher, operation: Operation | None) -> bool:
+    return operation is Operation.CHAT and publisher is Publisher.AZURE_OPENAI
+
+
+def messages_not_a_list(messages: Any, message: str, publisher: Publisher) -> Refusal:
     """Chat ``messages`` that are not a list; ``message`` is the simulator's, for where live's is not recorded."""
 
     def shape(endpoint: Endpoint, operation: Operation | None) -> Response:
-        if _model_inference_chat(endpoint, operation):
+        if _server_refuses(publisher, endpoint, operation):
             detail = {"type": "list_type", "loc": ["body", "messages"], "msg": "Input should be a valid list"}
             return errors.model_input_error([{**detail, "input": messages}])
+        if _openai_chat(publisher, operation):
+            return _invalid_type("messages", "an array of objects", messages)
         return errors.openai_error(400, message, param="messages")
 
     return Refusal(shape)
 
 
-def unknown_role(field: str, role: Any, message: str) -> Refusal:
-    """A message's ``role`` that is none of the known ones; ``message`` as in ``messages_not_a_list``."""
+def no_messages(message: str, publisher: Publisher) -> Refusal:
+    """Chat ``messages`` that are an empty list; ``message`` as in ``messages_not_a_list``."""
 
     def shape(endpoint: Endpoint, operation: Operation | None) -> Response:
-        if _model_inference_chat(endpoint, operation):
-            known = "'system', 'user', 'assistant' or 'tool'"
-            detail = {"type": "enum", "loc": _location(field), "msg": f"Input should be {known}", "input": role}
-            return errors.model_input_error([{**detail, "ctx": {"expected": known}}])
-        return errors.openai_error(400, message, param=field)
+        if _openai_chat(publisher, operation):
+            words = "Invalid 'messages': empty array. Expected an array with minimum length 1, but got an empty array instead."
+            return errors.openai_error(400, words, param="messages", code="empty_array")
+        if publisher is Publisher.PHI and operation is Operation.CHAT:
+            # Recorded on Model Inference only.
+            return errors.model_argument_error("invalid_request_error", "[] is too short - 'messages'")
+        return invalid(message, "messages").reply(endpoint, operation)
 
     return Refusal(shape)
 
 
-def out_of_range(field: str, value: float, low: float, high: float, *, other_publisher: bool = False) -> Refusal:
-    """A number outside ``low`` to ``high``. ``other_publisher`` is as in ``unknown_field``."""
+# The roles an Azure OpenAI model listed, in its order.
+OPENAI_ROLES = ("system", "assistant", "user", "function", "tool", "developer")
+
+
+def unknown_role(index: int, role: Any, message: str, publisher: Publisher) -> Refusal:
+    """The ``role`` of message ``index`` that is none of the known ones; ``message`` as in ``messages_not_a_list``."""
 
     def shape(endpoint: Endpoint, operation: Operation | None) -> Response:
-        if _model_inference_chat(endpoint, operation) or (other_publisher and operation is Operation.CHAT):
+        if _server_refuses(publisher, endpoint, operation):
+            known = "'system', 'user', 'assistant' or 'tool'"
+            detail = {"type": "enum", "loc": ["body", "messages", index, "role"], "msg": f"Input should be {known}"}
+            return errors.model_input_error([{**detail, "input": role, "ctx": {"expected": known}}])
+        if _openai_chat(publisher, operation) and isinstance(role, str):
+            return invalid_value(role, OPENAI_ROLES, f"messages[{index}].role").reply(endpoint, operation)
+        return errors.openai_error(400, message, param=f"messages.{index}.role")
+
+    return Refusal(shape)
+
+
+def not_a_boolean(param: str, value: Any, message: str, publisher: Publisher) -> Refusal:
+    """A chat flag that is not true or false; ``message`` as in ``messages_not_a_list``."""
+
+    def shape(endpoint: Endpoint, operation: Operation | None) -> Response:
+        if publisher is Publisher.PHI and operation is Operation.CHAT:
+            words = "Input should be a valid boolean, unable to interpret input"
+            detail = {"type": "bool_parsing", "loc": ["body", param], "msg": words, "input": value}
+            return errors.model_input_error([detail])
+        if _openai_chat(publisher, operation):
+            return _invalid_type(param, "a boolean", value)
+        return invalid(message, param).reply(endpoint, operation)
+
+    return Refusal(shape)
+
+
+def _plain(number: float) -> str:
+    """2.0 as chat wrote it in a sentence: 2."""
+    return f"{number:g}"
+
+
+def out_of_range(
+    field: str, value: float, low: float, high: float, *, publisher: Publisher = Publisher.AZURE_OPENAI
+) -> Refusal:
+    """A number outside ``low`` to ``high``; ``publisher`` matters to chat alone."""
+    above = value > high
+
+    def shape(endpoint: Endpoint, operation: Operation | None) -> Response:
+        if publisher is Publisher.PHI and operation is Operation.CHAT:
+            # Only a value above the highest was recorded; the other is the same validator's.
+            kind, key, bound = ("less_than_equal", "le", high) if above else ("greater_than_equal", "ge", low)
+            words = f"Input should be {'less' if above else 'greater'} than or equal to {_plain(bound)}"
+            detail = {"type": kind, "loc": ["body", field], "msg": words, "input": value, "ctx": {key: float(bound)}}
+            return errors.model_input_error([detail])
+        if operation is Operation.CHAT and publisher is Publisher.MISTRAL:
             message = (
                 "Model does not support request parameter value supplied: "
                 f"'{field}' must be in the range [{low} and {high}]."
             )
             return errors.model_argument_error("unsupported_request_value", message)
-        if operation is not Operation.RESPONSES:
+        if operation is Operation.EMBEDDINGS:
             return errors.openai_error(400, f"'{field}' must be between {low} and {high}.", param=field)
-        # Only a value above the highest was recorded.
-        side, code, bound = ("below minimum", "below_min", f">= {low}")
-        if value > high:
-            side, code, bound = ("above maximum", "above_max", f"<= {high}")
+        # Only a value above the highest was recorded. Chat wrote the bound as 2 and Responses as 2.0.
+        written = _plain if operation is Operation.CHAT else str
+        side, code, bound = ("below minimum", "below_min", f">= {written(low)}")
+        if above:
+            side, code, bound = ("above maximum", "above_max", f"<= {written(high)}")
         message = f"Invalid '{field}': decimal {side} value. Expected a value {bound}, but got {value} instead."
         return azure_words(message, param=field, code=f"decimal_{code}_value").reply(endpoint, operation)
 
@@ -329,9 +407,22 @@ def unreadable(problem: Exception) -> Refusal:
     return Refusal(shape)
 
 
-def not_an_object() -> Refusal:
-    """A body that is JSON but not an object; not recorded."""
-    return own_words("Request body must be a JSON object.")
+def not_an_object(body: Any) -> Refusal:
+    """A body that is JSON but not an object. Recorded for a list and for text, on the account and a project."""
+    message = "Request body must be a JSON object."
+
+    def shape(endpoint: Endpoint, operation: Operation | None) -> Response:
+        if operation is None or endpoint is Endpoint.DEPLOYMENT:
+            # Not recorded.
+            return errors.openai_error(400, message)
+        if operation is Operation.EMBEDDINGS:
+            # The body should have named the deployment.
+            return errors.v1_deployment_not_found(embeddings=True)
+        if _project_responses(endpoint, operation):
+            return errors.project_invalid_payload(f"Expected object, got {_project_kind(body)}", "")
+        return errors.bare_error(message)
+
+    return Refusal(shape)
 
 
 # --- The credential, the path and the deployment --------------------------
@@ -389,8 +480,11 @@ def wrong_operation(model: str) -> Refusal:
 # --- The deployment's limits and filter -----------------------------------
 
 
-def rate_limited(admission: Any, model: str) -> Refusal:
-    """A spent rate limit: chat's body for all but embeddings and a project's Responses."""
+def rate_limited(admission: Any, model: str, api_version: str | None = None) -> Refusal:
+    """A spent rate limit: chat's body for all but embeddings and a project's Responses.
+
+    ``api_version`` is the request's, which embeddings named on the deployment endpoint.
+    """
 
     def shape(endpoint: Endpoint, operation: Operation | None) -> Response:
         if _project_responses(endpoint, operation):
@@ -399,7 +493,7 @@ def rate_limited(admission: Any, model: str) -> Refusal:
             return errors.chat_rate_limit(admission, model)
         if endpoint is Endpoint.MODEL_INFERENCE:
             return errors.model_inference_embeddings_rate_limit(admission)
-        return errors.embeddings_rate_limit(admission, model)
+        return errors.embeddings_rate_limit(admission, model, api_version if endpoint is Endpoint.DEPLOYMENT else None)
 
     return Refusal(shape)
 

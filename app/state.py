@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections import deque
 from dataclasses import dataclass, field
 
 from app.auth import JwksCache
@@ -27,6 +28,8 @@ class AppState:
     rate_limits: RateLimiter = field(default_factory=RateLimiter)
     requests: RequestLog = field(default_factory=RequestLog)
     jwks: JwksCache = field(default_factory=JwksCache)
+    # The ids of the reasoning items most recently made, stored or not: app/responses.py takes them back.
+    reasoning_made: deque[str] = field(default_factory=lambda: deque(maxlen=10_000))
     started_at: float = field(default_factory=time.time)
 
     def __post_init__(self) -> None:

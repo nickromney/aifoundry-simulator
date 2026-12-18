@@ -31,7 +31,7 @@ deployment name.
 | --- | --- |
 | Azure OpenAI deployment routes | Text chat completions and text embeddings; `api-version` is required. Without one, or with one before `2023-03-15` for chat or `2022-12-01` for embeddings, or dated in the future, the answer is live's 404 `Resource not found`; other dates are not checked against a list. |
 | Foundry v1 | Chat completions, embeddings, text-only Responses, conversations, and model catalog; `api-version` is optional and accepts `v1` or `preview` when supplied. |
-| Azure AI Model Inference | Chat and embeddings at `api-version=2024-05-01-preview` or with no version; live answered any other, `2025-04-01` included, with 404 `Resource not found`. A reasoning model's chat has the v1 request rules and errors, as live; others have the ones recorded for `Mistral-Large-3`. `model` is required, as live. |
+| Azure AI Model Inference | Chat and embeddings at `api-version=2024-05-01-preview` or with no version; live answered any other, `2025-04-01` included, with 404 `Resource not found`. An Azure OpenAI model's chat has the v1 request rules and errors, as live; another publisher's has the ones recorded for `Mistral-Large-3` or, for a Phi model, `Phi-4-mini-instruct`. `model` is required, as live. |
 
 Chat supports text messages, stop sequences, token limits, deterministic
 sampling-field validation, and OpenAI-style SSE. Embeddings support string or
@@ -222,13 +222,13 @@ rules. The Model Inference route (`/models/chat/completions`) has the chat rules
   reasoning item, and chat returns empty content with `finish_reason: "length"`.
 - Reasoning items can be sent back as input and are kept in conversations. They
   add nothing to the next prompt.
-- A reasoning item in a Responses `input` must be one the simulator can place: in
-  the output of a response it still stores, or with an `encrypted_content`, which
-  it takes unread. Any other is a 400 naming `input`. This is **adapted**.
-  The error is live's for an id it never made, `Item with id '...' not found.`
-  Live took the item of an unstored answer, recorded once; the simulator has not
-  kept them, so one sent back must keep its `encrypted_content`, which every item
-  here has. Items added to a conversation are not checked.
+- A reasoning item in a Responses `input` must be one the simulator made, or
+  carry an `encrypted_content`, which it takes unread. Any other is a 400 naming
+  `input`. This is **adapted**. The error is live's for an id it never made,
+  `Item with id '...' not found.` Live took back its own item without
+  `encrypted_content` from a stored answer, from an unstored one and through a
+  project. The simulator remembers the last 10,000 it made, whether or not the
+  answer was stored. Items added to a conversation are not checked.
 
 Some things a real reasoning model does are not simulated. It decides for
 itself how long to think, and may spend nothing even at a named effort. A
@@ -310,10 +310,14 @@ embeddings took one with each. That is a statement about this one header, not a
 decision about real models. Whether the simulator should ever call one is an
 open, unaccepted question, written up as the proposed
 [ADR 0003](adr/0003-optional-remote-model-adapter.md). A Model
-Inference chat refusal is the 422 recorded for `Mistral-Large-3`, not the one
-Microsoft documents: `error` holds `code` (`Invalid input`), `status`, `message`
-and `details`, each with its `loc`. For an unknown field the same details are
-JSON text in `message`. Embeddings on `/models` are refused as on `/openai/v1`.
+Inference chat refusal depends on the publisher of the deployment's `model`. An
+Azure OpenAI model refuses as it does on `/openai/v1`. Another publisher's sends
+the 422 recorded for `Mistral-Large-3`, not the one Microsoft documents: `error`
+holds `code` (`Invalid input`), `status`, `message` and `details`, each with its
+`loc`. For an unknown field the same details are JSON text in `message`. A Phi
+model takes an unknown field instead, as `Phi-4-mini-instruct` did, and sends
+that 422 on `/openai/v1` too. Embeddings on `/models` are refused as on
+`/openai/v1`.
 
 ## Determinism
 

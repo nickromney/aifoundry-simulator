@@ -235,21 +235,36 @@ corrected.**
 
 ## 12. What the corrections of 17 December left as a guess
 
-**To record.** `scripts/live_refusal_probes.py` writes these as the groups
-`openai`, `other`, `loose` and `kept`. The first two each need a temporary
-deployment, and each sends one jailbreak prompt.
+**Recorded on 18 December 2026, in `tests/fixtures/live_refusals.json`, and
+corrected.** `scripts/live_refusal_probes.py` wrote the requests as the groups
+`openai`, `other`, `loose` and `kept`; 66 were sent. The temporary deployments
+were `gpt-4o-mini` and `Phi-4-mini-instruct`.
 
-| Question | Group | Simulator now |
-| --- | --- | --- |
-| `/models` chat on an Azure OpenAI model that does not reason: whose errors does it answer with | `openai` | The 422 recorded for `Mistral-Large-3` |
-| The same on a second publisher's model, and that model's errors on the account | `other` | As `Mistral-Large-3` |
-| On those models: `stream` as `"true"` or 1, empty `messages`, an unknown `service_tier`, `logprobs`, no `model`, a body that is not JSON, and a blocked prompt | `openai`, `other` | The 422 with the simulator's own `msg`, but for the last three, which are the account's |
-| A reasoning item of an unstored answer, sent back without `encrypted_content`: unstored, stored, and through a project | `kept` | 400 `Item with id '...' not found.` Live took one on 17 December |
-| A body that is JSON but not an object, on chat, Responses and embeddings | `loose` | 400 in the simulator's words; 404 on embeddings |
-| Chat on the account with an unknown `service_tier`, text for `stream`, `messages` as text or empty, an unknown role, and `temperature: 9` | `loose` | 400 in the simulator's words, `code` null |
-| Embeddings with a number as `input`, and `dimensions` of 0 or of text | `loose` | 400 in the simulator's words |
-| More than a minute's tokens at once on deployment-route embeddings | `loose` | 429 `RateLimitReached`, as the account |
+| Question | Group | Live | Simulator now |
+| --- | --- | --- | --- |
+| `/models` chat on an Azure OpenAI model that does not reason: whose errors does it answer with | `openai` | The account's 400s, in OpenAI's words. The `extra-parameters` header changed nothing | The same |
+| `logprobs: true` on that model | `openai` | 200, with log probabilities | 400 in the simulator's words: it has none to send |
+| An unknown chat field on that model, on the account and `/models` | `openai` | 400 `Unrecognized request argument supplied: ...`, `param` and `code` null, where a reasoning model sent `unknown_parameter` | The same, for a model that does not reason |
+| `/models` chat on a second publisher's model | `other` | Not as `Mistral-Large-3`: 200 for an unknown field with any `extra-parameters`, for an unknown `service_tier`, for `logprobs` and for `stream` as `1` or `"true"` | The same, for a model named `Phi-` and a number |
+| That model's errors for a wrong value | `other` | 422 on `/models` and on the account: `list_type`, `enum`, `bool_parsing`, and `less_than_equal` with a `temperature` up to 2. Empty `messages` is a 400, `[] is too short - 'messages'` | The same |
+| A reasoning item sent back without `encrypted_content`: unstored, stored, and through a project | `kept` | 200, all three. With the one of 17 December, four of four | 200 for an item the simulator made, stored or not |
+| A body that is a list or text, on chat and Responses | `loose` | 400 `Request body must be a JSON object.`, with no `param` or `code`; a project's `invalid_payload`, `Expected object, got Array` | The same |
+| The same on embeddings | `loose` | 404 `DeploymentNotFound` | The same |
+| Chat on the account with an unknown `service_tier`, text for `stream`, `messages` as text or empty, an unknown role, and `temperature: 9` | `loose` | 400 in OpenAI's words: `invalid_value`, `invalid_type`, `empty_array`, `decimal_above_max_value` | The same, on the deployment route as well |
+| Embeddings with a number as `input`, and `dimensions` of 0 or of text | `loose` | 400 with the token rate headers, `param` and `code` null | The same |
+| More than a minute's tokens at once on deployment-route embeddings | `loose` | 429 `RateLimitReached`, `This request was for Embeddings_Create under Azure OpenAI API version 2024-10-21.` | The same, naming the request's `api-version` |
 
-Not possible on a resource with two chat deployments: whether `/models` chat
-with no `model` is refused when only one deployment could answer. The simulator
-refuses it, as live refused embeddings.
+Still not recorded:
+
+- **A blocked prompt on a chat model that does not reason.** The two jailbreak
+  requests were written and not sent.
+- **`/models` chat with no `model` when only one deployment could answer.** The
+  resource has more than one. The simulator refuses it, as live refused
+  embeddings.
+- **A third publisher.** Three publishers gave three behaviours, so a Llama or
+  any other is a guess: the simulator treats it as `Mistral-Large-3`.
+- **An old reasoning item.** Each one sent back was under a minute old. Whether
+  live forgets one, or one whose response was deleted, is not known.
+- **What `Phi-4-mini-instruct` answers.** Its 200 has `prompt_filter_results:
+  null`, an empty `tool_calls` and no filter verdict on the choice. The
+  simulator's answer there is still shaped as an Azure OpenAI model's.

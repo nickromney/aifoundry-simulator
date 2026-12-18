@@ -323,7 +323,7 @@ def test_another_model_keeps_every_parameter(reasoner):
 
 @pytest.mark.contract("V1-RESPONSES-REASONING-ITEMS")
 def test_a_reasoning_item_the_simulator_did_not_make_is_refused(client):
-    """Worded as live refused an id it never made. Live took one from an unstored answer, which this still refuses."""
+    """Worded as live refused an id it never made. Live took back each item it had made, stored or not."""
     ask = {"role": "user", "content": "And?"}
 
     def replay(item, **extra):
@@ -346,9 +346,19 @@ def test_a_reasoning_item_the_simulator_did_not_make_is_refused(client):
     stored = respond(client, reasoning={"effort": "low"}).json()
     assert replay(bare(stored), store=False).status_code == 200
     assert client.delete(f"{V1}/responses/{stored['id']}", headers=API_HEADERS).status_code == 200
-    assert error(replay(bare(stored)))["param"] == "input"
+    # It was made here, which is all live asked of the three it took back; none of those had been deleted.
+    assert replay(bare(stored)).status_code == 200
     unstored = respond(client, reasoning={"effort": "low"}, store=False).json()
-    assert error(replay(bare(unstored)))["param"] == "input"
+    for extra in ({"store": False}, {}):
+        assert replay(bare(unstored), **extra).status_code == 200
+    assert (
+        client.post(
+            f"{PROJECT_V1}/responses",
+            headers=API_HEADERS,
+            json={"model": "gpt-demo", "input": [bare(unstored), ask], "store": False},
+        ).status_code
+        == 200
+    )
     # Whole, it carries what it needs, as live's do whether or not the request asked for it.
     assert replay(unstored["output"][0], store=False).status_code == 200
     asked = respond(client, reasoning={"effort": "low"}, include=["reasoning.encrypted_content"]).json()

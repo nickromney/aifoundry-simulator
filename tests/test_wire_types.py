@@ -147,17 +147,20 @@ BODYLESS = {("POST", f"{M}/reset")}
 
 # How each route refuses a body: (status, error code). A wrong type must be answered with one of these, or
 # accepted. The harvested field names over-collect, so a name the handler never reads may be accepted.
+# The codes an Azure OpenAI model gave a chat value of the wrong type or out of range, on 18 December 2026.
+OPENAI_CHAT = [(400, code) for code in ("invalid_type", "invalid_value", "empty_array", "decimal_above_max_value")]
+OPENAI_CHAT.append((400, "decimal_below_min_value"))
 REFUSALS: dict[tuple[str, str], set[tuple[int, str | None]]] = {
     ("POST", "/openai/deployments/{deployment_name}/chat/completions"): {
         (400, None),
         (400, "parameter_not_supported"),
-        (400, "unknown_parameter"),
+        *OPENAI_CHAT,
     },
     ("POST", "/openai/deployments/{deployment_name}/embeddings"): {(400, None), (400, "parameter_not_supported")},
     ("POST", "/openai/v1/chat/completions"): {
         (400, None),
         (400, "parameter_not_supported"),
-        (400, "unknown_parameter"),
+        *OPENAI_CHAT,
     },
     ("POST", "/openai/v1/embeddings"): {
         (400, None),
@@ -180,11 +183,8 @@ REFUSALS: dict[tuple[str, str], set[tuple[int, str | None]]] = {
     ("POST", "/openai/v1/conversations/{conversation_id}"): {(400, None)},
     ("POST", "/openai/v1/conversations/{conversation_id}/items"): {(400, None), (400, "parameter_not_supported")},
     ("POST", "/contentsafety/text:detectProtectedMaterial"): {(400, "InvalidRequestBody")},
-    ("POST", "/models/chat/completions"): {
-        (422, "Invalid input"),
-        (400, "unsupported_request_value"),
-        (400, None),  # "Missed model deployment", for a model that is not a string
-    },
+    # An Azure OpenAI model answers there as on the account, and the target's is one.
+    ("POST", "/models/chat/completions"): {(400, None), (400, "parameter_not_supported"), *OPENAI_CHAT},
     ("POST", "/models/embeddings"): {
         (400, "parameter_not_supported"),
         (404, "DeploymentNotFound"),
