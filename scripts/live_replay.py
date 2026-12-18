@@ -65,6 +65,7 @@ SEPARATE |= {
     "s2-chat-project": "the same",
     "s2-responses-account": "the same",
     "t3-tokens-models": "the same",
+    "l-tokens-deployment": "the same",
 }
 # Refused by one side and not by the other. tests/test_live_refusals.py holds that each of them still is.
 STILL_DIFFERENT = {
@@ -73,6 +74,72 @@ STILL_DIFFERENT = {
     "f-include-message.output_text.logprobs": "the simulator has no log probabilities to include",
     "g-reasoning-without-encrypted": "live took it once, and also says that such an item is not persisted",
 }
+# Recorded on 18 December 2026 and not corrected yet: docs/LIVE-VERIFICATION-BACKLOG-2026-12-12.md, section 12.
+# The first set has the live status and another body or other headers; the second has another status.
+SEPARATE |= dict.fromkeys(
+    (
+        "l-chat-messages-empty-account",
+        "l-chat-messages-text-account",
+        "l-chat-role-account",
+        "l-chat-service-tier-account",
+        "l-chat-stream-text-account",
+        "l-chat-temperature-9-account",
+        "l-embeddings-dimensions-0-account",
+        "l-embeddings-dimensions-text-account",
+        "l-embeddings-input-number-account",
+        "l-not-object-list-chat-account",
+        "l-not-object-list-responses-account",
+        "l-not-object-list-responses-project",
+        "l-not-object-text-chat-account",
+        "l-not-object-text-responses-account",
+        "l-not-object-text-responses-project",
+        "o-answer-models",
+        "o-messages-text-account",
+        "o-role-account",
+        "o-stream-text-account",
+        "o-temperature-9-account",
+        "o-temperature-9-models",
+        "o-unknown-field-account",
+        "q-stream-text-models",
+    ),
+    "recorded on 18 December 2026; the simulator's body or headers still differ",
+)
+STILL_DIFFERENT |= dict.fromkeys(
+    (
+        "k2-without-project",
+        "k2-without-stored",
+        "k2-without-unstored",
+        "l-not-object-list-embeddings-account",
+        "l-not-object-text-embeddings-account",
+        "o-extra-drop-models",
+        "o-extra-error-models",
+        "o-extra-pass-through-models",
+        "o-logprobs-models",
+        "o-messages-empty-models",
+        "o-messages-text-models",
+        "o-role-models",
+        "o-service-tier-models",
+        "o-stream-number-models",
+        "o-stream-text-models",
+        "o-stream-true-text-models",
+        "o-unknown-field-models",
+        "q-extra-drop-models",
+        "q-extra-error-models",
+        "q-extra-pass-through-models",
+        "q-logprobs-models",
+        "q-messages-empty-models",
+        "q-messages-text-account",
+        "q-role-account",
+        "q-service-tier-models",
+        "q-stream-number-models",
+        "q-stream-text-account",
+        "q-stream-true-text-models",
+        "q-temperature-9-account",
+        "q-temperature-9-models",
+        "q-unknown-field-models",
+    ),
+    "recorded on 18 December 2026; the simulator's status still differs",
+)
 # Rate headers live sent on a refusal the simulator makes before it asks the limit.
 UNMETERED = {"e-chat-model-account", "e-chat-model-deployment"}
 SEPARATE |= {
@@ -113,6 +180,9 @@ def config() -> dict[str, Any]:
             },
             # The only model recorded that does not reason.
             {"name": "tmp-mistral", "model": "Mistral-Large-3", **chat},
+            # Recorded on 18 December 2026: an Azure OpenAI model that does not reason, and a second publisher's.
+            {"name": "tmp-openai", "model": "gpt-4o-mini", **chat},
+            {"name": "tmp-other", "model": "Phi-4-mini-instruct", **chat},
         ],
     }
 

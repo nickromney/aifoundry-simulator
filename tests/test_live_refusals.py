@@ -17,7 +17,12 @@ from scripts.live_replay import REFUSALS, STILL_DIFFERENT
 from tests.conftest import API_HEADERS, CHAT_PATH, EMBEDDINGS_PATH, base_config
 from tests.test_live_replies import assert_same_header_names
 
-SPENT = sorted(name for name, seen in REFUSALS.items() if seen["status"] == 429)
+# Recorded on 18 December 2026. The code and headers are live's; its message names the operation another way.
+NOT_YET = {"l-tokens-deployment": "live says 'Embeddings_Create under Azure OpenAI API version 2024-10-21'"}
+SPENT = [
+    pytest.param(name, marks=pytest.mark.xfail(reason=NOT_YET[name], strict=True)) if name in NOT_YET else name
+    for name in sorted(name for name, seen in REFUSALS.items() if seen["status"] == 429)
+]
 V1 = "/openai/v1"
 PROJECT_V1 = "/api/projects/demo/openai/v1"
 
@@ -41,7 +46,7 @@ def without_place(message: str) -> str:
 @pytest.mark.parametrize("name", SPENT)
 def test_a_spent_limit_is_refused_as_live_on_every_endpoint(tmp_path, name):
     seen: dict[str, Any] = REFUSALS[name]
-    if name == "t3-tokens-models":
+    if name in ("t3-tokens-models", "l-tokens-deployment"):
         client = replay_client(tmp_path, tokens_per_minute=1000)
         seen = {**seen, "request": {**seen["request"], "input": ["word " * 4] * 2049}}
     else:

@@ -39,7 +39,7 @@ def recorded() -> list[dict[str, Any]]:
 @pytest.mark.contract("DATA-PLANE-REQUEST-IDS")
 def test_every_recorded_reply_had_a_request_id_and_the_fixtures_hold_no_real_one():
     replies = recorded()
-    assert len(replies) == 467
+    assert len(replies) == 533
     assert {seen["headers"][SERVICE] for seen in replies} == {"request-id"}
     # The one request that sent an id of its own got that id back, which the fixture holds as a placeholder.
     named = [seen for seen in replies if seen.get("sent_header", "").startswith(CLIENT)]
