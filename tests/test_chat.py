@@ -152,7 +152,8 @@ def test_token_limit_precedes_later_stop_sequence(client):
     "path,field,status",
     [
         (CHAT_PATH, "messages", 400),
-        ("/models/chat/completions?api-version=2024-05-01-preview", "messages", 422),
+        # An Azure OpenAI model answers there as it does on the account.
+        ("/models/chat/completions?api-version=2024-05-01-preview", "messages", 400),
         ("/openai/v1/responses", "input", 400),
     ],
 )
@@ -403,7 +404,11 @@ def test_model_inference_surface(client):
 
 
 @pytest.mark.contract("MODELS-API-CHAT", "MODEL-INFERENCE-CONTRACT")
-def test_model_inference_extra_parameters_are_not_silent(client):
+def test_model_inference_extra_parameters_are_not_silent(make_client):
+    # Another publisher's model: an Azure OpenAI one takes there what it takes on the account.
+    config = base_config()
+    config["deployments"][0]["model"] = "Mistral-Large-3"
+    client = make_client(config)
     response = client.post(
         "/models/chat/completions?api-version=2024-05-01-preview",
         headers=API_HEADERS,

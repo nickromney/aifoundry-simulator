@@ -110,12 +110,20 @@ Each was checked against the current code or a test.
 - Four recorded requests are still answered differently on purpose. `STILL_DIFFERENT` in `scripts/live_replay.py`
   lists them with the reasons, and a test holds that each still differs:
   - `include` with `message.output_text.logprobs` is a 400 here: there are no log probabilities to send.
-  - A reasoning item from an unstored answer, sent back without its `encrypted_content`, is a 400 here. Live took it.
+  - Chat with `logprobs: true` is a 400 here, for the same reason. `gpt-4o-mini` answered it with them.
   - `/models` chat with text for `stream` is a 422 here. Live took it, on `Mistral-Large-3`.
   - `/models` embeddings on a chat model is a 400 here. Live answered 200 with no body.
-- The refusals of a chat model that is not Azure OpenAI's were recorded for one model, `Mistral-Large-3`, and are
-  used here for every deployment whose `model` does not have an Azure OpenAI name. `/models` chat uses that model's
-  422 for every deployment but a reasoning one, `gpt-4o-mini` included, which was not recorded.
+- A reasoning item is taken back when this simulator made it, among its last 10,000. Live took back four of its
+  own, each under a minute old; whether it forgets one later, or after its response is deleted, is not known.
+- How chat refuses depends on whose model the deployment serves, going by the `model` name. Three were recorded, one
+  model each, and no two refuse alike:
+  - An Azure OpenAI model (`gpt-`, `o1` and the like) refuses in OpenAI's words, and answers `/models` chat as it
+    answers `/openai/v1`. Recorded on the account and `/models`, and used on the deployment route too.
+  - `Mistral-Large-3` refuses a wrong value or an unknown field on `/models` with a 422. Every model of a publisher
+    nobody recorded is treated as this one, a Llama for instance.
+  - `Phi-4-mini-instruct`, and any model named `Phi-` and a number, takes a field it does not know on `/models`,
+    reads `1` or `"true"` as a flag, and sends its 422 on the account as well.
+- A blocked prompt on a chat model that does not reason has not been recorded on `/models`.
 - A body that is not JSON is refused in live's shape, with this parser's account of what is wrong.
 - A `truncation` of `auto` never cuts.
 - Protected material and indirect attack are not detected. The simulator also adds a clear

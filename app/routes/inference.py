@@ -25,7 +25,7 @@ from starlette.responses import JSONResponse, Response
 from app import errors, model_rules, pipeline, refusals, responses, wire
 from app.auth import authorize
 from app.config import Deployment
-from app.refusals import Endpoint, Operation, Refusal, v1_endpoint
+from app.refusals import Endpoint, Operation, Publisher, Refusal, v1_endpoint
 from app.request_log import outcome_for
 from app.response_store import Page, StoredResponse
 from app.routing import RouteTable
@@ -167,10 +167,11 @@ async def _dispatch(request: Request, endpoint: Endpoint, operation: Operation) 
 def _answering_endpoint(endpoint: Endpoint, operation: Operation, deployment: Deployment) -> Endpoint:
     """The endpoint whose request rules and refusals ``deployment`` answers with.
 
-    An Azure OpenAI reasoning model answered /models chat as it answers /openai/v1, on 15 December 2026. Any other
-    chat model has the shapes recorded for Mistral-Large-3.
+    An Azure OpenAI model answered /models chat as it answers /openai/v1: two that reason on 15 December 2026, and
+    gpt-4o-mini on 18 December. Another publisher's model has rules of its own there.
     """
-    if endpoint is Endpoint.MODEL_INFERENCE and operation is Operation.CHAT and model_rules.reasoning_model(deployment):
+    openai = model_rules.publisher(deployment) is Publisher.AZURE_OPENAI
+    if endpoint is Endpoint.MODEL_INFERENCE and operation is Operation.CHAT and openai:
         return Endpoint.ACCOUNT
     return endpoint
 
@@ -218,7 +219,11 @@ async def _answer(
     estimate = await wire.arrival_tokens(request, state) if deployment.tokens_per_minute is not None else 0
     admission = state.rate_limits.admit(deployment, estimate)
     if admission is not None and not admission.allowed:
-        return Answer(refusals.rate_limited(admission, deployment.name).reply(endpoint, operation))
+        return Answer(
+            refusals.rate_limited(admission, deployment.name, request.query_params.get("api-version")).reply(
+                endpoint, operation
+            )
+        )
     answering = _answering_endpoint(endpoint, operation, deployment)
     try:
         answer = await _RUNNERS[operation](state, deployment, request, answering)

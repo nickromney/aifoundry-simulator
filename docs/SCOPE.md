@@ -207,9 +207,9 @@ observation, with no new HTTP surface or hosted-agent capability.
   and has its default effort, spent when the last user message asks a
   question and no tool is called. No other deployment reasons unless asked
   ([MODEL-SERVING.md](MODEL-SERVING.md#reasoning))
-- A reasoning item sent back to Responses is taken when a stored response has
-  it, or when it carries `encrypted_content`, which is not read. Any other is a
-  400, worded as live refused an id it never made
+- A reasoning item sent back to Responses is taken when the simulator made it,
+  stored or not, or when it carries `encrypted_content`, which is not read. Any
+  other is a 400, worded as live refused an id it never made
 - The Responses fields `user`, `safety_identifier`, `prompt_cache_key`,
   `truncation` and the `include` values for hosted tools and images are checked,
   reported back where a reply has the field, and change nothing. The fields and

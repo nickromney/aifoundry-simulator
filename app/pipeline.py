@@ -21,7 +21,7 @@ from app import engine, model_rules, refusals, tools, wire
 from app.config import Deployment
 from app.content_safety import FilterOutcome
 from app.generation import generate, latency_ms
-from app.refusals import Endpoint, Refusal
+from app.refusals import Endpoint, Publisher, Refusal
 from app.state import AppState
 from app.tools import ToolCall
 from app.wire import Answer
@@ -74,10 +74,43 @@ _CHAT_NOT_SIMULATED = {
 }
 
 
-def _field_refused(field: str, value: Any, *, other_publisher: bool = False) -> Refusal:
+@dataclass(frozen=True)
+class _ChatModel:
+    """What of a chat deployment's model decides how its requests are checked and refused."""
+
+    publisher: Publisher = Publisher.AZURE_OPENAI
+    reasons: bool = True
+
+    @property
+    def openai(self) -> bool:
+        return self.publisher is Publisher.AZURE_OPENAI
+
+
+def _field_refused(field: str, value: Any, model: _ChatModel) -> Refusal:
     if field in _CHAT_NOT_SIMULATED:
         return refusals.unsupported(field, value)
-    return refusals.unknown_field(field, value, other_publisher=other_publisher)
+    return refusals.unknown_field(field, value, publisher=model.publisher, reasons=model.reasons)
+
+
+# What Phi's server read as true or false, as the validator it names does; live took 1 and "true".
+_LOOSE_BOOLEANS = {
+    **dict.fromkeys((1, "1", "true", "t", "yes", "y", "on"), True),
+    **dict.fromkeys((0, "0", "false", "f", "no", "n", "off"), False),
+}
+
+
+# Phi answered with ``logprobs`` and an unknown ``service_tier`` as it did without them. The rest it may act on.
+_PHI_MAY_READ = _CHAT_NOT_SIMULATED - {"logprobs", "service_tier"}
+
+
+def _stream_flag(body: dict[str, Any], model: _ChatModel) -> bool:
+    stream = body.get("stream", False)
+    if isinstance(stream, bool):
+        return stream
+    loose = stream.lower() if isinstance(stream, str) else stream
+    if model.publisher is Publisher.PHI and isinstance(loose, int | str) and loose in _LOOSE_BOOLEANS:
+        return _LOOSE_BOOLEANS[loose]
+    raise refusals.not_a_boolean("stream", stream, "'stream' must be a boolean.", model.publisher)
 
 
 def _message_text(message: dict[str, Any], *, field: str = "messages") -> str:
@@ -114,20 +147,26 @@ def _valid_tool_calls(calls: Any) -> bool:
     return True
 
 
-def _validate_messages(messages: Any, *, model_inference: bool) -> list[dict[str, Any]]:
+def _validate_messages(messages: Any, *, model_inference: bool, model: _ChatModel) -> list[dict[str, Any]]:
     if not isinstance(messages, list) or not messages:
         problem = "'messages' is required and must be a non-empty array."
-        if isinstance(messages, list) or messages is None:
+        if messages is None:
             raise refusals.invalid(problem, "messages")
-        raise refusals.messages_not_a_list(messages, problem)
+        if isinstance(messages, list):
+            raise refusals.no_messages(problem, model.publisher)
+        raise refusals.messages_not_a_list(messages, problem, model.publisher)
     validated: list[dict[str, Any]] = []
     for index, message in enumerate(messages):
         field = f"messages.{index}"
         if not isinstance(message, dict):
             raise refusals.invalid(f"{field} must be an object.", field)
         role = message.get("role")
+        if role == "function" and model.openai:
+            # Live lists it among the roles it takes.
+            raise refusals.unsupported(f"{field}.role", role)
         if not isinstance(role, str) or role not in _MESSAGE_ROLES:
-            raise refusals.unknown_role(f"{field}.role", role, f"{field}.role must be one of {sorted(_MESSAGE_ROLES)}.")
+            problem = f"{field}.role must be one of {sorted(_MESSAGE_ROLES)}."
+            raise refusals.unknown_role(index, role, problem, model.publisher)
         if model_inference and role == "tool":
             raise refusals.unsupported("messages.role", role)
         if model_inference and "tool_calls" in message:
@@ -155,8 +194,9 @@ def _validate_messages(messages: Any, *, model_inference: bool) -> list[dict[str
 
 
 def _validate_chat_body(
-    body: dict[str, Any], *, model_inference: bool, other_publisher: bool = False
+    body: dict[str, Any], *, model_inference: bool, model: _ChatModel = _ChatModel()
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The body and its messages, checked. A field Phi does not know is taken off: its server ignored it."""
     supported = (
         _MODEL_INFERENCE_CHAT_FIELDS
         if model_inference
@@ -185,8 +225,11 @@ def _validate_chat_body(
     )
     for field in body:
         if field not in supported:
-            raise _field_refused(field, body[field], other_publisher=other_publisher)
-    messages = _validate_messages(body.get("messages"), model_inference=model_inference)
+            if model_inference and model.publisher is Publisher.PHI and field not in _PHI_MAY_READ:
+                continue
+            raise _field_refused(field, body[field], model)
+    body = {field: value for field, value in body.items() if field in supported}
+    messages = _validate_messages(body.get("messages"), model_inference=model_inference, model=model)
     max_tokens = body.get("max_tokens")
     max_completion_tokens = body.get("max_completion_tokens")
     if max_tokens is not None and max_completion_tokens is not None:
@@ -198,11 +241,11 @@ def _validate_chat_body(
     if isinstance(n, bool) or not isinstance(n, int) or n != 1:
         raise refusals.unsupported("n", n)
     for field in ("temperature", "top_p"):
-        # Azure OpenAI takes a temperature up to 2. The Model Inference API and other publishers' models stop at 1.
-        high = 2.0 if field == "temperature" and not (model_inference or other_publisher) else 1.0
-        wire.validate_range(body.get(field), field, 0.0, high, other_publisher=other_publisher)
+        # Azure OpenAI and Phi took a temperature up to 2, and Mistral up to 1.
+        high = 2.0 if field == "temperature" and model.publisher is not Publisher.MISTRAL else 1.0
+        wire.validate_range(body.get(field), field, 0.0, high, publisher=model.publisher)
     for field in ("presence_penalty", "frequency_penalty"):
-        wire.validate_range(body.get(field), field, -2.0, 2.0, other_publisher=other_publisher)
+        wire.validate_range(body.get(field), field, -2.0, 2.0, publisher=model.publisher)
     if "seed" in body and (isinstance(body["seed"], bool) or not isinstance(body["seed"], int)):
         raise refusals.invalid("'seed' must be an integer.", "seed")
     if "user" in body and not isinstance(body["user"], str):
@@ -217,9 +260,9 @@ def _validate_chat_body(
         )
     ):
         raise refusals.invalid("'stop' must be a string or an array of up to four strings.", "stop")
-    stream = body.get("stream", False)
-    if not isinstance(stream, bool):
-        raise refusals.invalid("'stream' must be a boolean.", "stream")
+    stream = _stream_flag(body, model)
+    if "stream" in body:
+        body["stream"] = stream
     stream_options = body.get("stream_options")
     if stream_options is not None:
         if not isinstance(stream_options, dict) or set(stream_options) - {"include_usage"}:
@@ -322,11 +365,8 @@ async def run_chat_completion(
 ) -> Answer:
     model_inference = endpoint is Endpoint.MODEL_INFERENCE
     body = await wire.read_json_body(request)
-    body, messages = _validate_chat_body(
-        body,
-        model_inference=model_inference,
-        other_publisher=model_rules.other_publisher(deployment),
-    )
+    model = _ChatModel(model_rules.publisher(deployment), model_rules.reasoning_model(deployment) is not None)
+    body, messages = _validate_chat_body(body, model_inference=model_inference, model=model)
     stream = body.get("stream", False)
     include_usage = _wants_stream_usage(body)
     max_tokens = body.get("max_tokens") if isinstance(body.get("max_tokens"), int) else None
@@ -337,7 +377,7 @@ async def run_chat_completion(
     if not model_inference:
         model_rules.check_chat(deployment, body, tools=bool(declared))
     response_format = wire.parse_format(body.get("response_format"), "response_format", nested=True)
-    service_tier = wire.parse_service_tier(body, chat=True)
+    service_tier = wire.parse_service_tier(body, chat=True, openai=model.openai)
     reasoning_effort = wire.parse_reasoning_effort(body.get("reasoning_effort"), "reasoning_effort", chat=True)
     tool_call = tools.decide_tool_call(declared, mode, forced, messages, triggers=state.config.simulation_triggers)
     if not model_inference:
@@ -415,8 +455,10 @@ def _validate_embeddings_body(body: dict[str, Any], deployment: Deployment) -> t
         raise refusals.invalid(
             "Token array inputs are not supported by the simulator; send a string or an array of strings.", "input"
         )
-    else:
+    elif raw_input is None:
         raise refusals.invalid("'input' is required (string or array of strings).", "input")
+    else:
+        raise refusals.azure_words("Invalid 'input': expected a string or token array.", metered=True)
     refused = _embeddings_input_limits(inputs, is_list=isinstance(raw_input, list))
     if refused is not None:
         # Live sent the rate headers with the refusal of an empty string. Too many inputs was not recorded.
@@ -433,7 +475,13 @@ def _validate_embeddings_body(body: dict[str, Any], deployment: Deployment) -> t
     dimensions = deployment.dimensions
     if "dimensions" in body:
         requested = body["dimensions"]
-        if isinstance(requested, bool) or not isinstance(requested, int) or not 1 <= requested <= deployment.dimensions:
+        if isinstance(requested, bool) or not isinstance(requested, int):
+            raise refusals.azure_words(f"{requested!r} is not of type 'integer' - 'dimensions'", metered=True)
+        if requested < 1:
+            words = f"Invalid value for 'dimensions' = {requested}. Must be greater than 0."
+            raise refusals.azure_words(words, metered=True)
+        if requested > deployment.dimensions:
+            # Not recorded.
             raise refusals.invalid(
                 f"'dimensions' must be between 1 and {deployment.dimensions} for this deployment.", "dimensions"
             )

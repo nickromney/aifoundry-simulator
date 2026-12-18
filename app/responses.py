@@ -528,17 +528,19 @@ def _stream(payload: dict[str, Any]) -> StreamingResponse:
 
 
 def _check_reasoning_items(state: AppState, entries: list[Entry], *, store: bool) -> None:
-    """Refuse a reasoning item that is in no stored response, as live refused an id it never made.
+    """Refuse a reasoning item with an id this simulator never made, as live refused one.
 
-    Live took one from an unstored answer, recorded once, where this refuses
-    it. An item with ``encrypted_content`` carries its own reasoning, which
-    cannot be checked.
+    Live took its own item back without ``encrypted_content`` from a stored
+    answer, an unstored one and through a project, each under a minute old
+    (17 and 18 December 2026). An item with ``encrypted_content`` carries its
+    own reasoning, which cannot be checked.
     """
     for item, _ in entries:
         sealed = item.get("encrypted_content")
         if (
             item["type"] != "reasoning"
             or (isinstance(sealed, str) and sealed)
+            or item["id"] in state.reasoning_made
             or state.responses.has_output(item["id"])
         ):
             continue
@@ -619,6 +621,8 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     payload = generation.payload
     assert payload is not None
     output_entries = [_output_entry(item) for item in payload["output"]]
+    # Kept whether or not the answer is, so that the item can be sent back.
+    state.reasoning_made.extend(item["id"] for item in payload["output"] if item["type"] == "reasoning")
     if payload.get("store", True):
         said = [message for _, message in output_entries if message is not None]
         state.responses.put(payload, input_items, before.extend([*asked, *said]))

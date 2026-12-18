@@ -65,13 +65,14 @@ SEPARATE |= {
     "s2-chat-project": "the same",
     "s2-responses-account": "the same",
     "t3-tokens-models": "the same",
+    "l-tokens-deployment": "the same",
 }
 # Refused by one side and not by the other. tests/test_live_refusals.py holds that each of them still is.
 STILL_DIFFERENT = {
     "e-chat-model-models": "live answered 200 with no body, which is taken for a fault of its own",
     "p-stream-text-models": "live took text for a boolean, and what it takes for true is not recorded",
     "f-include-message.output_text.logprobs": "the simulator has no log probabilities to include",
-    "g-reasoning-without-encrypted": "live took it once, and also says that such an item is not persisted",
+    "o-logprobs-models": "the simulator has no log probabilities to send, and gpt-4o-mini sent them",
 }
 # Rate headers live sent on a refusal the simulator makes before it asks the limit.
 UNMETERED = {"e-chat-model-account", "e-chat-model-deployment"}
@@ -113,6 +114,9 @@ def config() -> dict[str, Any]:
             },
             # The only model recorded that does not reason.
             {"name": "tmp-mistral", "model": "Mistral-Large-3", **chat},
+            # Recorded on 18 December 2026: an Azure OpenAI model that does not reason, and a second publisher's.
+            {"name": "tmp-openai", "model": "gpt-4o-mini", **chat},
+            {"name": "tmp-other", "model": "Phi-4-mini-instruct", **chat},
         ],
     }
 
@@ -142,11 +146,34 @@ def paging_ids(client: Any) -> dict[str, str]:
         "GET", f"/openai/v1/responses/{created}/input_items?limit=100", headers={"api-key": KEY}
     ).json()["data"]
     live = SURFACES["4p-all"]["body"]["data"]
-    return {recorded: created} | {theirs["id"]: ours["id"] for theirs, ours in zip(live, listed, strict=True)}
+    paged = {recorded: created} | {theirs["id"]: ours["id"] for theirs, ours in zip(live, listed, strict=True)}
+    return paged | reasoning_ids(client)
+
+
+def reasoning_ids(client: Any) -> dict[str, str]:
+    """Each recorded reasoning item that was sent back, with one the simulator makes for the same request.
+
+    The simulator takes back only what it made, as live did. The request that made the item of 17 December was not
+    kept, so the first of 18 December stands in for it.
+    """
+    made = {}
+    for name in ("k-reasoning-made-1", "k-reasoning-made-1", "k-reasoning-made-2", "k-reasoning-made-3"):
+        ours = send(client, name, REFUSALS[name]).json()["output"][0]
+        assert ours["type"] == "reasoning", name
+        made[f"rs_{len(made) + 1}"] = ours["id"]
+    return made
 
 
 def _renamed(path: str, ids: dict[str, str]) -> str:
     return re.sub(r"\b(?:resp|msg)_\w+", lambda found: ids.get(found[0], found[0]), path)
+
+
+def _sent_back(request: Any, ids: dict[str, str]) -> Any:
+    """``request`` with each recorded reasoning item's id replaced by the simulator's own."""
+    if not isinstance(request, dict) or not isinstance(request.get("input"), list):
+        return request
+    renamed = re.sub(r"\brs_\w+", lambda found: ids.get(found[0], found[0]), json.dumps(request))
+    return json.loads(renamed)
 
 
 def _decided(body: dict[str, Any], *, project: bool) -> Any:
@@ -195,7 +222,9 @@ def sometimes(headers: Any) -> set[str]:
 
 def difference(client: Any, name: str, seen: dict[str, Any], ids: dict[str, str]) -> str | None:
     """How the simulator's answer to one recorded request differs from the live one, or None."""
-    response = send(client, name, seen, _renamed(seen["path"], ids))
+    response = send(
+        client, name, {**seen, "request": _sent_back(seen.get("request"), ids)}, _renamed(seen["path"], ids)
+    )
     if response.status_code != seen["status"]:
         return f"status {response.status_code}, live {seen['status']}: {response.text[:200]}"
     for header in ("content-type", "x-ms-error-code", "x-ms-served-model"):

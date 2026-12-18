@@ -6,6 +6,7 @@ tests/test_live_surface_replies.py sends the rest of tests/fixtures/live_refusal
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -33,7 +34,7 @@ def replay_client(tmp_path, **limits):
 
 def without_place(message: str) -> str:
     """Live's message without the region and pricing tier, which the simulator does not have."""
-    message = message.replace(" in region", "").replace(" of your current AIServices S0 pricing tier", "")
+    message = re.sub(r" in region| (of|for) your current AIServices S0 pricing tier", "", message)
     return message.partition(" Please contact Azure support")[0]
 
 
@@ -41,7 +42,7 @@ def without_place(message: str) -> str:
 @pytest.mark.parametrize("name", SPENT)
 def test_a_spent_limit_is_refused_as_live_on_every_endpoint(tmp_path, name):
     seen: dict[str, Any] = REFUSALS[name]
-    if name == "t3-tokens-models":
+    if name in ("t3-tokens-models", "l-tokens-deployment"):
         client = replay_client(tmp_path, tokens_per_minute=1000)
         seen = {**seen, "request": {**seen["request"], "input": ["word " * 4] * 2049}}
     else:
@@ -89,10 +90,9 @@ def test_a_project_checks_types_itself_and_leaves_values_to_the_model(client):
 def test_a_field_the_service_takes_is_refused_in_the_simulators_words(client):
     """Live would not call it unknown, so the refusal says whose it is."""
     for path in (CHAT_PATH, f"{V1}/chat/completions"):
-        for field, code in (("logprobs", "parameter_not_supported"), ("no_such_field", "unknown_parameter")):
-            sent = {"model": "gpt-demo", "messages": [{"role": "user", "content": "hi"}], field: True}
-            error = client.post(path, headers=API_HEADERS, json=sent).json()["error"]
-            assert (error["param"], error["code"]) == (field, code)
+        sent = {"model": "gpt-demo", "messages": [{"role": "user", "content": "hi"}], "logprobs": True}
+        error = client.post(path, headers=API_HEADERS, json=sent).json()["error"]
+        assert (error["param"], error["code"]) == ("logprobs", "parameter_not_supported")
 
 
 @pytest.mark.contract("AOAI-EMBEDDINGS")
@@ -107,9 +107,10 @@ def test_a_body_that_is_not_json_is_refused_wherever_the_parser_stopped(client):
 @pytest.mark.contract("MODEL-INFERENCE-CONTRACT")
 def test_another_publishers_model_is_told_apart_by_its_name(make_client):
     """Azure OpenAI's own words for an Azure OpenAI model, and the service's for any other."""
-    for model, code in (("gpt-4o-mini", "unknown_parameter"), ("Phi-4", "unrecognized_request_argument")):
+    others = dict.fromkeys(("Phi-4", "Mistral-Large-3", "Llama-4"), "unrecognized_request_argument")
+    for model, code in {"gpt-5.6-luna": "unknown_parameter", "gpt-4o-mini": None, **others}.items():
         config = base_config()
         config["deployments"][0]["model"] = model
         sent = {"model": "gpt-demo", "messages": [{"role": "user", "content": "hi"}], "no_such_field": 1}
         refused = make_client(config).post(f"{V1}/chat/completions", headers=API_HEADERS, json=sent)
-        assert (refused.status_code, refused.json()["error"]["code"]) == (400, code)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (400, code), model

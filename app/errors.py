@@ -94,10 +94,14 @@ def missed_model_deployment() -> JSONResponse:
     return Unnumbered(status_code=400, content={"error": error})
 
 
+def bare_error(message: str) -> JSONResponse:
+    """The 400 of a chat or account Responses body refused before a model was chosen: a type and a message."""
+    return Unnumbered(status_code=400, content={"error": {"type": "invalid_request_error", "message": message}})
+
+
 def unparsed_body(problem: str) -> JSONResponse:
     """The 400 for a chat or account Responses body that is not JSON (17 December 2026)."""
-    message = f"Failed to parse request body as json with error: {problem}"
-    return Unnumbered(status_code=400, content={"error": {"type": "invalid_request_error", "message": message}})
+    return bare_error(f"Failed to parse request body as json with error: {problem}")
 
 
 def operation_unsupported() -> JSONResponse:
@@ -446,13 +450,20 @@ def _embeddings_limit_headers(admission: Any) -> dict[str, str]:
     }
 
 
-def embeddings_rate_limit(admission: Any, model: str) -> JSONResponse:
-    """What v1 embeddings returned on 15 December 2026, which also named the region and tier."""
+def embeddings_rate_limit(admission: Any, model: str, api_version: str | None = None) -> JSONResponse:
+    """What v1 embeddings returned on 15 December 2026, which also named the region and tier.
+
+    The deployment endpoint named the operation another way, with the request's ``api_version`` (18 December 2026).
+    """
+    asked = "Creates an embedding vector representing the input text. under OpenAI Language Model Instance API"
+    if api_version is not None:
+        asked = f"Embeddings_Create under Azure OpenAI API version {api_version}"
     message = (
         f"Your requests to {model} for {model} have exceeded the call rate limit. This request was for "
-        "Creates an embedding vector representing the input text. under OpenAI Language Model Instance "
-        f"API. Please retry after {admission.retry_after_seconds} seconds."
+        f"{asked}. Please retry after {admission.retry_after_seconds} seconds."
     )
+    if api_version is not None:
+        message += " To increase your default rate limit, visit: https://aka.ms/oai/quotaincrease."
     return Unnumbered(
         status_code=429,
         content={"error": {"code": "RateLimitReached", "message": message}},

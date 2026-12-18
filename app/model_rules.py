@@ -30,6 +30,7 @@ from typing import Any
 
 from app import engine, refusals
 from app.config import Deployment
+from app.refusals import Publisher
 from app.tools import ToolCall
 
 
@@ -70,6 +71,10 @@ REASONING_MODELS: dict[str, ReasoningModel] = {
 }
 
 
+# The version live served of a model that does not reason, for a deployment that sets no model_version.
+VERSIONS = {"gpt-4o-mini": "2024-07-18"}
+
+
 def reasoning_model(deployment: Deployment) -> ReasoningModel | None:
     return REASONING_MODELS.get(deployment.model)
 
@@ -77,7 +82,7 @@ def reasoning_model(deployment: Deployment) -> ReasoningModel | None:
 def served_model(deployment: Deployment) -> str | None:
     """The model and version Azure names in ``x-ms-served-model``; None when the version is not known."""
     rules = reasoning_model(deployment)
-    version = deployment.model_version or (rules.version if rules else None)
+    version = deployment.model_version or (rules.version if rules else VERSIONS.get(deployment.model))
     return f"{deployment.model}-{version}" if version else None
 
 
@@ -134,12 +139,15 @@ def budget_too_small(deployment: Deployment, budget: int | None, *, tool_call: b
     return budget <= (UNFINISHED_FORMAT if formatted == "json_schema" else UNFINISHED_PLAIN)
 
 
-def other_publisher(deployment: Deployment) -> bool:
-    """Whether the deployment's model is not one of Azure OpenAI's, going by its name.
+def publisher(deployment: Deployment) -> Publisher:
+    """Whose model the deployment serves, going by its name, which decides how chat refuses.
 
-    The service refused some chat arguments for such a model itself, in words of its own.
+    One model of each was recorded: Mistral-Large-3 on 17 December 2026, gpt-4o-mini and Phi-4-mini-instruct on
+    18 December. A model of any other publisher is taken for Mistral's, which refuses the most.
     """
-    return re.match(r"(chat)?gpt-|o\d|codex|text-embedding-", deployment.model) is None
+    if re.match(r"(chat)?gpt-|o\d|codex|text-embedding-", deployment.model):
+        return Publisher.AZURE_OPENAI
+    return Publisher.PHI if re.match(r"phi-?\d", deployment.model, re.IGNORECASE) else Publisher.MISTRAL
 
 
 def check_responses(deployment: Deployment, body: dict[str, Any]) -> None:

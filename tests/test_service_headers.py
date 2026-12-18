@@ -4,7 +4,7 @@
 on the model routes' replies to a caller the service recognised, but for a
 project's Responses and ``/models`` embeddings. ``x-ms-region``,
 ``x-request-id`` and the rate headers depend on how far a request got. tests/test_live_surface_replies.py
-holds the same for the 393 requests ``make replay`` sends; these are the rest.
+holds the same for the 458 requests ``make replay`` sends; these are the rest.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ def recorded() -> list[dict[str, Any]]:
 @pytest.mark.contract("DATA-PLANE-REQUEST-IDS")
 def test_every_recorded_reply_had_a_request_id_and_the_fixtures_hold_no_real_one():
     replies = recorded()
-    assert len(replies) == 467
+    assert len(replies) == 533
     assert {seen["headers"][SERVICE] for seen in replies} == {"request-id"}
     # The one request that sent an id of its own got that id back, which the fixture holds as a placeholder.
     named = [seen for seen in replies if seen.get("sent_header", "").startswith(CLIENT)]

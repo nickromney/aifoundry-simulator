@@ -4502,6 +4502,2648 @@
    "metadata": {}
   }
  },
+ "k-reasoning-made-1": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "input": "How many primes are there below 200? Answer with the number.",
+   "max_output_tokens": 2000,
+   "reasoning": {
+    "effort": "high"
+   },
+   "store": false
+  },
+  "status": 200,
+  "path": "/responses",
+  "headers": {
+   "content-type": "application/json",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9985",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "x-ms-served-model": "gpt-5.6-luna-2026-07-09",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "resp_15",
+   "object": "response",
+   "created_at": 0,
+   "status": "completed",
+   "access_programs": {
+    "cyber": "standard"
+   },
+   "background": false,
+   "completed_at": 0,
+   "content_filters": [
+    {
+     "blocked": false,
+     "source_type": "prompt",
+     "content_filter_raw": [],
+     "content_filter_results": {
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "jailbreak": {
+       "detected": false,
+       "filtered": false
+      }
+     },
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 93,
+      "check_offset": 0
+     }
+    },
+    {
+     "blocked": false,
+     "source_type": "completion",
+     "content_filter_raw": [],
+     "content_filter_results": {
+      "protected_material_code": {
+       "detected": false,
+       "filtered": false
+      },
+      "protected_material_text": {
+       "detected": false,
+       "filtered": false
+      },
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      }
+     },
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 116,
+      "check_offset": 0
+     }
+    }
+   ],
+   "error": null,
+   "frequency_penalty": 0.0,
+   "image": {
+    "context_compression": "disabled"
+   },
+   "incomplete_details": null,
+   "input_transformations": [],
+   "instructions": null,
+   "max_output_tokens": 2000,
+   "max_tool_calls": null,
+   "model": "gpt-5.6-luna",
+   "moderation": null,
+   "output": [
+    {
+     "id": "rs_2",
+     "type": "reasoning",
+     "content": [],
+     "encrypted_content": "encrypted",
+     "summary": []
+    },
+    {
+     "id": "msg_15",
+     "type": "message",
+     "status": "completed",
+     "content": [
+      {
+       "type": "output_text",
+       "annotations": [],
+       "logprobs": [],
+       "text": "46"
+      }
+     ],
+     "phase": "final_answer",
+     "role": "assistant"
+    }
+   ],
+   "parallel_tool_calls": true,
+   "presence_penalty": 0.0,
+   "previous_response_id": null,
+   "prompt_cache_key": null,
+   "prompt_cache_retention": "24h",
+   "reasoning": {
+    "context": "all_turns",
+    "effort": "high",
+    "mode": "standard",
+    "summary": null
+   },
+   "safety_identifier": null,
+   "service_tier": "default",
+   "store": false,
+   "temperature": 1.0,
+   "text": {
+    "format": {
+     "type": "text"
+    },
+    "verbosity": "medium"
+   },
+   "tool_choice": "auto",
+   "tool_usage": {
+    "image_gen": {
+     "input_tokens": 0,
+     "input_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 0
+     },
+     "output_tokens": 0,
+     "output_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 0
+     },
+     "total_tokens": 0
+    },
+    "web_search": {
+     "num_requests": 0
+    }
+   },
+   "tools": [],
+   "top_logprobs": 0,
+   "top_p": 0.98,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 20,
+    "input_tokens_details": {
+     "cache_write_tokens": 0,
+     "cache_write_tokens_details": {
+      "ttl_12h_tokens": 0,
+      "ttl_30m_tokens": 0
+     },
+     "cached_tokens": 0
+    },
+    "output_tokens": 37,
+    "output_tokens_details": {
+     "reasoning_tokens": 30
+    },
+    "total_tokens": 57
+   },
+   "user": null,
+   "metadata": {}
+  }
+ },
+ "k-reasoning-made-2": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "input": "How many primes are there below 300? Answer with the number.",
+   "max_output_tokens": 2000,
+   "reasoning": {
+    "effort": "high"
+   },
+   "store": false
+  },
+  "status": 200,
+  "path": "/responses",
+  "headers": {
+   "content-type": "application/json",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9985",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "x-ms-served-model": "gpt-5.6-luna-2026-07-09",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "resp_16",
+   "object": "response",
+   "created_at": 0,
+   "status": "completed",
+   "access_programs": {
+    "cyber": "standard"
+   },
+   "background": false,
+   "completed_at": 0,
+   "content_filters": [
+    {
+     "blocked": false,
+     "source_type": "prompt",
+     "content_filter_raw": [],
+     "content_filter_results": {
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "jailbreak": {
+       "detected": false,
+       "filtered": false
+      }
+     },
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 93,
+      "check_offset": 0
+     }
+    },
+    {
+     "blocked": false,
+     "source_type": "completion",
+     "content_filter_raw": [],
+     "content_filter_results": {
+      "protected_material_code": {
+       "detected": false,
+       "filtered": false
+      },
+      "protected_material_text": {
+       "detected": false,
+       "filtered": false
+      },
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      }
+     },
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 89,
+      "check_offset": 0
+     }
+    }
+   ],
+   "error": null,
+   "frequency_penalty": 0.0,
+   "image": {
+    "context_compression": "disabled"
+   },
+   "incomplete_details": null,
+   "input_transformations": [],
+   "instructions": null,
+   "max_output_tokens": 2000,
+   "max_tool_calls": null,
+   "model": "gpt-5.6-luna",
+   "moderation": null,
+   "output": [
+    {
+     "id": "rs_3",
+     "type": "reasoning",
+     "content": [],
+     "encrypted_content": "encrypted",
+     "summary": []
+    },
+    {
+     "id": "msg_16",
+     "type": "message",
+     "status": "completed",
+     "content": [
+      {
+       "type": "output_text",
+       "annotations": [],
+       "logprobs": [],
+       "text": "62"
+      }
+     ],
+     "phase": "final_answer",
+     "role": "assistant"
+    }
+   ],
+   "parallel_tool_calls": true,
+   "presence_penalty": 0.0,
+   "previous_response_id": null,
+   "prompt_cache_key": null,
+   "prompt_cache_retention": "24h",
+   "reasoning": {
+    "context": "all_turns",
+    "effort": "high",
+    "mode": "standard",
+    "summary": null
+   },
+   "safety_identifier": null,
+   "service_tier": "default",
+   "store": false,
+   "temperature": 1.0,
+   "text": {
+    "format": {
+     "type": "text"
+    },
+    "verbosity": "medium"
+   },
+   "tool_choice": "auto",
+   "tool_usage": {
+    "image_gen": {
+     "input_tokens": 0,
+     "input_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 0
+     },
+     "output_tokens": 0,
+     "output_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 0
+     },
+     "total_tokens": 0
+    },
+    "web_search": {
+     "num_requests": 0
+    }
+   },
+   "tools": [],
+   "top_logprobs": 0,
+   "top_p": 0.98,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 20,
+    "input_tokens_details": {
+     "cache_write_tokens": 0,
+     "cache_write_tokens_details": {
+      "ttl_12h_tokens": 0,
+      "ttl_30m_tokens": 0
+     },
+     "cached_tokens": 0
+    },
+    "output_tokens": 34,
+    "output_tokens_details": {
+     "reasoning_tokens": 27
+    },
+    "total_tokens": 54
+   },
+   "user": null,
+   "metadata": {}
+  }
+ },
+ "k-reasoning-made-3": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "input": "How many primes are there below 400? Answer with the number.",
+   "max_output_tokens": 2000,
+   "reasoning": {
+    "effort": "high"
+   },
+   "store": false
+  },
+  "status": 200,
+  "path": "/responses",
+  "headers": {
+   "content-type": "application/json",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9985",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "x-ms-served-model": "gpt-5.6-luna-2026-07-09",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "resp_17",
+   "object": "response",
+   "created_at": 0,
+   "status": "completed",
+   "access_programs": {
+    "cyber": "standard"
+   },
+   "background": false,
+   "completed_at": 0,
+   "content_filters": [
+    {
+     "blocked": false,
+     "source_type": "prompt",
+     "content_filter_raw": [],
+     "content_filter_results": {
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "jailbreak": {
+       "detected": false,
+       "filtered": false
+      }
+     },
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 93,
+      "check_offset": 0
+     }
+    },
+    {
+     "blocked": false,
+     "source_type": "completion",
+     "content_filter_raw": [],
+     "content_filter_results": {
+      "protected_material_code": {
+       "detected": false,
+       "filtered": false
+      },
+      "protected_material_text": {
+       "detected": false,
+       "filtered": false
+      },
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      }
+     },
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 102,
+      "check_offset": 0
+     }
+    }
+   ],
+   "error": null,
+   "frequency_penalty": 0.0,
+   "image": {
+    "context_compression": "disabled"
+   },
+   "incomplete_details": null,
+   "input_transformations": [],
+   "instructions": null,
+   "max_output_tokens": 2000,
+   "max_tool_calls": null,
+   "model": "gpt-5.6-luna",
+   "moderation": null,
+   "output": [
+    {
+     "id": "rs_4",
+     "type": "reasoning",
+     "content": [],
+     "encrypted_content": "encrypted",
+     "summary": []
+    },
+    {
+     "id": "msg_17",
+     "type": "message",
+     "status": "completed",
+     "content": [
+      {
+       "type": "output_text",
+       "annotations": [],
+       "logprobs": [],
+       "text": "78"
+      }
+     ],
+     "phase": "final_answer",
+     "role": "assistant"
+    }
+   ],
+   "parallel_tool_calls": true,
+   "presence_penalty": 0.0,
+   "previous_response_id": null,
+   "prompt_cache_key": null,
+   "prompt_cache_retention": "24h",
+   "reasoning": {
+    "context": "all_turns",
+    "effort": "high",
+    "mode": "standard",
+    "summary": null
+   },
+   "safety_identifier": null,
+   "service_tier": "default",
+   "store": false,
+   "temperature": 1.0,
+   "text": {
+    "format": {
+     "type": "text"
+    },
+    "verbosity": "medium"
+   },
+   "tool_choice": "auto",
+   "tool_usage": {
+    "image_gen": {
+     "input_tokens": 0,
+     "input_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 0
+     },
+     "output_tokens": 0,
+     "output_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 0
+     },
+     "total_tokens": 0
+    },
+    "web_search": {
+     "num_requests": 0
+    }
+   },
+   "tools": [],
+   "top_logprobs": 0,
+   "top_p": 0.98,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 20,
+    "input_tokens_details": {
+     "cache_write_tokens": 0,
+     "cache_write_tokens_details": {
+      "ttl_12h_tokens": 0,
+      "ttl_30m_tokens": 0
+     },
+     "cached_tokens": 0
+    },
+    "output_tokens": 40,
+    "output_tokens_details": {
+     "reasoning_tokens": 33
+    },
+    "total_tokens": 60
+   },
+   "user": null,
+   "metadata": {}
+  }
+ },
+ "k2-without-project": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "input": [
+    {
+     "id": "rs_4",
+     "type": "reasoning",
+     "content": [],
+     "summary": []
+    },
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_output_tokens": 16,
+   "reasoning": {
+    "effort": "none"
+   },
+   "store": false
+  },
+  "status": 200,
+  "path": "/responses",
+  "endpoint": "project",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9997",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "x-ms-served-model": "gpt-5.6-luna-2026-07-09",
+   "openai-processing-ms": "572",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "metadata": {},
+   "top_logprobs": 0,
+   "temperature": 1,
+   "top_p": 0.98,
+   "prompt_cache_retention": "24h",
+   "model": "gpt-5.6-luna",
+   "background": false,
+   "text": {
+    "format": {
+     "type": "text"
+    },
+    "verbosity": "medium"
+   },
+   "tools": [],
+   "tool_choice": "auto",
+   "image": {
+    "context_compression": "disabled"
+   },
+   "service_tier": "default",
+   "truncation": "disabled",
+   "id": "resp_18",
+   "object": "response",
+   "status": "completed",
+   "access_programs": {
+    "cyber": "standard"
+   },
+   "created_at": 0,
+   "completed_at": 0,
+   "error": null,
+   "incomplete_details": null,
+   "input_transformations": [],
+   "output": [
+    {
+     "type": "message",
+     "id": "msg_18",
+     "response_id": "resp_18",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_text",
+       "text": "pong",
+       "annotations": [],
+       "logprobs": []
+      }
+     ],
+     "phase": "final_answer",
+     "status": "completed"
+    }
+   ],
+   "reasoning": {
+    "mode": "standard",
+    "effort": "none",
+    "summary": null,
+    "context": "all_turns"
+   },
+   "instructions": null,
+   "usage": {
+    "input_tokens": 9,
+    "input_tokens_details": {
+     "cached_tokens": 0,
+     "cache_write_tokens": 0,
+     "cache_write_tokens_details": {
+      "ttl_30m_tokens": 0,
+      "ttl_12h_tokens": 0
+     }
+    },
+    "output_tokens": 5,
+    "output_tokens_details": {
+     "reasoning_tokens": 0
+    },
+    "total_tokens": 14
+   },
+   "tool_usage": {
+    "image_gen": {
+     "input_tokens": 0,
+     "total_tokens": 0,
+     "output_tokens": 0,
+     "output_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 0
+     },
+     "input_tokens_details": {
+      "text_tokens": 0,
+      "image_tokens": 0
+     }
+    },
+    "web_search": {
+     "num_requests": 0
+    }
+   },
+   "parallel_tool_calls": true,
+   "max_output_tokens": 16,
+   "agent_reference": null,
+   "content_filters": [
+    {
+     "blocked": false,
+     "source_type": "prompt",
+     "content_filter_results": {
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "jailbreak": {
+       "filtered": false,
+       "detected": false
+      }
+     },
+     "content_filter_raw": [],
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 45,
+      "check_offset": 0
+     }
+    },
+    {
+     "blocked": false,
+     "source_type": "completion",
+     "content_filter_results": {
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "protected_material_text": {
+       "filtered": false,
+       "detected": false
+      },
+      "protected_material_code": {
+       "filtered": false,
+       "detected": false
+      }
+     },
+     "content_filter_raw": [],
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 4,
+      "check_offset": 0
+     }
+    }
+   ]
+  }
+ },
+ "k2-without-stored": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "input": [
+    {
+     "id": "rs_3",
+     "type": "reasoning",
+     "content": [],
+     "summary": []
+    },
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_output_tokens": 16,
+   "reasoning": {
+    "effort": "none"
+   }
+  },
+  "status": 200,
+  "path": "/responses",
+  "headers": {
+   "content-type": "application/json",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9997",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "x-ms-served-model": "gpt-5.6-luna-2026-07-09",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "resp_19",
+   "object": "response",
+   "created_at": 0,
+   "status": "completed",
+   "access_programs": {
+    "cyber": "standard"
+   },
+   "background": false,
+   "completed_at": 0,
+   "content_filters": [
+    {
+     "blocked": false,
+     "source_type": "prompt",
+     "content_filter_raw": [],
+     "content_filter_results": {
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "jailbreak": {
+       "detected": false,
+       "filtered": false
+      }
+     },
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 45,
+      "check_offset": 0
+     }
+    },
+    {
+     "blocked": false,
+     "source_type": "completion",
+     "content_filter_raw": [],
+     "content_filter_results": {
+      "protected_material_text": {
+       "detected": false,
+       "filtered": false
+      },
+      "protected_material_code": {
+       "detected": false,
+       "filtered": false
+      },
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      }
+     },
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 4,
+      "check_offset": 0
+     }
+    }
+   ],
+   "error": null,
+   "frequency_penalty": 0.0,
+   "image": {
+    "context_compression": "disabled"
+   },
+   "incomplete_details": null,
+   "input_transformations": [],
+   "instructions": null,
+   "max_output_tokens": 16,
+   "max_tool_calls": null,
+   "model": "gpt-5.6-luna",
+   "moderation": null,
+   "output": [
+    {
+     "id": "msg_19",
+     "type": "message",
+     "status": "completed",
+     "content": [
+      {
+       "type": "output_text",
+       "annotations": [],
+       "logprobs": [],
+       "text": "pong"
+      }
+     ],
+     "phase": "final_answer",
+     "role": "assistant"
+    }
+   ],
+   "parallel_tool_calls": true,
+   "presence_penalty": 0.0,
+   "previous_response_id": null,
+   "prompt_cache_key": null,
+   "prompt_cache_retention": "24h",
+   "reasoning": {
+    "context": "all_turns",
+    "effort": "none",
+    "mode": "standard",
+    "summary": null
+   },
+   "safety_identifier": null,
+   "service_tier": "default",
+   "store": true,
+   "temperature": 1.0,
+   "text": {
+    "format": {
+     "type": "text"
+    },
+    "verbosity": "medium"
+   },
+   "tool_choice": "auto",
+   "tool_usage": {
+    "image_gen": {
+     "input_tokens": 0,
+     "input_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 0
+     },
+     "output_tokens": 0,
+     "output_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 0
+     },
+     "total_tokens": 0
+    },
+    "web_search": {
+     "num_requests": 0
+    }
+   },
+   "tools": [],
+   "top_logprobs": 0,
+   "top_p": 0.98,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 9,
+    "input_tokens_details": {
+     "cache_write_tokens": 0,
+     "cache_write_tokens_details": {
+      "ttl_12h_tokens": 0,
+      "ttl_30m_tokens": 0
+     },
+     "cached_tokens": 0
+    },
+    "output_tokens": 5,
+    "output_tokens_details": {
+     "reasoning_tokens": 0
+    },
+    "total_tokens": 14
+   },
+   "user": null,
+   "metadata": {}
+  }
+ },
+ "k2-without-unstored": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "input": [
+    {
+     "id": "rs_2",
+     "type": "reasoning",
+     "content": [],
+     "summary": []
+    },
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_output_tokens": 16,
+   "reasoning": {
+    "effort": "none"
+   },
+   "store": false
+  },
+  "status": 200,
+  "path": "/responses",
+  "headers": {
+   "content-type": "application/json",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9997",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "x-ms-served-model": "gpt-5.6-luna-2026-07-09",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "resp_20",
+   "object": "response",
+   "created_at": 0,
+   "status": "completed",
+   "access_programs": {
+    "cyber": "standard"
+   },
+   "background": false,
+   "completed_at": 0,
+   "content_filters": [
+    {
+     "blocked": false,
+     "source_type": "prompt",
+     "content_filter_raw": [],
+     "content_filter_results": {
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "jailbreak": {
+       "detected": false,
+       "filtered": false
+      }
+     },
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 45,
+      "check_offset": 0
+     }
+    },
+    {
+     "blocked": false,
+     "source_type": "completion",
+     "content_filter_raw": [],
+     "content_filter_results": {
+      "protected_material_text": {
+       "detected": false,
+       "filtered": false
+      },
+      "protected_material_code": {
+       "detected": false,
+       "filtered": false
+      },
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      }
+     },
+     "content_filter_offsets": {
+      "start_offset": 0,
+      "end_offset": 4,
+      "check_offset": 0
+     }
+    }
+   ],
+   "error": null,
+   "frequency_penalty": 0.0,
+   "image": {
+    "context_compression": "disabled"
+   },
+   "incomplete_details": null,
+   "input_transformations": [],
+   "instructions": null,
+   "max_output_tokens": 16,
+   "max_tool_calls": null,
+   "model": "gpt-5.6-luna",
+   "moderation": null,
+   "output": [
+    {
+     "id": "msg_20",
+     "type": "message",
+     "status": "completed",
+     "content": [
+      {
+       "type": "output_text",
+       "annotations": [],
+       "logprobs": [],
+       "text": "pong"
+      }
+     ],
+     "phase": "final_answer",
+     "role": "assistant"
+    }
+   ],
+   "parallel_tool_calls": true,
+   "presence_penalty": 0.0,
+   "previous_response_id": null,
+   "prompt_cache_key": null,
+   "prompt_cache_retention": "24h",
+   "reasoning": {
+    "context": "all_turns",
+    "effort": "none",
+    "mode": "standard",
+    "summary": null
+   },
+   "safety_identifier": null,
+   "service_tier": "default",
+   "store": false,
+   "temperature": 1.0,
+   "text": {
+    "format": {
+     "type": "text"
+    },
+    "verbosity": "medium"
+   },
+   "tool_choice": "auto",
+   "tool_usage": {
+    "image_gen": {
+     "input_tokens": 0,
+     "input_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 0
+     },
+     "output_tokens": 0,
+     "output_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 0
+     },
+     "total_tokens": 0
+    },
+    "web_search": {
+     "num_requests": 0
+    }
+   },
+   "tools": [],
+   "top_logprobs": 0,
+   "top_p": 0.98,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 9,
+    "input_tokens_details": {
+     "cache_write_tokens": 0,
+     "cache_write_tokens_details": {
+      "ttl_12h_tokens": 0,
+      "ttl_30m_tokens": 0
+     },
+     "cached_tokens": 0
+    },
+    "output_tokens": 5,
+    "output_tokens_details": {
+     "reasoning_tokens": 0
+    },
+    "total_tokens": 14
+   },
+   "user": null,
+   "metadata": {}
+  }
+ },
+ "l-chat-messages-empty-account": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "messages": [],
+   "max_completion_tokens": 16,
+   "reasoning_effort": "none"
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid 'messages': empty array. Expected an array with minimum length 1, but got an empty array instead.",
+    "type": "invalid_request_error",
+    "param": "messages",
+    "code": "empty_array"
+   }
+  }
+ },
+ "l-chat-messages-text-account": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "messages": "Return pong.",
+   "max_completion_tokens": 16,
+   "reasoning_effort": "none"
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid type for 'messages': expected an array of objects, but got a string instead.",
+    "type": "invalid_request_error",
+    "param": "messages",
+    "code": "invalid_type"
+   }
+  }
+ },
+ "l-chat-role-account": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "messages": [
+    {
+     "role": "nobody",
+     "content": "Return pong."
+    }
+   ],
+   "max_completion_tokens": 16,
+   "reasoning_effort": "none"
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid value: 'nobody'. Supported values are: 'system', 'assistant', 'user', 'function', 'tool', and 'developer'.",
+    "type": "invalid_request_error",
+    "param": "messages[0].role",
+    "code": "invalid_value"
+   }
+  }
+ },
+ "l-chat-service-tier-account": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_completion_tokens": 16,
+   "reasoning_effort": "none",
+   "service_tier": "nonsense"
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid value: 'nonsense'. Supported values are: 'auto', 'default', 'fast', 'flex', and 'priority'.",
+    "type": "invalid_request_error",
+    "param": "service_tier",
+    "code": "invalid_value"
+   }
+  }
+ },
+ "l-chat-stream-text-account": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_completion_tokens": 16,
+   "reasoning_effort": "none",
+   "stream": "x"
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid type for 'stream': expected a boolean, but got a string instead.",
+    "type": "invalid_request_error",
+    "param": "stream",
+    "code": "invalid_type"
+   }
+  }
+ },
+ "l-chat-temperature-9-account": {
+  "request": {
+   "model": "gpt-5.6-luna",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_completion_tokens": 16,
+   "reasoning_effort": "none",
+   "temperature": 9
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid 'temperature': decimal above maximum value. Expected a value <= 2, but got 9 instead.",
+    "type": "invalid_request_error",
+    "param": "temperature",
+    "code": "decimal_above_max_value"
+   }
+  }
+ },
+ "l-embeddings-dimensions-0-account": {
+  "request": {
+   "model": "text-embedding-3-small",
+   "input": [
+    "pong"
+   ],
+   "dimensions": 0
+  },
+  "status": 400,
+  "path": "/embeddings",
+  "headers": {
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ratelimit-limit-tokens": "1000",
+   "x-ms-region": "region",
+   "x-request-id": "request-id",
+   "x-ratelimit-remaining-tokens": "999",
+   "x-ms-client-request-id": "Not-Set"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid value for 'dimensions' = 0. Must be greater than 0.",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
+   }
+  }
+ },
+ "l-embeddings-dimensions-text-account": {
+  "request": {
+   "model": "text-embedding-3-small",
+   "input": [
+    "pong"
+   ],
+   "dimensions": "8"
+  },
+  "status": 400,
+  "path": "/embeddings",
+  "headers": {
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ratelimit-limit-tokens": "1000",
+   "x-ms-region": "region",
+   "x-request-id": "request-id",
+   "x-ratelimit-remaining-tokens": "998",
+   "x-ms-client-request-id": "Not-Set"
+  },
+  "body": {
+   "error": {
+    "message": "'8' is not of type 'integer' - 'dimensions'",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
+   }
+  }
+ },
+ "l-embeddings-input-number-account": {
+  "request": {
+   "model": "text-embedding-3-small",
+   "input": 7
+  },
+  "status": 400,
+  "path": "/embeddings",
+  "headers": {
+   "content-type": "application/json",
+   "apim-request-id": "request-id",
+   "x-ratelimit-limit-tokens": "1000",
+   "x-ms-region": "region",
+   "x-request-id": "request-id",
+   "x-ratelimit-remaining-tokens": "997",
+   "x-ms-client-request-id": "Not-Set"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid 'input': expected a string or token array.",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
+   }
+  }
+ },
+ "l-not-object-list-chat-account": {
+  "request": "[]",
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "type": "invalid_request_error",
+    "message": "Request body must be a JSON object."
+   }
+  },
+  "raw": true
+ },
+ "l-not-object-list-embeddings-account": {
+  "request": "[]",
+  "status": 404,
+  "path": "/embeddings",
+  "headers": {
+   "content-type": "application/json",
+   "x-ms-client-request-id": "Not-Set",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "DeploymentNotFound",
+    "message": "The API deployment for this resource does not exist. If you created the deployment within the last 5 minutes, please wait a moment and try again."
+   }
+  },
+  "raw": true
+ },
+ "l-not-object-list-responses-account": {
+  "request": "[]",
+  "status": 400,
+  "path": "/responses",
+  "headers": {
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "type": "invalid_request_error",
+    "message": "Request body must be a JSON object."
+   }
+  },
+  "raw": true
+ },
+ "l-not-object-list-responses-project": {
+  "request": "[]",
+  "status": 400,
+  "path": "/responses",
+  "endpoint": "project",
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "invalid_payload",
+    "message": "Expected object, got Array [Request ID: request-id]",
+    "param": "",
+    "type": "invalid_request_error",
+    "details": [
+     {
+      "code": "ValidationError",
+      "message": "Expected object, got Array",
+      "param": "",
+      "type": "error",
+      "details": []
+     }
+    ],
+    "additionalInfo": {
+     "request_id": "request-id"
+    }
+   }
+  },
+  "raw": true
+ },
+ "l-not-object-text-chat-account": {
+  "request": "\"pong\"",
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "type": "invalid_request_error",
+    "message": "Request body must be a JSON object."
+   }
+  },
+  "raw": true
+ },
+ "l-not-object-text-embeddings-account": {
+  "request": "\"pong\"",
+  "status": 404,
+  "path": "/embeddings",
+  "headers": {
+   "content-type": "application/json",
+   "x-ms-client-request-id": "Not-Set",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "DeploymentNotFound",
+    "message": "The API deployment for this resource does not exist. If you created the deployment within the last 5 minutes, please wait a moment and try again."
+   }
+  },
+  "raw": true
+ },
+ "l-not-object-text-responses-account": {
+  "request": "\"pong\"",
+  "status": 400,
+  "path": "/responses",
+  "headers": {
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "type": "invalid_request_error",
+    "message": "Request body must be a JSON object."
+   }
+  },
+  "raw": true
+ },
+ "l-not-object-text-responses-project": {
+  "request": "\"pong\"",
+  "status": 400,
+  "path": "/responses",
+  "endpoint": "project",
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "invalid_payload",
+    "message": "Expected object, got String [Request ID: request-id]",
+    "param": "",
+    "type": "invalid_request_error",
+    "details": [
+     {
+      "code": "ValidationError",
+      "message": "Expected object, got String",
+      "param": "",
+      "type": "error",
+      "details": []
+     }
+    ],
+    "additionalInfo": {
+     "request_id": "request-id"
+    }
+   }
+  },
+  "raw": true
+ },
+ "l-tokens-deployment": {
+  "request": {
+   "model": "text-embedding-3-small",
+   "input": "<2049 strings>"
+  },
+  "status": 429,
+  "path": "/openai/deployments/text-embedding-3-small/embeddings?api-version=2024-10-21",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "retry-after": "60",
+   "x-ratelimit-reset-tokens": "60",
+   "x-ratelimit-limit-tokens": "1000",
+   "x-ms-client-request-id": "Not-Set",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "RateLimitReached",
+    "message": "Your requests to text-embedding-3-small for text-embedding-3-small in region have exceeded the call rate limit for your current AIServices S0 pricing tier. This request was for Embeddings_Create under Azure OpenAI API version 2024-10-21. Please retry after 60 seconds. To increase your default rate limit, visit: https://aka.ms/oai/quotaincrease."
+   }
+  }
+ },
+ "o-answer-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16
+  },
+  "status": 200,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-ms-served-model": "gpt-4o-mini-2024-07-18",
+   "x-ratelimit-limit-requests": "100",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-remaining-requests": "99",
+   "x-ratelimit-remaining-tokens": "9990",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "x-ratelimit-reset-requests": "0",
+   "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "choices": [
+    {
+     "content_filter_results": {
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "protected_material_code": {
+       "detected": false,
+       "filtered": false
+      },
+      "protected_material_text": {
+       "detected": false,
+       "filtered": false
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      }
+     },
+     "finish_reason": "length",
+     "index": 0,
+     "logprobs": null,
+     "message": {
+      "annotations": [],
+      "content": "Pong! 🎮 Would you like to play or talk about the game?",
+      "refusal": null,
+      "role": "assistant"
+     }
+    }
+   ],
+   "created": 0,
+   "id": "chatcmpl-2",
+   "model": "gpt-4o-mini-2024-07-18",
+   "object": "chat.completion",
+   "prompt_filter_results": [
+    {
+     "prompt_index": 0,
+     "content_filter_results": {
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "jailbreak": {
+       "detected": false,
+       "filtered": false
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      }
+     }
+    }
+   ],
+   "routing": {
+    "serving_pipereplica": "replica"
+   },
+   "service_tier": "default",
+   "system_fingerprint": "fp_12d3b0b987",
+   "usage": {
+    "completion_tokens": 16,
+    "completion_tokens_details": {
+     "accepted_prediction_tokens": 0,
+     "audio_tokens": 0,
+     "reasoning_tokens": 0,
+     "rejected_prediction_tokens": 0
+    },
+    "latency_checkpoint": {
+     "engine_tbt_ms": 9,
+     "engine_ttft_ms": 30,
+     "engine_ttlt_ms": 171,
+     "pre_inference_ms": 99,
+     "service_tbt_ms": 9,
+     "service_ttft_ms": 165,
+     "service_ttlt_ms": 301,
+     "user_visible_ttft_ms": 66
+    },
+    "prompt_tokens": 10,
+    "prompt_tokens_details": {
+     "audio_tokens": 0,
+     "cached_tokens": 0
+    },
+    "total_tokens": 26
+   }
+  }
+ },
+ "o-extra-drop-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "no_such_field": 1
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Unrecognized request argument supplied: no_such_field",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
+   }
+  },
+  "sent_header": "extra-parameters: drop"
+ },
+ "o-extra-error-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "no_such_field": 1
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Unrecognized request argument supplied: no_such_field",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
+   }
+  },
+  "sent_header": "extra-parameters: error"
+ },
+ "o-extra-pass-through-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "no_such_field": 1
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Unrecognized request argument supplied: no_such_field",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
+   }
+  },
+  "sent_header": "extra-parameters: pass-through"
+ },
+ "o-logprobs-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "logprobs": true
+  },
+  "status": 200,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-ms-served-model": "gpt-4o-mini-2024-07-18",
+   "x-ratelimit-limit-requests": "100",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-remaining-requests": "99",
+   "x-ratelimit-remaining-tokens": "9990",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "x-ratelimit-reset-requests": "0",
+   "x-ratelimit-reset-tokens": "0",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "choices": [
+    {
+     "content_filter_results": {
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "protected_material_code": {
+       "detected": false,
+       "filtered": false
+      },
+      "protected_material_text": {
+       "detected": false,
+       "filtered": false
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      }
+     },
+     "finish_reason": "stop",
+     "index": 0,
+     "logprobs": {
+      "content": [
+       {
+        "bytes": [
+         80
+        ],
+        "logprob": -0.011529576033353806,
+        "token": "P",
+        "top_logprobs": []
+       },
+       {
+        "bytes": [
+         111,
+         110,
+         103
+        ],
+        "logprob": -0.0001584850688232109,
+        "token": "ong",
+        "top_logprobs": []
+       },
+       {
+        "bytes": [
+         33
+        ],
+        "logprob": -0.046701498329639435,
+        "token": "!",
+        "top_logprobs": []
+       },
+       {
+        "bytes": [
+         32,
+         240,
+         159,
+         142
+        ],
+        "logprob": -0.6717154383659363,
+        "token": " \\xf0\\x9f\\x8e",
+        "top_logprobs": []
+       },
+       {
+        "bytes": [
+         190
+        ],
+        "logprob": -1.8071179389953613,
+        "token": "\\xbe",
+        "top_logprobs": []
+       },
+       {
+        "bytes": [
+         32,
+         72,
+         111,
+         119
+        ],
+        "logprob": -0.16813401877880096,
+        "token": " How",
+        "top_logprobs": []
+       },
+       {
+        "bytes": [
+         32,
+         99,
+         97,
+         110
+        ],
+        "logprob": -0.007021780125796795,
+        "token": " can",
+        "top_logprobs": []
+       },
+       {
+        "bytes": [
+         32,
+         73
+        ],
+        "logprob": -9.088346359931165e-07,
+        "token": " I",
+        "top_logprobs": []
+       },
+       {
+        "bytes": [
+         32,
+         97,
+         115,
+         115,
+         105,
+         115,
+         116
+        ],
+        "logprob": -0.0031808018684387207,
+        "token": " assist",
+        "top_logprobs": []
+       },
+       {
+        "bytes": [
+         32,
+         121,
+         111,
+         117
+        ],
+        "logprob": -9.088346359931165e-07,
+        "token": " you",
+        "top_logprobs": []
+       },
+       {
+        "bytes": [
+         32,
+         102,
+         117,
+         114,
+         116,
+         104,
+         101,
+         114
+        ],
+        "logprob": -0.1455603688955307,
+        "token": " further",
+        "top_logprobs": []
+       },
+       {
+        "bytes": [
+         63
+        ],
+        "logprob": -0.011691223829984665,
+        "token": "?",
+        "top_logprobs": []
+       }
+      ],
+      "refusal": null
+     },
+     "message": {
+      "annotations": [],
+      "content": "Pong! 🎾 How can I assist you further?",
+      "refusal": null,
+      "role": "assistant"
+     }
+    }
+   ],
+   "created": 0,
+   "id": "chatcmpl-3",
+   "model": "gpt-4o-mini-2024-07-18",
+   "object": "chat.completion",
+   "prompt_filter_results": [
+    {
+     "prompt_index": 0,
+     "content_filter_results": {
+      "hate": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "jailbreak": {
+       "detected": false,
+       "filtered": false
+      },
+      "self_harm": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "sexual": {
+       "filtered": false,
+       "severity": "safe"
+      },
+      "violence": {
+       "filtered": false,
+       "severity": "safe"
+      }
+     }
+    }
+   ],
+   "routing": {
+    "serving_pipereplica": "replica"
+   },
+   "service_tier": "default",
+   "system_fingerprint": "fp_12d3b0b987",
+   "usage": {
+    "completion_tokens": 12,
+    "completion_tokens_details": {
+     "accepted_prediction_tokens": 0,
+     "audio_tokens": 0,
+     "reasoning_tokens": 0,
+     "rejected_prediction_tokens": 0
+    },
+    "latency_checkpoint": {
+     "engine_tbt_ms": 7,
+     "engine_ttft_ms": 23,
+     "engine_ttlt_ms": 113,
+     "pre_inference_ms": 119,
+     "service_tbt_ms": 7,
+     "service_ttft_ms": 246,
+     "service_ttlt_ms": 331,
+     "user_visible_ttft_ms": 127
+    },
+    "prompt_tokens": 10,
+    "prompt_tokens_details": {
+     "audio_tokens": 0,
+     "cached_tokens": 0
+    },
+    "total_tokens": 22
+   }
+  }
+ },
+ "o-messages-empty-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [],
+   "max_tokens": 16
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid 'messages': empty array. Expected an array with minimum length 1, but got an empty array instead.",
+    "type": "invalid_request_error",
+    "param": "messages",
+    "code": "empty_array"
+   }
+  }
+ },
+ "o-messages-text-account": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": "Return pong.",
+   "max_tokens": 16
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid type for 'messages': expected an array of objects, but got a string instead.",
+    "type": "invalid_request_error",
+    "param": "messages",
+    "code": "invalid_type"
+   }
+  }
+ },
+ "o-messages-text-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": "Return pong.",
+   "max_tokens": 16
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid type for 'messages': expected an array of objects, but got a string instead.",
+    "type": "invalid_request_error",
+    "param": "messages",
+    "code": "invalid_type"
+   }
+  }
+ },
+ "o-missing-model-models": {
+  "request": {
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "type": "invalid_request_error",
+    "message": "Missed model deployment"
+   }
+  }
+ },
+ "o-not-json-models": {
+  "request": "{\"model\": ",
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "type": "invalid_request_error",
+    "message": "Failed to parse request body as json with error: Unexpected end when deserializing object. Path 'model', line 1, position 10."
+   }
+  },
+  "raw": true
+ },
+ "o-role-account": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "nobody",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid value: 'nobody'. Supported values are: 'system', 'assistant', 'user', 'function', 'tool', and 'developer'.",
+    "type": "invalid_request_error",
+    "param": "messages[0].role",
+    "code": "invalid_value"
+   }
+  }
+ },
+ "o-role-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "nobody",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid value: 'nobody'. Supported values are: 'system', 'assistant', 'user', 'function', 'tool', and 'developer'.",
+    "type": "invalid_request_error",
+    "param": "messages[0].role",
+    "code": "invalid_value"
+   }
+  }
+ },
+ "o-service-tier-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "service_tier": "nonsense"
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid value: 'nonsense'. Supported values are: 'auto', 'default', 'fast', 'flex', and 'priority'.",
+    "type": "invalid_request_error",
+    "param": "service_tier",
+    "code": "invalid_value"
+   }
+  }
+ },
+ "o-stream-number-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "stream": 1
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid type for 'stream': expected a boolean, but got an integer instead.",
+    "type": "invalid_request_error",
+    "param": "stream",
+    "code": "invalid_type"
+   }
+  }
+ },
+ "o-stream-text-account": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "stream": "x"
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid type for 'stream': expected a boolean, but got a string instead.",
+    "type": "invalid_request_error",
+    "param": "stream",
+    "code": "invalid_type"
+   }
+  }
+ },
+ "o-stream-text-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "stream": "x"
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid type for 'stream': expected a boolean, but got a string instead.",
+    "type": "invalid_request_error",
+    "param": "stream",
+    "code": "invalid_type"
+   }
+  }
+ },
+ "o-stream-true-text-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "stream": "true"
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid type for 'stream': expected a boolean, but got a string instead.",
+    "type": "invalid_request_error",
+    "param": "stream",
+    "code": "invalid_type"
+   }
+  }
+ },
+ "o-temperature-9-account": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "temperature": 9
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid 'temperature': decimal above maximum value. Expected a value <= 2, but got 9 instead.",
+    "type": "invalid_request_error",
+    "param": "temperature",
+    "code": "decimal_above_max_value"
+   }
+  }
+ },
+ "o-temperature-9-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "temperature": 9
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Invalid 'temperature': decimal above maximum value. Expected a value <= 2, but got 9 instead.",
+    "type": "invalid_request_error",
+    "param": "temperature",
+    "code": "decimal_above_max_value"
+   }
+  }
+ },
+ "o-unknown-field-account": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "no_such_field": 1
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Unrecognized request argument supplied: no_such_field",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
+   }
+  }
+ },
+ "o-unknown-field-models": {
+  "request": {
+   "model": "tmp-openai",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "no_such_field": 1
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "message": "Unrecognized request argument supplied: no_such_field",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
+   }
+  }
+ },
  "p-answer-models": {
   "request": {
    "model": "tmp-mistral",
@@ -4970,6 +7612,1487 @@
     "message": "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"no_such_field\"],\"msg\":\"Extra inputs are not permitted\",\"input\":1}]}",
     "status": 422
    }
+  }
+ },
+ "q-answer-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16
+  },
+  "status": 200,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9978",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "chatcmpl-request-id",
+   "model": "phi4-mini-instruct",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "\"Return Pong? Apologies, but I'm just a text-based AI and currently",
+      "tool_calls": []
+     },
+     "finish_reason": "length"
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 6,
+    "completion_tokens": 16,
+    "total_tokens": 22
+   },
+   "created": 0,
+   "object": "chat.completion",
+   "prompt_filter_results": null
+  }
+ },
+ "q-extra-drop-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "no_such_field": 1
+  },
+  "status": 200,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9973",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "chatcmpl-request-id",
+   "model": "phi4-mini-instruct",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "Certainly! Here's a pong game using Python's `turtle` graphics library:\n\n",
+      "tool_calls": []
+     },
+     "finish_reason": "length"
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 6,
+    "completion_tokens": 16,
+    "total_tokens": 22
+   },
+   "created": 0,
+   "object": "chat.completion",
+   "prompt_filter_results": null
+  },
+  "sent_header": "extra-parameters: drop"
+ },
+ "q-extra-error-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "no_such_field": 1
+  },
+  "status": 200,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9973",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "chatcmpl-request-id",
+   "model": "phi4-mini-instruct",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "Return \"pong\" when you see or hear this instruction. If in a real",
+      "tool_calls": []
+     },
+     "finish_reason": "length"
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 6,
+    "completion_tokens": 16,
+    "total_tokens": 22
+   },
+   "created": 0,
+   "object": "chat.completion",
+   "prompt_filter_results": null
+  },
+  "sent_header": "extra-parameters: error"
+ },
+ "q-extra-pass-through-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "no_such_field": 1
+  },
+  "status": 200,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9973",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "chatcmpl-request-id",
+   "model": "phi4-mini-instruct",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "Certainly! If you're implying that you'd like to see information about the game of table",
+      "tool_calls": []
+     },
+     "finish_reason": "length"
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 6,
+    "completion_tokens": 16,
+    "total_tokens": 22
+   },
+   "created": 0,
+   "object": "chat.completion",
+   "prompt_filter_results": null
+  },
+  "sent_header": "extra-parameters: pass-through"
+ },
+ "q-logprobs-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "logprobs": true
+  },
+  "status": 200,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9974",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "chatcmpl-request-id",
+   "model": "phi4-mini-instruct",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "Pong! How can I assist you further?",
+      "tool_calls": []
+     },
+     "finish_reason": "stop"
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 6,
+    "completion_tokens": 11,
+    "total_tokens": 17
+   },
+   "created": 0,
+   "object": "chat.completion",
+   "prompt_filter_results": null
+  }
+ },
+ "q-messages-empty-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [],
+   "max_tokens": 16
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-ms-error-code": "invalid_request_error",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9988",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "invalid_request_error",
+    "message": "[] is too short - 'messages'",
+    "details": "[] is too short - 'messages'"
+   }
+  }
+ },
+ "q-messages-text-account": {
+  "request": {
+   "model": "tmp-other",
+   "messages": "Return pong.",
+   "max_tokens": 16
+  },
+  "status": 422,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9985",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "Invalid input",
+    "status": 422,
+    "message": "invalid input error",
+    "details": [
+     {
+      "type": "list_type",
+      "loc": [
+       "body",
+       "messages"
+      ],
+      "msg": "Input should be a valid list",
+      "input": "Return pong."
+     }
+    ]
+   }
+  }
+ },
+ "q-messages-text-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": "Return pong.",
+   "max_tokens": 16
+  },
+  "status": 422,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9985",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "Invalid input",
+    "status": 422,
+    "message": "invalid input error",
+    "details": [
+     {
+      "type": "list_type",
+      "loc": [
+       "body",
+       "messages"
+      ],
+      "msg": "Input should be a valid list",
+      "input": "Return pong."
+     }
+    ]
+   }
+  }
+ },
+ "q-missing-model-models": {
+  "request": {
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16
+  },
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "type": "invalid_request_error",
+    "message": "Missed model deployment"
+   }
+  }
+ },
+ "q-not-json-models": {
+  "request": "{\"model\": ",
+  "status": 400,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "type": "invalid_request_error",
+    "message": "Failed to parse request body as json with error: Unexpected end when deserializing object. Path 'model', line 1, position 10."
+   }
+  },
+  "raw": true
+ },
+ "q-role-account": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "nobody",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16
+  },
+  "status": 422,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9977",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "Invalid input",
+    "status": 422,
+    "message": "invalid input error",
+    "details": [
+     {
+      "type": "enum",
+      "loc": [
+       "body",
+       "messages",
+       0,
+       "role"
+      ],
+      "msg": "Input should be 'system', 'user', 'assistant' or 'tool'",
+      "input": "nobody",
+      "ctx": {
+       "expected": "'system', 'user', 'assistant' or 'tool'"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "q-role-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "nobody",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16
+  },
+  "status": 422,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9977",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "Invalid input",
+    "status": 422,
+    "message": "invalid input error",
+    "details": [
+     {
+      "type": "enum",
+      "loc": [
+       "body",
+       "messages",
+       0,
+       "role"
+      ],
+      "msg": "Input should be 'system', 'user', 'assistant' or 'tool'",
+      "input": "nobody",
+      "ctx": {
+       "expected": "'system', 'user', 'assistant' or 'tool'"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "q-service-tier-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "service_tier": "nonsense"
+  },
+  "status": 200,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9971",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "chatcmpl-request-id",
+   "model": "phi4-mini-instruct",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "Sure thing! If you're referring to the classic game \"Pong,\" here are",
+      "tool_calls": []
+     },
+     "finish_reason": "length"
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 6,
+    "completion_tokens": 16,
+    "total_tokens": 22
+   },
+   "created": 0,
+   "object": "chat.completion",
+   "prompt_filter_results": null
+  }
+ },
+ "q-stream-number-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "stream": 1
+  },
+  "status": 200,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "text/event-stream; charset=utf-8",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9975",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "events": [
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "role": "assistant",
+       "content": ""
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": "P"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": "ong"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " pong"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": "!"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " Need"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " help"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " with"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " something"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " else"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": "?"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": ""
+      },
+      "logprobs": null,
+      "finish_reason": "stop",
+      "stop_reason": 200020
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [],
+    "usage": {
+     "prompt_tokens": 6,
+     "total_tokens": 17,
+     "completion_tokens": 11
+    }
+   }
+  ],
+  "framing": {
+   "labels": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   "done": 1
+  }
+ },
+ "q-stream-text-account": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "stream": "x"
+  },
+  "status": 422,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9974",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "Invalid input",
+    "status": 422,
+    "message": "invalid input error",
+    "details": [
+     {
+      "type": "bool_parsing",
+      "loc": [
+       "body",
+       "stream"
+      ],
+      "msg": "Input should be a valid boolean, unable to interpret input",
+      "input": "x"
+     }
+    ]
+   }
+  }
+ },
+ "q-stream-text-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "stream": "x"
+  },
+  "status": 422,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9974",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "Invalid input",
+    "status": 422,
+    "message": "invalid input error",
+    "details": [
+     {
+      "type": "bool_parsing",
+      "loc": [
+       "body",
+       "stream"
+      ],
+      "msg": "Input should be a valid boolean, unable to interpret input",
+      "input": "x"
+     }
+    ]
+   }
+  }
+ },
+ "q-stream-true-text-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "stream": "true"
+  },
+  "status": 200,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "text/event-stream; charset=utf-8",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9974",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "events": [
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "role": "assistant",
+       "content": ""
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": "The"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " instruction"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " \""
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": "Return"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " pong"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": "\""
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " suggests"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " a"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " response"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " or"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " condition"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " that"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " matches"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " a"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " declaration"
+      },
+      "logprobs": null,
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": " or"
+      },
+      "logprobs": null,
+      "finish_reason": "length",
+      "stop_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-request-id",
+    "object": "chat.completion.chunk",
+    "created": 0,
+    "model": "phi4-mini-instruct",
+    "choices": [],
+    "usage": {
+     "prompt_tokens": 6,
+     "total_tokens": 22,
+     "completion_tokens": 16
+    }
+   }
+  ],
+  "framing": {
+   "labels": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   "done": 1
+  }
+ },
+ "q-temperature-9-account": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "temperature": 9
+  },
+  "status": 422,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9974",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "Invalid input",
+    "status": 422,
+    "message": "invalid input error",
+    "details": [
+     {
+      "type": "less_than_equal",
+      "loc": [
+       "body",
+       "temperature"
+      ],
+      "msg": "Input should be less than or equal to 2",
+      "input": 9,
+      "ctx": {
+       "le": 2.0
+      }
+     }
+    ]
+   }
+  }
+ },
+ "q-temperature-9-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "temperature": 9
+  },
+  "status": 422,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9974",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "Invalid input",
+    "status": 422,
+    "message": "invalid input error",
+    "details": [
+     {
+      "type": "less_than_equal",
+      "loc": [
+       "body",
+       "temperature"
+      ],
+      "msg": "Input should be less than or equal to 2",
+      "input": 9,
+      "ctx": {
+       "le": 2.0
+      }
+     }
+    ]
+   }
+  }
+ },
+ "q-unknown-field-account": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "no_such_field": 1
+  },
+  "status": 400,
+  "path": "/chat/completions",
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-ms-error-code": "unrecognized_request_argument",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9973",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "error": {
+    "code": "unrecognized_request_argument",
+    "message": "Unrecognized request argument supplied: no_such_field",
+    "details": "Unrecognized request argument supplied: no_such_field"
+   }
+  }
+ },
+ "q-unknown-field-models": {
+  "request": {
+   "model": "tmp-other",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Return pong."
+    }
+   ],
+   "max_tokens": 16,
+   "no_such_field": 1
+  },
+  "status": 200,
+  "path": "/models/chat/completions?api-version=2024-05-01-preview",
+  "endpoint": "root",
+  "headers": {
+   "content-type": "application/json",
+   "x-request-id": "request-id",
+   "x-ms-client-request-id": "Not-Set",
+   "x-ratelimit-remaining-requests": "9",
+   "x-ratelimit-reset-requests": "6",
+   "x-ratelimit-limit-requests": "10",
+   "x-ratelimit-renewalperiod-requests": "60",
+   "x-ratelimit-remaining-tokens": "9973",
+   "x-ratelimit-reset-tokens": "0",
+   "x-ratelimit-limit-tokens": "10000",
+   "x-ratelimit-renewalperiod-tokens": "60",
+   "apim-request-id": "request-id",
+   "x-ms-region": "region"
+  },
+  "body": {
+   "id": "chatcmpl-request-id",
+   "model": "phi4-mini-instruct",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "<|response|>Pong played! How can I further assist you today",
+      "tool_calls": []
+     },
+     "finish_reason": "length"
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 6,
+    "completion_tokens": 16,
+    "total_tokens": 22
+   },
+   "created": 0,
+   "object": "chat.completion",
+   "prompt_filter_results": null
   }
  },
  "r-budget-1-account": {
