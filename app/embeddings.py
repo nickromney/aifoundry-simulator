@@ -25,7 +25,14 @@ _WORD_WEIGHT = 3.0
 _TRIGRAM_WEIGHT = 1.0
 
 
-@lru_cache(maxsize=1024)
+# English prose has about 6,500 distinct character trigrams (counted in this repository's
+# longest document), so a cache this size holds them all; one of 1,024 evicted on nearly
+# every lookup once a text passed about 1,500 characters. Full of trigrams it holds
+# 2 to 2.8 MB, and at most 3.5 MB (every key a word of 126 characters; words are ASCII).
+_HASH_CACHE_SIZE = 8192
+
+
+@lru_cache(maxsize=_HASH_CACHE_SIZE)
 def _cached_bucket_and_sign(feature: str, dimensions: int) -> tuple[int, float]:
     digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
     value = int.from_bytes(digest, "big")

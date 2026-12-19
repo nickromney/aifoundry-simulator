@@ -53,7 +53,8 @@ ordering and threshold edges need their own measured experiment and proof.
 - Golden outputs: byte-identical generated JSON; SHA-256 verification passed.
 - Key dependencies: exact feature text and dimensions. Values are immutable tuples;
   each embedding still allocates a fresh vector. No prompt-level memoization.
-- Retention: 1,024 keys; features longer than 128 characters bypass retention.
+- Retention: 1,024 keys (8,192 since 2026-12-18, below); features longer than 128
+  characters bypass retention.
   This bounds retained text as well as entry count and avoids holding huge words.
 - Rollback: revert the isolated optimization commit, leaving the foundation intact.
 
