@@ -78,7 +78,16 @@ BENCHMARK_SCENARIO=cache-miss make profile
 uv run --extra dev python -c 'import pstats; pstats.Stats(".run/foundry.prof").strip_dirs().sort_stats("tottime").print_stats(15)'
 make golden-check
 hyperfine --warmup 3 --runs 10 'uv run --extra dev python scripts/benchmark_foundry.py --requests 5000'
+make oracle-compare
+BASE_REF=6498a0b BENCHMARK_ONLY=pii,cache make benchmark-compare
 ```
+
+The last two set the working tree against a commit. `make oracle-compare`
+sends both the same fixed requests, with every clock, id and random
+source pinned, and fails if an answer differs.
+`make benchmark-compare` times each kind of request in pairs of fresh
+processes and flags only what most pairs agree on. Both are described
+under [the rounds of 18 December 2026](#three-rounds-of-profile-change-and-review-2026-12-18).
 
 To reproduce the committed baseline, run `mkdir -p .run/baseline` then
 `git archive 4ee7f51 app | tar -x -C .run/baseline`, and add
@@ -290,9 +299,17 @@ covers concurrent requests; every state change happens in the handler
 before the response object exists, in the base and here.
 
 The oracle, the 54-workload benchmark and the paired comparison were
-scratch tools under the git-ignored `.run/opt/` and are not in the
-repository. The figures below can be re-taken for any one change from the
-reference its tests keep.
+scratch tools while the changes were made. They are now
+`scripts/behaviour_oracle.py`, `scripts/benchmark_requests.py` and
+`scripts/benchmark_compare.py`, and `scripts/benchmark_hotspots.py` makes
+the per-workload profile tables. `make oracle-compare` and
+`make benchmark-compare` run them for a commit (`BASE_REF`, default
+`main`) and the working tree. The oracle in `scripts/` differs from the
+scratch one in one way: it signs its test tokens with a key made for the
+run, where the scratch one held a fixed key, and records each token
+without its signature. Its record of the base differs from the scratch
+one's in 103 requests, each only in that signature, and its digest for
+the base and for all the changes together is `1349615a…4557`.
 
 All changes together against the base, nine alternating fresh-process
 pairs of 54 workloads; every pair was won by the new code in each row
