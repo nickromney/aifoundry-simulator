@@ -51,9 +51,10 @@ def embed_text(text: str, dimensions: int = 256) -> list[float]:
         bucket, sign = _bucket_and_sign(f"w:{word}", dimensions)
         vector[bucket] += sign * _WORD_WEIGHT
     compact = re.sub(r"\s+", " ", lowered).strip()
-    for start in range(max(0, len(compact) - 2)):
-        trigram = compact[start : start + 3]
-        bucket, sign = _bucket_and_sign(f"t:{trigram}", dimensions)
+    # A trigram feature is five characters, inside _bucket_and_sign's retention
+    # bound, so it goes straight to the cached hash.
+    for start in range(len(compact) - 2):
+        bucket, sign = _cached_bucket_and_sign(f"t:{compact[start : start + 3]}", dimensions)
         vector[bucket] += sign * _TRIGRAM_WEIGHT
     norm = math.sqrt(sum(map(mul, vector, vector)))
     if norm == 0.0:

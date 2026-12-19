@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import random
 import struct
 
 import pytest
@@ -194,3 +195,75 @@ def test_the_ordered_norm_is_bit_identical_to_the_generator_norm():
             mine = embed_text(text, dimensions)
             theirs = _embed_with_generator_norm(text, dimensions)
             assert pack.pack(f"<{dimensions}d", *mine) == pack.pack(f"<{dimensions}d", *theirs), (dimensions, text[:20])
+
+
+def _embed_hashing_every_feature(text: str, dimensions: int = 256) -> list[float]:
+    """embed_text as it was when every trigram went through the length check: verbatim."""
+    import math
+    import re
+    from itertools import starmap  # noqa: F401  (imported by the original module)
+    from operator import mul
+
+    from app.embeddings import _TRIGRAM_WEIGHT, _WORD_RE, _WORD_WEIGHT, _bucket_and_sign
+
+    vector = [0.0] * dimensions
+    lowered = text.lower()
+    words = _WORD_RE.findall(lowered)
+    for word in words:
+        bucket, sign = _bucket_and_sign(f"w:{word}", dimensions)
+        vector[bucket] += sign * _WORD_WEIGHT
+    compact = re.sub(r"\s+", " ", lowered).strip()
+    for start in range(max(0, len(compact) - 2)):
+        trigram = compact[start : start + 3]
+        bucket, sign = _bucket_and_sign(f"t:{trigram}", dimensions)
+        vector[bucket] += sign * _TRIGRAM_WEIGHT
+    norm = math.sqrt(sum(map(mul, vector, vector)))
+    if norm == 0.0:
+        vector[0] = 1.0
+        return vector
+    return [component / norm for component in vector]
+
+
+def _same_bits(mine: list[float], theirs: list[float]) -> bool:
+    return len(mine) == len(theirs) and struct.pack(f"<{len(mine)}d", *mine) == struct.pack(f"<{len(theirs)}d", *theirs)
+
+
+def _trigram_edge_texts() -> list[str]:
+    texts = ["", " ", "\t\n ", "a", "ab", "abc", "ABC abc", "é" * 40, "İstanbul ǅ ß ﬃ", "日本語のテキスト😀😀😀"]
+    texts += ["w" * 129 + " " + "w" * 129, "x" * 5000, "ab " * 3000, "don't won't can't " * 200]
+    # Whitespace runs collapse before trigrams are formed.
+    texts += [" \n ".join(["ab"] * 600), "  ".join("q" * 1023)]
+    # More distinct trigrams than the hash cache holds, so entries are evicted and hashed again.
+    rng = random.Random(4)
+    texts += ["".join(rng.choice("abcdefghijklmnopqrstuvwxyz0123456789 ") for _ in range(3000))]
+    texts += ["".join(chr(rng.randrange(0x4E00, 0x9FFF)) for _ in range(2000))]
+    return texts
+
+
+@pytest.mark.contract("EMBED-SIMILARITY")
+@pytest.mark.parametrize("dimensions", [1, 8, 13, 256, 1536])
+def test_trigrams_hashed_directly_are_bit_identical_to_the_checked_path(dimensions):
+    for text in _trigram_edge_texts():
+        assert _same_bits(embed_text(text, dimensions), _embed_hashing_every_feature(text, dimensions)), (
+            dimensions,
+            len(text),
+            text[:20],
+        )
+
+
+@pytest.mark.contract("EMBED-SIMILARITY")
+def test_directly_hashed_trigrams_match_for_random_text():
+    from hypothesis import given
+    from hypothesis import strategies as st
+
+    fragments = st.sampled_from(
+        ["a", "ab", "the ", " ", "\n", "\t", "Q", "é", "日", "😀", "x" * 130, "don't", "9", ".,"]
+    )
+    built = st.lists(fragments, min_size=0, max_size=400).map("".join)
+    sizes = st.sampled_from([1, 8, 256, 1536])
+
+    @given(text=st.one_of(st.text(max_size=300), built), dimensions=sizes)
+    def check(text: str, dimensions: int) -> None:
+        assert _same_bits(embed_text(text, dimensions), _embed_hashing_every_feature(text, dimensions))
+
+    check()
