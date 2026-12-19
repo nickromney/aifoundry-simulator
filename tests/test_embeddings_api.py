@@ -267,3 +267,77 @@ def test_directly_hashed_trigrams_match_for_random_text():
         assert _same_bits(embed_text(text, dimensions), _embed_hashing_every_feature(text, dimensions))
 
     check()
+
+
+def _cosine_similarity_with_strict_zip(first: list[float], second: list[float]) -> float:
+    """cosine_similarity as it was before it mapped mul over both vectors: verbatim."""
+    from itertools import starmap
+    from operator import mul
+
+    if len(first) != len(second):
+        raise ValueError("vectors must share dimensions")
+    return sum(starmap(mul, zip(first, second, strict=True)))
+
+
+def _float_bits(value: float) -> bytes:
+    return struct.pack("<d", value)
+
+
+_SPECIAL_COMPONENTS = [0.0, -0.0, 5e-324, -5e-324, 2.2250738585072014e-308, 1e308, -1e308, 1.0, -1.0, 0.1, 1e-200]
+_SPECIAL_COMPONENTS += [float("inf"), float("-inf"), float("nan"), 3.0, -3.0, 1e16, -1e16]
+
+
+def _special_vectors(dimensions: int, count: int, seed: int) -> list[list[float]]:
+    rng = random.Random(seed)
+    vectors = [[0.0] * dimensions, [-0.0] * dimensions, [1e308] * dimensions, [5e-324] * dimensions]
+    vectors += [[rng.choice(_SPECIAL_COMPONENTS) for _ in range(dimensions)] for _ in range(count)]
+    vectors += [[rng.choice([0.0, 0.0, 0.0, 1e16, -1e16, 1.0]) for _ in range(dimensions)] for _ in range(count)]
+    vectors += [embed_text(f"text {index} " * index, dimensions) for index in range(4)]
+    return vectors
+
+
+@pytest.mark.contract("EMBED-SIMILARITY")
+@pytest.mark.parametrize("dimensions", [1, 8, 256, 1536])
+def test_mapped_cosine_is_bit_identical_to_the_strict_zip(dimensions):
+    from app.embeddings import cosine_similarity
+
+    vectors = _special_vectors(dimensions, 12, dimensions)
+    for first in vectors:
+        for second in vectors:
+            assert _float_bits(cosine_similarity(first, second)) == _float_bits(
+                _cosine_similarity_with_strict_zip(first, second)
+            )
+            assert _float_bits(cosine_distance(first, second)) == _float_bits(
+                1.0 - _cosine_similarity_with_strict_zip(first, second)
+            )
+
+
+@pytest.mark.contract("EMBED-SIMILARITY")
+def test_mapped_cosine_matches_for_random_floats_and_refuses_unequal_dimensions():
+    from hypothesis import given
+    from hypothesis import strategies as st
+
+    from app.embeddings import cosine_similarity
+
+    pairs = st.integers(0, 40).flatmap(
+        lambda size: st.tuples(
+            st.lists(st.floats(), min_size=size, max_size=size), st.lists(st.floats(), min_size=size, max_size=size)
+        )
+    )
+
+    @given(pair=pairs)
+    def check(pair: tuple[list[float], list[float]]) -> None:
+        first, second = pair
+        assert _float_bits(cosine_similarity(first, second)) == _float_bits(
+            _cosine_similarity_with_strict_zip(first, second)
+        )
+
+    check()
+    for first, second in (([1.0], [1.0, 0.0]), ([], [0.0]), ([0.0] * 256, [0.0] * 1536)):
+        with pytest.raises(ValueError, match="^vectors must share dimensions$"):
+            cosine_similarity(first, second)
+        with pytest.raises(ValueError, match="^vectors must share dimensions$"):
+            cosine_distance(second, first)
+    # An empty pair sums to the int 0, as before; the distance is the float 1.0.
+    assert cosine_similarity([], []) == 0 and type(cosine_similarity([], [])) is int
+    assert _float_bits(cosine_distance([], [])) == _float_bits(1.0)
