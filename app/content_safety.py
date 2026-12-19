@@ -186,11 +186,23 @@ def analyze_text(
     category subset). ``include_output_triggers`` folds ``output-`` triggers
     in as well; the model pipeline uses that for completion-side filtering.
     """
+    return _analyze_text(text, config, categories, include_output_triggers, None)
+
+
+def _analyze_text(
+    text: str,
+    config: FoundryConfig,
+    categories: list[str] | None,
+    include_output_triggers: bool,
+    triggers: TriggerSet | None,
+) -> dict[str, CategoryAnalysis]:
+    """``analyze_text`` given the triggers already read from ``text``, or None to read them here."""
     wanted = set(CATEGORIES)
     if categories:
         requested = {_normalise_category(category) for category in categories}
         wanted = {category for category in requested if category is not None}
-    triggers = extract_triggers(text) if config.simulation_triggers else TriggerSet()
+    if triggers is None:
+        triggers = extract_triggers(text) if config.simulation_triggers else TriggerSet()
     results: dict[str, CategoryAnalysis] = {}
     for category in CATEGORIES:
         if category not in wanted:
@@ -212,6 +224,10 @@ def analyze_text(
 def detect_jailbreak(text: str, config: FoundryConfig) -> bool:
     if config.simulation_triggers and extract_triggers(text).jailbreak:
         return True
+    return _matches_jailbreak_pattern(text)
+
+
+def _matches_jailbreak_pattern(text: str) -> bool:
     return any(pattern.search(text) for pattern in _JAILBREAK_PATTERNS)
 
 
@@ -309,7 +325,9 @@ def apply_filter_policy(
     *,
     is_output: bool = False,
 ) -> FilterOutcome:
-    analyses = analyze_text(text, config, include_output_triggers=is_output)
+    # Read once for both the analysis and the jailbreak check; neither changes it.
+    triggers = extract_triggers(text) if config.simulation_triggers else TriggerSet()
+    analyses = _analyze_text(text, config, None, is_output, triggers)
     blocked_categories: list[str] = []
     for category, analysis in analyses.items():
         threshold = policy.block_threshold(category, output=is_output)
@@ -317,7 +335,7 @@ def apply_filter_policy(
             blocked_categories.append(category)
     jailbreak = False
     if not is_output and policy.prompt_shield:
-        jailbreak = detect_jailbreak(text, config)
+        jailbreak = triggers.jailbreak or _matches_jailbreak_pattern(text)
 
     def resolve(names: tuple[str, ...]) -> list[Blocklist]:
         return [config.blocklists[name] for name in names if name in config.blocklists]
