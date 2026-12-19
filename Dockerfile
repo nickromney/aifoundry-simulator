@@ -58,7 +58,13 @@ USER ${APP_UID}:${APP_GID}
 
 RUN ["python", "-m", "compileall", "-q", "-j0", "--invalidation-mode", "checked-hash", "/app/app", "/app/.venv"]
 
-HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=10 \
+# While starting, probe every 250 ms (Docker Engine 25+; an older engine ignores
+# --start-interval and probes every 10 s) so `docker compose up --wait` returns
+# as soon as the server answers, not 5 s later. This is the only healthcheck:
+# the compose files leave theirs out, because Compose 2.24 to 5.0 refuses
+# start_interval in a compose file on an engine older than 25, and Compose
+# before 2.21 rejects the key (0.25s here: hadolint rejects "ms").
+HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --start-interval=0.25s --retries=10 \
     CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/foundry/health', timeout=2).close()"]
 
 CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

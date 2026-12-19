@@ -24,18 +24,9 @@ services:
     environment:
       AIFOUNDRY_CONFIG_PATH: ${AIFOUNDRY_CONFIG_PATH:-/app/examples/foundry.json}
       FOUNDRY_LATENCY_MS: ${FOUNDRY_LATENCY_MS:-}
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/foundry/health')",
-        ]
-      interval: 10s
-      timeout: 3s
-      retries: 10
-      start_period: 5s
+    # No healthcheck here: the image's HEALTHCHECK applies (see the Dockerfile). Naming
+    # start_interval in this file would stop Compose before 2.21, or on Docker Engine
+    # before 25, from starting the service at all.
     networks:
       - foundry
 
