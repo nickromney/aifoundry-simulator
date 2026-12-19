@@ -102,6 +102,8 @@ pytest_add_cli_args = [
     "--ignore=tests/test_docs.py",
     "--ignore=tests/test_provider_contract.py",
     "--ignore=tests/test_tooling.py",
+    # Runs the oracle and the benchmarks whole, in processes of their own, on every mutant.
+    "--ignore=tests/test_measurement_tools.py",
     # Sends thousands of wrong-typed bodies, checking only each route's refusal
     # codes: minutes of run time on every mutant its requests reach.
     "--ignore=tests/test_wire_types.py",

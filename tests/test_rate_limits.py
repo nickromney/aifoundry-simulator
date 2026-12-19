@@ -205,6 +205,68 @@ def test_embeddings_and_responses_are_charged(make_client):
     assert answered.json()["usage"]["total_tokens"] > 5
 
 
+def _walked_characters(value):
+    """How the estimate read the turns before a request until contexts kept the count: every message, every time."""
+    found, waiting = 0, [value]
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, str):
+            found += len(value)
+        elif isinstance(value, list):
+            waiting.extend(value)
+        elif isinstance(value, dict):
+            waiting.extend(value.get(field) for field in ("content", "text", "output"))
+    return found
+
+
+@pytest.mark.contract("RATE-LIMIT-TOKENS")
+def test_every_turn_of_a_long_chain_or_conversation_is_charged_for_all_the_turns_before_it(make_client):
+    client, _ = limited_client(make_client, chat={"tokens_per_minute": 10**9})
+    state = client.app.state.foundry
+
+    def used():
+        return client.get(LIMITS, headers=ADMIN_HEADERS).json()["deployments"]["gpt-demo"]["tokens_used"]
+
+    def asked(turn):
+        if turn % 3 == 0:
+            return f"turn {turn} " * (turn % 7 + 1)
+        return [
+            {
+                "role": "user",
+                "content": [{"type": "input_text", "text": f"part {turn}"}, {"type": "input_text", "text": "!"}],
+            },
+            {"role": "assistant", "content": [{"type": "output_text", "text": "x" * turn}]},
+        ]
+
+    made = client.post("/api/projects/demo/openai/v1/conversations", headers=API_HEADERS, json={})
+    previous, conversation = None, made.json()["id"]
+    for turn in range(60):
+        for continues in ("previous_response_id", "conversation"):
+            body = {"model": "gpt-demo", "input": asked(turn)}
+            if continues == "conversation":
+                before = must(state.conversations.context(conversation))
+                body["conversation"] = conversation
+            elif previous is not None:
+                before = must(state.responses.get(previous)).context
+                body["previous_response_id"] = previous
+            else:
+                before = None
+            earlier = 0 if before is None else _walked_characters(before.messages())
+            spent = used()
+            answered = client.post("/openai/v1/responses", headers=API_HEADERS, json=body)
+            assert answered.status_code == 200, answered.text
+            assert used() - spent == (_walked_characters(body["input"]) + earlier) // 4, (turn, continues)
+            if continues == "previous_response_id":
+                previous = answered.json()["id"]
+    # The last turns were charged for a long history, not just their own input.
+    assert earlier > 1_000
+
+
+def must[T](value: T | None) -> T:
+    assert value is not None
+    return value
+
+
 @pytest.mark.contract("RATE-LIMIT-TOKENS")
 def test_a_semantic_cache_hit_counts_as_a_request_but_costs_no_tokens(make_client):
     document = base_config()

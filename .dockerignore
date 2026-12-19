@@ -1,19 +1,16 @@
-.git
-.venv
-.pytest_cache
-.ruff_cache
-__pycache__
-*.pyc
-.env
-.env.*
-.coverage
-coverage.xml
-coverage-reports
-htmlcov
-build
-dist
-docs
-tests
-scripts
-terraform-provider-foundrysim
-.run
+# The build reads only what the Dockerfile copies or mounts: everything else is
+# left out, so a file added outside app/ cannot reach the image by accident.
+*
+!pyproject.toml
+!uv.lock
+!app
+!examples/foundry.json
+!examples/foundry.keyless.json
+!scripts/compile_stdlib_in_use.py
+
+# A plain pattern matches only at the root: these need ** to match inside app/.
+# Host bytecode can be for another Python or older than its source, and the
+# image compiles its own.
+**/__pycache__
+**/*.py[cod]
+**/.DS_Store

@@ -2,7 +2,7 @@
 
 import hashlib
 
-from app.embeddings import _bucket_and_sign, _cached_bucket_and_sign, embed_text
+from app.embeddings import _HASH_CACHE_SIZE, _bucket_and_sign, _cached_bucket_and_sign, embed_text
 
 
 def reference(feature, dimensions):
@@ -12,12 +12,16 @@ def reference(feature, dimensions):
 
 def test_hash_cache_dimensions_eviction_and_long_key_bypass():
     _cached_bucket_and_sign.cache_clear()
+    assert _cached_bucket_and_sign.cache_info().maxsize == _HASH_CACHE_SIZE == 8192
     for dimensions in (8, 256, 1024):
-        for index in range(1100):
+        # More features than the cache holds, so the first is evicted before it is asked for again.
+        for index in range(_HASH_CACHE_SIZE + 76):
             feature = f"w:term-{index}"
             assert _bucket_and_sign(feature, dimensions) == reference(feature, dimensions)
+        misses = _cached_bucket_and_sign.cache_info().misses
         assert _bucket_and_sign("w:term-0", dimensions) == reference("w:term-0", dimensions)
-    assert _cached_bucket_and_sign.cache_info().currsize == 1024
+        assert _cached_bucket_and_sign.cache_info().misses == misses + 1
+    assert _cached_bucket_and_sign.cache_info().currsize == _HASH_CACHE_SIZE
     before = _cached_bucket_and_sign.cache_info()
     feature = "w:" + "x" * 10000
     assert _bucket_and_sign(feature, 256) == reference(feature, 256)

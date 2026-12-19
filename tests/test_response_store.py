@@ -14,7 +14,7 @@ import weakref
 import pytest
 
 from app.engine import PromptSize, prompt_text_from_messages
-from app.response_store import EMPTY, Context, ConversationStore, Page, ResponseStore, page_of
+from app.response_store import EMPTY, Context, ConversationStore, Entries, Page, ResponseStore, page_of
 
 
 def must[T](value: T | None) -> T:
@@ -454,3 +454,138 @@ def test_every_context_carries_the_size_of_its_flattened_messages():
                 store.delete_item(conversation_id, listed[0]["id"])
         found = must(store.context(conversation_id))
         assert found.size.stripped == oracle(found.messages())
+
+
+def _characters(value):
+    """``app.wire._characters`` as it was before contexts kept the count: the reference it must equal."""
+    found, waiting = 0, [value]
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, str):
+            found += len(value)
+        elif isinstance(value, list):
+            waiting.extend(value)
+        elif isinstance(value, dict):
+            waiting.extend(value.get(field) for field in ("content", "text", "output"))
+    return found
+
+
+def random_prompt_value(rng, depth=0):
+    """Anything a message, a part or a nested field might hold, strings and lists of them included."""
+    kind = rng.random()
+    if kind < 0.3 or depth > 3:
+        return random_text(rng)
+    if kind < 0.45:
+        return rng.choice([None, 3, 2.5, True, ("tuple", "not walked")])
+    if kind < 0.7:
+        return [random_prompt_value(rng, depth + 1) for _ in range(rng.randint(0, 3))]
+    fields = ("content", "text", "output", "role", "tool_calls")
+    return {field: random_prompt_value(rng, depth + 1) for field in rng.sample(fields, rng.randint(0, len(fields)))}
+
+
+@pytest.mark.parametrize(
+    ("turn", "expected"),
+    [
+        ((), 0),
+        (({"role": "user", "content": "four"},), 4),
+        (({"content": [{"type": "input_text", "text": "ab"}, "cd", {"text": None}, 7]},), 4),
+        (({"role": "tool", "output": "out", "content": None, "tool_calls": [{"text": "unread"}]},), 3),
+        (({"content": [["nested", ["deeper"]]]}, "bare", None, 5, ["a list"]), 6 + 6 + 4 + 6),
+    ],
+)
+def test_a_context_counts_the_characters_a_continuing_request_is_charged(turn, expected):
+    context = EMPTY.extend(turn)
+    assert context.characters() == expected == _characters(context.messages())
+    assert context.extend(turn).characters() == 2 * expected
+    assert Context(None, turn).characters() == expected
+    for name in ("characters", "_characters"):
+        with pytest.raises(AttributeError, match=f"Context is immutable; '{name}' cannot be set"):
+            setattr(context, name, 0)
+
+
+def test_a_context_counts_each_turn_once_and_only_when_a_count_is_read(monkeypatch):
+    """A request continuing a chain counts the turns since the last count, not the whole chain again."""
+    counted = []
+
+    def counting(value):
+        counted.append(value)
+        return _characters(value)
+
+    monkeypatch.setattr("app.response_store.prompt_characters", counting)
+    chain = [Context(None, ())]
+    for turn in range(100):
+        chain.append(chain[-1].extend([message("x" * turn), {"role": "assistant", "output": "ab"}]))
+    assert counted == []  # nothing is counted for a deployment with no token limit
+    assert chain[50].characters() == sum(range(50)) + 2 * 50
+    assert len(counted) == 51 and counted[0] == [] and counted[1] == list(chain[1].turn)
+    # Every earlier segment kept its own total, so reading one walks nothing.
+    assert [segment.characters() for segment in chain[:51]] == [sum(range(n)) + 2 * n for n in range(51)]
+    assert len(counted) == 51
+    # The next turn counts only itself; a later read counts only what came after the last one counted.
+    assert chain[51].characters() == sum(range(51)) + 2 * 51 and len(counted) == 52
+    assert chain[-1].characters() == sum(range(100)) + 2 * 100 and len(counted) == 101
+    assert [segment.characters() for segment in chain] == [sum(range(n)) + 2 * n for n in range(101)]
+    assert len(counted) == 101
+    # A branch from a counted segment counts its own turn and nothing it shares.
+    assert chain[10].extend([message("branch")]).characters() == chain[10].characters() + 6 and len(counted) == 102
+
+
+def test_every_context_counts_the_characters_of_all_its_messages():
+    """The kept count against the walk it replaces, over branching chains with shared and odd messages."""
+    rng = random.Random(20261218)
+    shared = {"role": "user", "content": ["shared ", {"text": "part"}], "output": "and output"}
+    contexts = [EMPTY]
+    assert EMPTY.characters() == 0
+    for _ in range(2_000):
+        parent = rng.choice(contexts)  # branches from any earlier context
+        turn = [rng.choice([shared, random_prompt_value(rng)]) for _ in range(rng.randint(0, 4))]
+        child = parent.extend(turn)
+        contexts.append(child)
+        assert child.characters() == _characters(child.messages()), turn
+    # One message object in many segments is counted wherever it is, as the walk counted it.
+    repeated = EMPTY.extend([shared, shared]).extend([shared])
+    assert repeated.characters() == 3 * _characters(shared) == 3 * 21
+
+
+def test_a_conversation_context_counts_its_items_after_every_append_and_delete():
+    rng = random.Random(18)
+    store = ConversationStore()
+    first: Entries = [({"id": "msg_first"}, {"role": "user", "content": "a" * 400}), ({"id": "rs_first"}, None)]
+    conversation_id = store.create({}, first)["id"]
+    assert must(store.context(conversation_id)).characters() == 400
+    for turn in range(200):
+        said = [random_prompt_value(rng) for _ in range(rng.randint(0, 3))]
+        store.append(conversation_id, [({"id": f"msg_{turn}_{n}"}, message) for n, message in enumerate(said)])
+        if turn % 20 == 19:
+            listed = must(store.page(conversation_id, limit=4, order=rng.choice(["asc", "desc"]))).data
+            later = [item["id"] for item in listed if item["id"] != "msg_first"]
+            assert store.delete_item(conversation_id, rng.choice(later)) is not None
+        found = must(store.context(conversation_id))
+        assert found.characters() == _characters(found.messages())
+    assert store.delete_item(conversation_id, "msg_first") is not None
+    after = must(store.context(conversation_id))
+    assert after.characters() == _characters(after.messages()) == found.characters() - 400
+
+
+def test_the_characters_a_context_keeps_are_the_sum_of_its_turns_however_they_are_drawn():
+    from hypothesis import given
+    from hypothesis import strategies as st
+
+    leaves = st.one_of(st.text(max_size=8), st.none(), st.integers(), st.booleans())
+    values = st.recursive(
+        leaves,
+        lambda inner: st.one_of(
+            st.lists(inner, max_size=4),
+            st.dictionaries(st.sampled_from(["content", "text", "output", "role", "other"]), inner, max_size=4),
+        ),
+        max_leaves=20,
+    )
+
+    @given(turns=st.lists(st.lists(values, max_size=4), max_size=8))
+    def check(turns):
+        context = EMPTY
+        for turn in turns:
+            context = context.extend(turn)
+            assert context.characters() == _characters(context.messages())
+
+    check()

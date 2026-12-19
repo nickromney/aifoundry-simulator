@@ -16,10 +16,17 @@ export FOUNDRY_PORT SMOKE_FOUNDRY_BASE_URL
 BENCHMARK_SCENARIO ?= embeddings
 BENCHMARK_REQUESTS ?= 1000
 BENCHMARK_ENTRIES ?= 128
+BENCHMARK_PAIRS ?= 9
+BENCHMARK_ONLY ?=
+
+# benchmark-compare and oracle-compare set the working tree against the app and example config of this commit.
+BASE_REF ?= main
+PERF_DIR := .run/perf
+ARCHIVE_BASE = rm -rf $(PERF_DIR)/base && mkdir -p $(PERF_DIR)/base && git archive $(BASE_REF) app examples | tar -x -C $(PERF_DIR)/base
 
 # `make help` is generated from the ## comments, under the ##@ headings. Keep targets
 # sorted within each heading, and the verification skill last: its targets are in the include.
-.PHONY: benchmark build compose-config diagrams down fmt fuzz golden-check help hooks journey journey-down lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc replay restart scan screenshots smoke smoke-cache smoke-foundry smoke-safety test test-console test-console-browser up up-keyless
+.PHONY: benchmark benchmark-compare build compose-config diagrams down fmt fuzz golden-check help hooks journey journey-down lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show oracle-compare pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc replay restart scan screenshots smoke smoke-cache smoke-foundry smoke-safety test test-console test-console-browser up up-keyless
 
 ##@ Stack lifecycle
 
@@ -70,6 +77,10 @@ smoke-safety: ## Content safety and Language PII: analyze, shield, blocklists, f
 
 benchmark: ## Measure CPU work (BENCHMARK_SCENARIO=embeddings|cache-hit|cache-miss)
 	$(UV_RUN) --extra dev python scripts/benchmark_foundry.py --scenario $(BENCHMARK_SCENARIO) --requests $(BENCHMARK_REQUESTS) --entries $(BENCHMARK_ENTRIES)
+
+benchmark-compare: ## Time each kind of request here and at BASE_REF (default main), in pairs of fresh processes
+	$(ARCHIVE_BASE)
+	$(UV_RUN) --extra dev python scripts/benchmark_compare.py --base $(PERF_DIR)/base --cand . --pairs $(BENCHMARK_PAIRS) --keep $(PERF_DIR)/compare $(if $(BENCHMARK_ONLY),--only $(BENCHMARK_ONLY))
 
 compose-config: ## Validate the compose files
 	$(COMPOSE) config --quiet
@@ -140,6 +151,12 @@ mutation-gate: ## Mutation-test the curated modules; fail if a mutant survives
 mutation-show: ## Show one mutant (MUTANT=app.tools.x_served_tier__mutmut_1)
 	@[ -n "$(MUTANT)" ] || { echo "MUTANT is required, e.g. make mutation-show MUTANT=app.tools.x_served_tier__mutmut_1"; exit 1; }
 	$(UV_RUN) --extra dev --extra mutation mutmut show $(MUTANT)
+
+oracle-compare: ## Send the same fixed requests here and to BASE_REF (default main); fail if any answer differs
+	$(ARCHIVE_BASE)
+	$(UV_RUN) --extra dev python scripts/behaviour_oracle.py run --app-root $(PERF_DIR)/base --out $(PERF_DIR)/oracle-base.jsonl
+	$(UV_RUN) --extra dev python scripts/behaviour_oracle.py run --app-root . --out $(PERF_DIR)/oracle-here.jsonl
+	$(UV_RUN) --extra dev python scripts/behaviour_oracle.py diff $(PERF_DIR)/oracle-base.jsonl $(PERF_DIR)/oracle-here.jsonl
 
 prereqs: ## Check that the tools you need are installed
 	@./scripts/prereqs.sh

@@ -18,7 +18,6 @@ import hashlib
 import math
 import re
 from functools import lru_cache
-from itertools import starmap
 from operator import mul
 
 _WORD_RE = re.compile(r"[a-z0-9']+")
@@ -26,7 +25,14 @@ _WORD_WEIGHT = 3.0
 _TRIGRAM_WEIGHT = 1.0
 
 
-@lru_cache(maxsize=1024)
+# English prose has about 6,500 distinct character trigrams (counted in this repository's
+# longest document), so a cache this size holds them all; one of 1,024 evicted on nearly
+# every lookup once a text passed about 1,500 characters. Full of trigrams it holds
+# 2 to 2.8 MB, and at most 3.5 MB (every key a word of 126 characters; words are ASCII).
+_HASH_CACHE_SIZE = 8192
+
+
+@lru_cache(maxsize=_HASH_CACHE_SIZE)
 def _cached_bucket_and_sign(feature: str, dimensions: int) -> tuple[int, float]:
     digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
     value = int.from_bytes(digest, "big")
@@ -51,9 +57,10 @@ def embed_text(text: str, dimensions: int = 256) -> list[float]:
         bucket, sign = _bucket_and_sign(f"w:{word}", dimensions)
         vector[bucket] += sign * _WORD_WEIGHT
     compact = re.sub(r"\s+", " ", lowered).strip()
-    for start in range(max(0, len(compact) - 2)):
-        trigram = compact[start : start + 3]
-        bucket, sign = _bucket_and_sign(f"t:{trigram}", dimensions)
+    # A trigram feature is five characters, inside _bucket_and_sign's retention
+    # bound, so it goes straight to the cached hash.
+    for start in range(len(compact) - 2):
+        bucket, sign = _cached_bucket_and_sign(f"t:{compact[start : start + 3]}", dimensions)
         vector[bucket] += sign * _TRIGRAM_WEIGHT
     norm = math.sqrt(sum(map(mul, vector, vector)))
     if norm == 0.0:
@@ -66,7 +73,7 @@ def embed_text(text: str, dimensions: int = 256) -> list[float]:
 def cosine_similarity(first: list[float], second: list[float]) -> float:
     if len(first) != len(second):
         raise ValueError("vectors must share dimensions")
-    return sum(starmap(mul, zip(first, second, strict=True)))
+    return sum(map(mul, first, second))
 
 
 def cosine_distance(first: list[float], second: list[float]) -> float:

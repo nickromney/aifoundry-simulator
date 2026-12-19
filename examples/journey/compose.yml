@@ -33,18 +33,9 @@ services:
       - "${FOUNDRY_BIND_ADDRESS:-127.0.0.1}:${JOURNEY_PORT:-8040}:8000"
     environment:
       AIFOUNDRY_CONFIG_PATH: /app/examples/foundry.json
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/foundry/health')",
-        ]
-      interval: 10s
-      timeout: 3s
-      retries: 10
-      start_period: 5s
+    # No healthcheck here: the image's HEALTHCHECK applies (see the Dockerfile). Naming
+    # start_interval in this file would stop Compose before 2.21, or on Docker Engine
+    # before 25, from starting the service at all.
     networks:
       - journey
 

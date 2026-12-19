@@ -3,6 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import random
+import struct
+import uuid
+from typing import Any
 
 import httpx
 import pytest
@@ -476,3 +480,341 @@ def test_blocklist_write_during_a_slow_request_discards_its_answer(tmp_path):
         "details": [{"filtered": False, "id": "notes", "block_item_id": "pong"}],
     }
     assert stats["entries"] == 1 and stats["stores"] == 1
+
+
+# Sparse scanning. The cache scans an entry through its non-zero components when the
+# query is a list of finite floats; the reference below scans every component, as the
+# cache did before, and every result, event and counter must have the same bits.
+
+
+def _dense_cosine_distance(first, second):
+    """cosine_distance as it was before the cache scanned sparse entries: verbatim from the base commit."""
+    from itertools import starmap
+    from operator import mul
+
+    if len(first) != len(second):
+        raise ValueError("vectors must share dimensions")
+    return 1.0 - sum(starmap(mul, zip(first, second, strict=True)))
+
+
+class _DenseScanCache(SemanticCache):
+    """SemanticCache with ``_lookup_locked`` as it was before sparse scanning, verbatim but for the oracle distance."""
+
+    def _lookup_locked(self, partition_key, vector, *, score_threshold, ttl_seconds, prompt_text, options_key):
+        now = semantic_cache_module.time.time()
+        self.lookups += 1
+        partition = self._partitions.get(partition_key)
+        best = None
+        if partition is not None:
+            self._prune_expired(partition, ttl_seconds, now)
+            for entry in partition.entries:
+                if entry.options_key != options_key:
+                    continue
+                distance = _dense_cosine_distance(vector, entry.vector)
+                if best is None or distance < best[1]:
+                    best = (entry, distance)
+        if best is not None and best[1] <= score_threshold:
+            entry, distance = best
+            entry.hits += 1
+            self.hits += 1
+            self._events.append(
+                {
+                    "type": "hit",
+                    "partition": partition_key,
+                    "prompt": prompt_text[:120],
+                    "matched_prompt": entry.prompt_text[:120],
+                    "distance": round(distance, 6),
+                    "entry_id": entry.entry_id,
+                    "at": now,
+                }
+            )
+            return CacheLookupResult(entry=entry, distance=distance, age_seconds=now - entry.created_at)
+        self.misses += 1
+        self._events.append(
+            {
+                "type": "miss",
+                "partition": partition_key,
+                "prompt": prompt_text[:120],
+                "nearest_distance": round(best[1], 6) if best is not None else None,
+                "at": now,
+            }
+        )
+        return None
+
+
+def _bits(value):
+    """Floats as their bytes (NaN payloads and signed zeros included), recursively."""
+    if type(value) is float:
+        return ("float", struct.pack("<d", value))
+    if isinstance(value, dict):
+        return {key: _bits(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_bits(item) for item in value]
+    return value
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def time(self):
+        return self.now
+
+
+class _Ids:
+    def __init__(self):
+        self.count = 0
+
+    def uuid4(self):
+        self.count += 1
+        return uuid.UUID(int=self.count)
+
+
+_PALETTE = [-0.0, 5e-324, -5e-324, 1e-310, 1.0, -1.0, 0.25, -0.75, 0.1, 1 / 3, 1e-200, 3.0, 1e16, -1e16, 2.0**53]
+_HUGE = [1e308, -1e308, 1e200]
+_NON_FINITE = [math.inf, -math.inf, math.nan]
+
+
+def _vector(seed, dimensions, zeros, kind):
+    """A vector drawn from a seeded generator: cheap to draw at 256 or 1,536 dimensions."""
+    rng = random.Random(seed)
+    if kind == "embedding":
+        return embed_text(
+            " ".join(rng.choice(["capital", "france", "item", "54", "bread", "x" * 130]) for _ in range(seed % 9)),
+            dimensions,
+        )
+    palette = _PALETTE + (_NON_FINITE if kind == "non-finite" else []) + (_HUGE if kind == "huge" else [])
+    vector = [0.0 if rng.random() < zeros else rng.choice(palette) for _ in range(dimensions)]
+    if kind == "ints" and vector:
+        vector[rng.randrange(dimensions)] = rng.choice([0, 1, True])
+    if kind == "tuple":
+        return tuple(vector)
+    return vector
+
+
+def _run_operations(cache, operations, monkeypatch):
+    clock, ids = _Clock(), _Ids()
+    monkeypatch.setattr(semantic_cache_module, "time", clock)
+    monkeypatch.setattr(semantic_cache_module, "uuid", ids)
+    log = []
+    stored = []
+    for operation in operations:
+        name = operation[0]
+        try:
+            if name in ("store", "restore"):
+                _, partition, vector, options_key, ttl, max_entries = operation
+                if name == "restore":
+                    # The same components as an earlier entry: a tie the first entry must win.
+                    vector = list(stored[vector % len(stored)]) if stored else [0.0]
+                stored.append(vector)
+                log.append(
+                    (
+                        "store",
+                        cache.store(
+                            partition,
+                            vector,
+                            "p" * 130,
+                            {},
+                            ttl_seconds=ttl,
+                            max_entries=max_entries,
+                            options_key=options_key,
+                        ),
+                    )
+                )
+            elif name in ("lookup", "lookup-stored"):
+                _, partition, vector, threshold, ttl, options_key, at_entry = operation
+                if name == "lookup-stored":
+                    vector = list(stored[vector % len(stored)]) if stored else [0.0]
+                if at_entry is not None and stored:
+                    # A threshold exactly at the oracle's distance to one stored vector.
+                    try:
+                        threshold = _dense_cosine_distance(vector, stored[at_entry % len(stored)])
+                    except ValueError:
+                        pass
+                found = cache.lookup(
+                    partition,
+                    vector,
+                    score_threshold=threshold,
+                    ttl_seconds=ttl,
+                    prompt_text="q",
+                    options_key=options_key,
+                )
+                log.append(
+                    (
+                        "lookup",
+                        None
+                        if found is None
+                        else (found.entry.entry_id, found.entry.hits, found.distance, found.age_seconds),
+                    )
+                )
+            elif name == "begin":
+                _, partition, vector, threshold, ttl = operation
+                found = cache.begin(
+                    partition, vector, score_threshold=threshold, ttl_seconds=ttl, max_entries=4, prompt_text="b"
+                )
+                if isinstance(found, CacheTicket):
+                    log.append(("begin", "ticket", cache.complete(found, {"n": len(log)})))
+                else:
+                    log.append(("begin", found.entry.entry_id, found.distance))
+            elif name == "flush":
+                log.append(("flush", cache.flush()))
+            elif name == "advance":
+                clock.now += operation[1]
+        except (ValueError, TypeError) as error:
+            log.append(("error", type(error).__name__, str(error)))
+    log.append(("snapshot", cache.snapshot()))
+    log.append(("events", cache.events()))
+    log.append(("counters", cache.lookups, cache.hits, cache.misses, cache.stores, cache.evictions, cache.expirations))
+    return _bits(log)
+
+
+def _assert_same_as_dense_scan(operations, monkeypatch):
+    mine = _run_operations(SemanticCache(), operations, monkeypatch)
+    theirs = _run_operations(_DenseScanCache(), operations, monkeypatch)
+    assert mine == theirs
+
+
+def _operations_strategy():
+    from hypothesis import strategies as st
+
+    def operations(dimensions):
+        kinds = st.sampled_from(["finite"] * 5 + ["huge", "non-finite", "embedding", "embedding", "ints", "tuple"])
+        # Mostly the example's own dimensions, sometimes another, to reach the mismatch error.
+        sizes = st.sampled_from([dimensions] * 9 + [3])
+        vectors = st.builds(_vector, st.integers(0, 2**32), sizes, st.sampled_from([0.5, 0.8, 0.95, 1.0]), kinds)
+        partitions = st.sampled_from(["a", "a", "a", "b"])
+        options = st.sampled_from([None, None, None, "o"])
+        thresholds = st.sampled_from([-1.0, 0.0, 0.1, 0.5, 1.0, 1.5, 2.0, math.inf, math.nan])
+        ttls = st.sampled_from([5, 60])
+        earlier = st.integers(0, 50)
+        at_entry = st.none() | earlier
+        operation = st.one_of(
+            st.tuples(st.just("store"), partitions, vectors, options, ttls, st.sampled_from([2, 4, 50])),
+            st.tuples(st.just("store"), partitions, vectors, options, ttls, st.sampled_from([4, 50])),
+            st.tuples(st.just("restore"), partitions, earlier, options, ttls, st.sampled_from([4, 50])),
+            st.tuples(st.just("lookup"), partitions, vectors, thresholds, ttls, options, at_entry),
+            st.tuples(st.just("lookup"), partitions, vectors, thresholds, ttls, options, at_entry),
+            st.tuples(st.just("lookup-stored"), partitions, earlier, thresholds, ttls, options, at_entry),
+            st.tuples(st.just("begin"), partitions, vectors, thresholds, ttls),
+            st.tuples(st.just("flush")),
+            st.tuples(st.just("advance"), st.sampled_from([0.0, 1.0, 4.999, 5.0, 61.0])),
+        )
+        return st.lists(operation, min_size=6, max_size=40)
+
+    return st.sampled_from([1, 8, 8, 64, 256]).flatmap(operations)
+
+
+@pytest.mark.contract("SEMCACHE-THRESHOLD")
+def test_sparse_scan_matches_the_dense_scan_on_random_operations(monkeypatch):
+    from hypothesis import given
+
+    @given(operations=_operations_strategy())
+    def check(operations):
+        _assert_same_as_dense_scan(operations, monkeypatch)
+
+    check()
+
+
+def _hand_picked_pairs():
+    """(query, entry) pairs: zeros of both signs, denormals, overflowing products, infinities, NaN, cancellation."""
+    inf, nan = math.inf, math.nan
+    pairs = [
+        ([1.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        ([inf, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([nan, 1.0], [0.0, 1.0]),
+        ([1.0, -0.0], [-0.0, 1.0]),
+        ([-0.0, -0.0], [-0.0, -0.0]),
+        ([5e-324, 1.0, 0.0], [5e-324, 0.0, 3.0]),
+        ([1e308, 1e308, 1.0], [1e308, 1e308, 0.0]),
+        ([1e308, -1e308, 2.0], [1e308, 1e308, 0.0]),
+        ([1e16, 1.0, -1e16, 0.5], [1.0, 1.0, 1.0, 0.0]),
+        ([1.0, 1e100, 1.0, -1e100], [1.0, 1.0, 0.0, 1.0]),
+        ([0.5, 0.5], [inf, 0.0]),
+        ([0.5, 0.5], [nan, 0.0]),
+        ([0.0, 0.0], [inf, -inf]),
+        # A non-finite query component in the last place, where the entry is zero.
+        ([1.0, 0.5, inf], [1.0, 0.0, 0.0]),
+        ([1.0, 0.5, -inf], [1.0, 0.0, 0.0]),
+        ([1.0, 0.5, nan], [1.0, 0.0, 0.0]),
+        ([2.0, -3.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]),
+        # Finite products whose sum overflows.
+        ([1e308, 1e308, 7.0, 7.0, 7.0], [1.0, 1.0, 0.0, 0.0, 0.0]),
+        # The built-in sum's compensated result differs here from the correctly rounded math.fsum.
+        ([2.0**53, 1e-16, -1e16, 5.0, -5.0, 0.5], [3.0, 0.3, 1e16, 0.0, 0.0, 0.0]),
+        (
+            [1e16, 3.0, -1e16, 1e-16, 1.0, 1e16, 9.0, 9.0, 9.0, 9.0],
+            [1.0, 3.0, 1e16, 3.0, 0.3, 1e16, 0.0, 0.0, 0.0, 0.0],
+        ),
+    ]
+    pairs += [
+        ([float(i) for i in range(8)], [0.0] * 7 + [1.0]),
+        (embed_text("hello", 1536), embed_text("hello world", 1536)),
+    ]
+    pairs += [(embed_text("catalog item 54 details"), embed_text("catalog item 0 details"))]
+    return pairs
+
+
+@pytest.mark.contract("SEMCACHE-THRESHOLD")
+def test_sparse_scan_distance_has_the_dense_bits_for_hand_picked_vectors(monkeypatch):
+    for query, entry in _hand_picked_pairs():
+        # Two entries, so the scan takes the sparse path; the second is the same vector.
+        operations = [("store", "p", entry, None, 60, 5), ("store", "p", list(entry), None, 60, 5)]
+        for threshold in (2.0, -1.0, 1.0):
+            operations.append(("lookup", "p", query, threshold, 60, None, None))
+        operations.append(("lookup", "p", query, 0.0, 60, None, 0))
+        _assert_same_as_dense_scan(operations, monkeypatch)
+    cache = SemanticCache()
+    zero = [0.0] * 8
+    cache.store("p", zero, "zero", {}, ttl_seconds=60, max_entries=5)
+    cache.store("p", list(zero), "zero again", {}, ttl_seconds=60, max_entries=5)
+    found = cache.lookup("p", [1.0] * 8, score_threshold=1.0, ttl_seconds=60, prompt_text="q")
+    # An all-zero entry is exactly 1.0 away as a float, and the first of equal entries wins.
+    assert found is not None and type(found.distance) is float and found.distance == 1.0
+    assert found.entry.prompt_text == "zero"
+
+
+@pytest.mark.contract("SEMCACHE-THRESHOLD")
+def test_a_dimension_mismatch_raises_where_the_dense_scan_did(monkeypatch):
+    # Both sparse and finite, so only the dimension check sends the scan to the error.
+    short, long = [0.0] * 7 + [1.0], [0.0] * 255 + [0.5]
+    operations = [
+        ("store", "p", short, None, 5, 10),
+        ("store", "p", long, None, 5, 10),
+        ("store", "p", short, "o", 5, 10),
+        ("lookup", "p", long, 2.0, 5, None, None),
+        ("advance", 3.0),
+        ("store", "p", long, None, 5, 10),
+        ("advance", 2.5),
+        # The first two entries expire before the scan; the error still waits for the first mismatch.
+        ("lookup", "p", short, 2.0, 5, None, None),
+        ("lookup", "p", long, 2.0, 5, "o", None),
+        ("lookup", "p", long, 2.0, 5, None, None),
+    ]
+    _assert_same_as_dense_scan(operations, monkeypatch)
+    cache = SemanticCache()
+    cache.store("p", long, "long", {}, ttl_seconds=60, max_entries=5)
+    cache.store("p", short, "short", {}, ttl_seconds=60, max_entries=5)
+    with pytest.raises(ValueError, match="^vectors must share dimensions$"):
+        cache.lookup("p", long, score_threshold=2.0, ttl_seconds=60, prompt_text="q")
+    assert (cache.lookups, cache.hits, cache.misses) == (1, 0, 0)
+
+
+def test_a_sparse_entry_keeps_its_vector_and_only_its_non_zero_components():
+    vector = [0.0, -0.0, 2.5, math.nan, 0.0, -1.0, 0.0, 0.0]
+    support = semantic_cache_module._support(vector)
+    assert support is not None and support.dimensions == 8
+    assert _bits(list(support.values)) == _bits([2.5, math.nan, -1.0])
+    assert _bits(list(support.pick([float(i) for i in range(8)]))) == _bits([2.0, 3.0, 5.0])
+    one = semantic_cache_module._support([0.0, 4.0, 0.0])
+    assert one is not None and one.pick([7.0, 8.0, 9.0]) == (8.0,)
+    empty = semantic_cache_module._support([0.0] * 4)
+    assert empty is not None and empty.values == () and empty.pick([1.0] * 4) == ()
+    # Not a list of floats, or too dense to win: scanned whole.
+    wholes: list[Any] = [[1.0] * 8, [0, 1.0], (0.0, 1.0), [], [True, 0.0]]
+    for whole in wholes:
+        assert semantic_cache_module._support(whole) is None
+    cache = SemanticCache()
+    cache.store("p", vector, "v", {}, ttl_seconds=60, max_entries=5)
+    entry = cache._partitions["p"].entries[0]
+    assert entry.vector is vector
+    assert "support" not in repr(entry)

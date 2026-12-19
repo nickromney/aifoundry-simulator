@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.responses import JSONResponse, Response
 
 from app import engine, model_rules, refusals, tools, wire
 from app.config import Deployment
@@ -523,8 +523,8 @@ def _as_streamed(payload: dict[str, Any], body: dict[str, Any], *, project: bool
     return {**payload, "tool_choice": None} if project and "tool_choice" not in body else payload
 
 
-def _stream(payload: dict[str, Any]) -> StreamingResponse:
-    return StreamingResponse(wire.replay(engine.response_sse_chunks(payload)), media_type="text/event-stream")
+def _stream(payload: dict[str, Any]) -> wire.RenderedStream:
+    return wire.RenderedStream(engine.response_sse_chunks(payload))
 
 
 def _check_reasoning_items(state: AppState, entries: list[Entry], *, store: bool) -> None:

@@ -24,6 +24,7 @@ successful completions — follow the documented Azure wire formats.
 
 from __future__ import annotations
 
+import functools
 import re
 import threading
 import time
@@ -127,12 +128,46 @@ def rewrite_output_directives(text: str) -> str:
     return _OUTPUT_DIRECTIVE_RE.sub(_replace, text)
 
 
+@functools.lru_cache(maxsize=4096)
+def _term_pattern(term: str) -> re.Pattern[str]:
+    """The whole-word, case-insensitive pattern for one lexicon term, built once per distinct term."""
+    return re.compile(rf"\b{re.escape(term)}\b", re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=256)
+def _any_term_pattern(terms: tuple[str, ...]) -> re.Pattern[str] | None:
+    """One pattern that finds a match wherever at least one of ``terms`` would be found, or None for no terms.
+
+    Each alternative is the term's own whole-word pattern, so this searches the text
+    successfully if and only if some ``_term_pattern(term).search(text)`` would.
+    """
+    if not terms:
+        return None
+    return re.compile("|".join(rf"(?:\b{re.escape(term)}\b)" for term in terms), re.IGNORECASE)
+
+
+# A text shorter than this is searched term by term at once: with compiled patterns that costs
+# about a microsecond a category, no more than the check costs when the text has a match. From
+# here up one search settles clean text, the usual case, instead of one search per term.
+_PRECHECK_FROM = 128
+
+
 def _lexicon_severity(text: str, bands: dict[int, tuple[str, ...]]) -> tuple[int, list[str]]:
+    start = 0
+    if len(text) >= _PRECHECK_FROM:
+        any_term = _any_term_pattern((*bands.get(6, ()), *bands.get(4, ()), *bands.get(2, ())))
+        first = any_term.search(text) if any_term is not None else None
+        if first is None:
+            return 0, []
+        # A search finds the leftmost match of any alternative, so no term matches before this one
+        # starts: each term is looked for from here. (A pattern searched from a position still sees
+        # the character before it, so its \b answers as it would in a search from the start.)
+        start = first.start()
     severity = 0
     matched: list[str] = []
     for band in (6, 4, 2):
         for term in bands.get(band, ()):
-            if re.search(rf"\b{re.escape(term)}\b", text, re.IGNORECASE):
+            if _term_pattern(term).search(text, start):
                 matched.append(term)
                 severity = max(severity, band)
     return severity, matched
@@ -151,11 +186,23 @@ def analyze_text(
     category subset). ``include_output_triggers`` folds ``output-`` triggers
     in as well; the model pipeline uses that for completion-side filtering.
     """
+    return _analyze_text(text, config, categories, include_output_triggers, None)
+
+
+def _analyze_text(
+    text: str,
+    config: FoundryConfig,
+    categories: list[str] | None,
+    include_output_triggers: bool,
+    triggers: TriggerSet | None,
+) -> dict[str, CategoryAnalysis]:
+    """``analyze_text`` given the triggers already read from ``text``, or None to read them here."""
     wanted = set(CATEGORIES)
     if categories:
         requested = {_normalise_category(category) for category in categories}
         wanted = {category for category in requested if category is not None}
-    triggers = extract_triggers(text) if config.simulation_triggers else TriggerSet()
+    if triggers is None:
+        triggers = extract_triggers(text) if config.simulation_triggers else TriggerSet()
     results: dict[str, CategoryAnalysis] = {}
     for category in CATEGORIES:
         if category not in wanted:
@@ -177,6 +224,10 @@ def analyze_text(
 def detect_jailbreak(text: str, config: FoundryConfig) -> bool:
     if config.simulation_triggers and extract_triggers(text).jailbreak:
         return True
+    return _matches_jailbreak_pattern(text)
+
+
+def _matches_jailbreak_pattern(text: str) -> bool:
     return any(pattern.search(text) for pattern in _JAILBREAK_PATTERNS)
 
 
@@ -274,7 +325,9 @@ def apply_filter_policy(
     *,
     is_output: bool = False,
 ) -> FilterOutcome:
-    analyses = analyze_text(text, config, include_output_triggers=is_output)
+    # Read once for both the analysis and the jailbreak check; neither changes it.
+    triggers = extract_triggers(text) if config.simulation_triggers else TriggerSet()
+    analyses = _analyze_text(text, config, None, is_output, triggers)
     blocked_categories: list[str] = []
     for category, analysis in analyses.items():
         threshold = policy.block_threshold(category, output=is_output)
@@ -282,7 +335,7 @@ def apply_filter_policy(
             blocked_categories.append(category)
     jailbreak = False
     if not is_output and policy.prompt_shield:
-        jailbreak = detect_jailbreak(text, config)
+        jailbreak = triggers.jailbreak or _matches_jailbreak_pattern(text)
 
     def resolve(names: tuple[str, ...]) -> list[Blocklist]:
         return [config.blocklists[name] for name in names if name in config.blocklists]
