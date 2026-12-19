@@ -539,11 +539,14 @@ def test_bad_exclude_pii_categories_are_refused(client, value):
     assert "excludePiiCategories" in response.json()["error"]["message"]
 
 
-def _reference_text_elements(text: str) -> list[int]:
-    """text_elements as it was before ASCII runs were counted in bulk: the rules applied to every character."""
-    import unicodedata
+def _regional(char: str) -> bool:
+    """One half of a flag."""
+    return "\U0001f1e6" <= char <= "\U0001f1ff"
 
-    from app.pii import _regional
+
+def _reference_text_elements(text: str) -> list[int]:
+    """text_elements as it was when it applied the rules to every character in a loop."""
+    import unicodedata
 
     found, flags, previous = [0], 0, ""
     for char in text:
@@ -578,6 +581,9 @@ _JOINING_EDGES = [
     "\r\n",
     "\r",
     "\n",
+    # Only a line feed joins a carriage return: not the next-line control, nor a line separator.
+    "\r\x85",
+    "\r\u2028\r\x0b",
     "\n\r",
     "\r\r\n",
     "a\r\nb\rc\nd\n\re\r\r\nf",
@@ -616,6 +622,28 @@ _JOINING_EDGES = [
     "\U0001f1ec\u00e9\U0001f1e7",  # a character outside ASCII breaks a flag too
     "\U0001f1ec\u200d\U0001f1e7\U0001f1eb",
     "\uffff\U00010000\U0010ffff",  # either side of the first character that takes two UTF-16 units
+    # Each kind text_elements gives a character, first in the text, after ASCII and after each other kind.
+    "\u200d\u2764x",  # a symbol after a joiner that is first, and so not joined itself
+    "\u200d\U0001f1ec\U0001f1e7",  # a first joiner, then a regional it joins that still pairs with the next
+    "\U0001f1ec\U0001f1e7\U0001f1eb\u200d\U0001f1f7\U0001f1e9\U0001f1ea",  # an odd row, a joiner, an odd row
+    "a\U0001f1ec\U0001f1e7\u200d\U0001f1eb\U0001f1f7\U0001f1e9",  # an even row, a joiner, an odd row
+    "\U0001f1ec\U0001f1e7\U0001f1eb\U0001f1f7\U0001f1e9\U0001f1ea\U0001f1ec",  # seven in a row
+    "\U0001f1ec \U0001f1e7",  # a flag half made is not carried over ASCII
+    "\U0001f1ec\r\n\U0001f1e7\U0001f1eb",
+    "\U0001f1ec\ud800\U0001f1e7",  # nor over a lone surrogate
+    "\U0001f1ec\u0301\U0001f1e7",  # nor over a mark, which joins it
+    "\U0001f1ec\U0001f3fd\U0001f1e7",  # nor over a skin tone, which joins it
+    "\u200d \u2764",  # a joiner does not join a symbol past ASCII
+    "\u200d\r\n\u2764",
+    "a\u200d\u200d\u2764\u200d\U0001f3fb\u200d\u0301",  # joiners before a joiner, a skin tone and a mark
+    "a\u200d\ufe0f\u2764",  # a variation selector after a joiner, then a symbol after the selector
+    "a\u2764\u2764\u00a9\u200d\u00a9\u200d\u00e9",  # a joiner does not join a letter outside ASCII
+    "\u0301\u0301\r\u0301\n\u0301",  # marks first, after CR and after LF
+    "\r\n\n\r\r\n\r",
+    "\U0001f3fb\U0001f3fa\U0001f3ff\U0001f400",  # the skin tones and either side of them
+    "a\U0001f1e5\U0001f1e6\U0001f1ff\U0001f200\U0001f1e6",  # the regional indicators and either side of them
+    "a\u200c\u200d\u200e\u2764",  # either side of the joiner
+    "a\u0378\u0301\U000e0080\u200d\U0010fffe\U0001f1ff",  # unassigned code points
 ]
 
 
@@ -629,17 +657,6 @@ def test_text_elements_and_positions_are_as_they_were(text):
         assert list(_positions(text, index_type)) == list(_reference_positions(text, index_type))
 
 
-def test_no_ascii_character_can_join_another_but_the_lf_of_a_cr_lf():
-    # What text_elements counts ASCII runs in bulk on.
-    import unicodedata
-
-    from app.pii import _regional
-
-    for char in map(chr, range(128)):
-        assert unicodedata.category(char) not in ("Mn", "Me", "Mc", "So")
-        assert char != "\u200d" and not _regional(char) and not "\U0001f3fb" <= char <= "\U0001f3ff"
-
-
 def test_every_character_is_counted_as_it_was():
     from app.pii import _positions
 
@@ -649,6 +666,20 @@ def test_every_character_is_counted_as_it_was():
     marked = every[:0x20000] + every[0xE0000:0xE1000]
     for text in (marked, "a".join(every[0x1F000:0x20000])):  # the second has each symbol after ASCII
         assert text_elements(text) == _reference_text_elements(text)
+
+
+def test_the_kinds_remembered_are_bounded_and_forgetting_them_mid_text_changes_nothing(monkeypatch):
+    from app import pii
+
+    every = "".join(map(chr, range(0x20000)))
+    assert text_elements(every) == _reference_text_elements(every)
+    assert len(pii._KINDS) <= pii._KINDS_HELD
+    # Held to three, the kinds are forgotten every few characters, in the middle of each pair the rules look at.
+    monkeypatch.setattr(pii, "_KINDS_HELD", 3)
+    for text in [*_JOINING_EDGES, "".join(_PIECES) * 3, every[0x1F000:0x20000]]:
+        pii._KINDS.clear()
+        assert text_elements(text) == _reference_text_elements(text)
+        assert len(pii._KINDS) <= 3
 
 
 _INTERESTING = (

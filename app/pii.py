@@ -169,15 +169,34 @@ class PiiEntity:
         }
 
 
-def _regional(char: str) -> bool:
-    """One half of a flag."""
-    return "\U0001f1e6" <= char <= "\U0001f1ff"
-
-
-# Where an element may be joined: a CR LF, or a run of characters outside ASCII.
-_MAY_JOIN_RE = re.compile(r"\r\n|[^\x00-\x7f]+")
 # UTF-16 code units by plane, the plane being read from UTF-32. A lone surrogate is in plane 0, and takes one.
 _UTF16_UNITS = bytes([1] + [2] * 255)
+# Code points ``_Kinds`` remembers before it forgets them all: a document of 5,120 elements fits, in about 0.5 MB.
+_KINDS_HELD = 8192
+
+
+class _Kinds(dict[int, str]):
+    """A character's part in the rules, by code point, worked out when first asked for (see ``text_elements``)."""
+
+    def __missing__(self, code: int) -> str:
+        category = unicodedata.category(chr(code))
+        if code == 0x200D:
+            kind = "z"
+        elif category in ("Mn", "Me", "Mc") or 0x1F3FB <= code <= 0x1F3FF:
+            kind = "j"
+        elif 0x1F1E6 <= code <= 0x1F1FF:
+            kind = "r"
+        else:
+            kind = "s" if category == "So" else "c" if code == 0x0D else "n" if code == 0x0A else "o"
+        if len(self) >= _KINDS_HELD:
+            self.clear()
+        self[code] = kind
+        return kind
+
+
+_KINDS = _Kinds()
+# A step of 0 for a character joined to the one before it (kind j, z or upper case), 1 for any other.
+_STEPS = bytes(0 if chr(byte) in "jzRSN" else 1 for byte in range(256))
 
 
 def text_elements(text: str) -> list[int]:
@@ -188,35 +207,17 @@ def text_elements(text: str) -> list[int]:
     its neighbours, two regional indicators make a flag, and CR LF is one.
     Korean jamo and the Indic conjunct rules are left out.
     """
-    # No ASCII character is a mark, a joiner, a skin tone, a regional indicator or a symbol, so one joins
-    # the character before it only as the LF of a CR LF, and leaves no flag half made for the next. Runs
-    # of ASCII are counted in bulk; the rules are applied only to the runs of other characters.
-    found, count, done = [0], 0, 0
-    for match in _MAY_JOIN_RE.finditer(text):
-        start, end = match.span()
-        found.extend(range(count + 1, count + 1 + start - done))
-        count += start - done
-        if text[start] == "\r":
-            found += (count + 1, count + 1)
-            count += 1
-        else:
-            flags, previous = 0, text[start - 1] if start else ""
-            for char in text[start:end]:
-                category, regional = unicodedata.category(char), _regional(char)
-                joined = previous != "" and (
-                    char == "\u200d"
-                    or category in ("Mn", "Me", "Mc")
-                    or "\U0001f3fb" <= char <= "\U0001f3ff"
-                    or (previous == "\u200d" and category == "So")
-                    or (regional and flags % 2 == 1)
-                )
-                flags = flags + 1 if regional else 0
-                count += not joined
-                found.append(count)
-                previous = char
-        done = end
-    found.extend(range(count + 1, count + 1 + len(text) - done))
-    return found
+    # Each character becomes a letter for its kind: j a mark or skin tone, z the joiner, r a regional
+    # indicator, s another symbol (So), c CR, n LF, o anything else. j and z always join; the rest join
+    # only after a certain character, which the replacements upper-case. Left to right without overlap,
+    # "rr" makes every second regional in a row the end of a flag; a regional or symbol after a joiner
+    # joins it; an LF after a CR joins it. No replacement makes a pair another looks for, but a regional
+    # after a joiner still pairs, so "rr" goes first. The first character never joins.
+    kinds = text.translate(_KINDS).replace("rr", "rR").replace("zr", "zR").replace("zs", "zS").replace("cn", "cN")
+    steps = bytearray(kinds.encode().translate(_STEPS))
+    if steps:
+        steps[0] = 1
+    return list(accumulate(steps, initial=0))
 
 
 def _positions(text: str, string_index_type: str) -> Sequence[int]:
