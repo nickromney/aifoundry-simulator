@@ -732,3 +732,181 @@ def test_the_route_answers_mixed_documents_as_it_did(client, monkeypatch, index_
     assert response.status_code == expected.status_code == 200
     assert response.content == expected.content
     assert all(document["entities"] for document in response.json()["results"]["documents"])
+
+
+# Detectors are skipped for a text that cannot hold a match: these hold the reasons and the result.
+
+
+def _detect_scanning_every_pattern(text, categories=None, *, simulation_triggers=True):
+    """detect as it was when every pattern scanned every text: verbatim."""
+    from app.pii import _DETECTORS, _PRIORITY, CONFIDENCE, PiiEntity, _trigger_candidates
+
+    candidates = _trigger_candidates(text) if simulation_triggers else []
+    for detector in _DETECTORS:
+        for match in detector.pattern.finditer(text):
+            value = match.group(0)
+            if detector.validate is not None and not detector.validate(value):
+                continue
+            candidates.append(
+                PiiEntity(value, detector.category, match.start(), len(value), CONFIDENCE[detector.category])
+            )
+    if categories is not None:
+        candidates = [entity for entity in candidates if entity.category in categories]
+    candidates.sort(key=lambda entity: (entity.offset, -entity.length, _PRIORITY[entity.category]))
+    selected = []
+    end = -1
+    for entity in candidates:
+        if entity.offset >= end:
+            selected.append(entity)
+            end = entity.offset + entity.length
+    return selected
+
+
+def _every_match_holds(parsed, wanted) -> bool:
+    """Whether every string this parsed pattern matches has a character ``wanted`` accepts.
+
+    Read off the pattern's structure, and only ever too cautious: an item counts if
+    it must consume such a character, a sequence if one of its items does, a choice
+    if every branch does, a repeat if it runs at least once. Lookarounds and
+    anything else consume nothing that can be relied on.
+    """
+    import importlib
+
+    # Private to the standard library, so no stub describes it; this is where a compiled pattern's structure is.
+    ops: Any = importlib.import_module("re._constants")
+
+    def item(op, value) -> bool:
+        if op is ops.LITERAL:
+            return wanted(chr(value))
+        if op is ops.IN:
+            return all(
+                (kind is ops.LITERAL and wanted(chr(member)))
+                or (kind is ops.RANGE and all(wanted(chr(code)) for code in range(member[0], member[1] + 1)))
+                or (kind is ops.CATEGORY and member is ops.CATEGORY_DIGIT and wanted("7") and wanted("\u0663"))
+                for kind, member in value
+            )
+        if op in (ops.MAX_REPEAT, ops.MIN_REPEAT, ops.POSSESSIVE_REPEAT):
+            least, _most, repeated = value
+            return least >= 1 and _every_match_holds(repeated, wanted)
+        if op is ops.SUBPATTERN:
+            return _every_match_holds(value[3], wanted)
+        if op is ops.ATOMIC_GROUP:
+            return _every_match_holds(value, wanted)
+        if op is ops.BRANCH:
+            return all(_every_match_holds(branch, wanted) for branch in value[1])
+        return False
+
+    return any(item(op, value) for op, value in parsed)
+
+
+def test_every_pattern_needs_what_its_detector_says_it_needs():
+    import importlib
+    import re
+
+    from app.pii import _ANY_DIGIT, _DETECTORS, _has_at, _has_digit
+
+    parser: Any = importlib.import_module("re._parser")
+    wanted: dict[Any, Any] = {
+        _has_digit: lambda char: _ANY_DIGIT.fullmatch(char) is not None,
+        _has_at: lambda char: char == "@",
+    }
+    assert {detector.needs for detector in _DETECTORS} == set(wanted)
+    assert [detector.category for detector in _DETECTORS if detector.needs is _has_at] == ["Email"]
+    for detector in _DETECTORS:
+        parsed = parser.parse(detector.pattern.pattern, detector.pattern.flags)
+        assert _every_match_holds(parsed, wanted[detector.needs]), detector.category
+    # The reading is not one that passes anything: these have a way to match without the character.
+    digit, at = wanted[_has_digit], wanted[_has_at]
+    for pattern in (r"\d*x", r"(?:\d|x)y", r"[\dx]", r"[^\d]", r"(?=\d)x", r"x\d{0,3}", r"\w+", r"\D\b"):
+        assert not _every_match_holds(parser.parse(pattern, re.UNICODE), digit), pattern
+    for pattern in (r"\d+x", r"(?:\d|[0-9])y", r"x(?:a\d|b[3-5]){1,2}", r"\+44 ?\d{2,4}"):
+        assert _every_match_holds(parser.parse(pattern, re.UNICODE), digit), pattern
+    assert _every_match_holds(parser.parse(r"a+@b", re.UNICODE), at)
+    assert not _every_match_holds(parser.parse(r"a+@?b", re.UNICODE), at)
+
+
+def test_the_digit_test_is_the_patterns_own_digit():
+    """``_has_digit`` answers as a search for ``\\d`` does, for every character alone and beside others."""
+    import re
+    import sys
+
+    from app.pii import _has_digit
+
+    digit = re.compile(r"\d")
+    decimal = [chr(code) for code in range(sys.maxunicode + 1) if digit.match(chr(code))]
+    assert len(decimal) > 600 and set("0123456789") < set(decimal)
+    for char in decimal:
+        assert _has_digit(char) and _has_digit("plain " + char) and _has_digit("\u00e9 " + char + " \u65e5")
+    for code in range(sys.maxunicode + 1):
+        char = chr(code)
+        assert _has_digit(char) == (digit.search(char) is not None), hex(code)
+    for text in ("", "plain", "\u00e9\u65e5", "\u00b2 \u2160 \u00bd", "@", "x" * 5000, "\ud800"):
+        assert not _has_digit(text) and digit.search(text) is None
+
+
+_DETECT_FRAGMENTS = [
+    "jane@contoso.com",
+    "a@b.dev",
+    "@",
+    "\uff20",  # a full-width at sign, which no pattern takes for one
+    "x@y",
+    "123-45-6789",
+    "\u0661\u0662\u0663-\u0664\u0665-\u0666\u0667\u0668\u0669",  # an SSN in Arabic-Indic digits
+    "\uff11\uff12\uff13-\uff14\uff15-\uff16\uff17\uff18\uff19",  # and in full-width ones
+    "AB 12 34 56 C",
+    "4111 1111 1111 1111",
+    "4111-1111-1111-1112",
+    "10.0.0.1",
+    "999.0.0.1",
+    "(555) 010-0199",
+    "+44 20 7946 0958",
+    "555-0100",
+    "7",
+    "\u0663",
+    "\u00b2",
+    "[simulate:pii=Person:Jane Doe]",
+    "[simulate:pii=Email:a@b.dev]",
+    "[simulate:pii=Person:Agent 7]",
+    "Jane Doe",
+    "Agent 7",
+    "plain words",
+    "\u00e9t\u00e9 \u65e5\u672c",
+    " ",
+    "\n",
+    ", ",
+    "x",
+]
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+def test_detect_finds_what_scanning_every_pattern_found():
+    from app.pii import CATEGORIES
+
+    subsets = [None, set(), {"Email"}, {"Person"}, {"PhoneNumber", "IPAddress"}, set(CATEGORIES)]
+    texts = ["", *_DETECT_FRAGMENTS, " ".join(_DETECT_FRAGMENTS), "".join(_DETECT_FRAGMENTS)]
+    texts += [first + " " + second for first in _DETECT_FRAGMENTS for second in _DETECT_FRAGMENTS]
+    for text in texts:
+        for categories in subsets:
+            for triggers in (True, False):
+                assert detect(text, categories, simulation_triggers=triggers) == _detect_scanning_every_pattern(
+                    text, categories, simulation_triggers=triggers
+                ), (text, categories, triggers)
+    # Each kind is found on its own, so a detector wrongly skipped would show.
+    assert [entity.category for entity in detect("jane@contoso.com")] == ["Email"]
+    assert [entity.category for entity in detect("call 555-0100")] == ["PhoneNumber"]
+    assert [entity.category for entity in detect("\u0661\u0662\u0663-\u0664\u0665-\u0666\u0667\u0668\u0669")] == [
+        "USSocialSecurityNumber"
+    ]
+    assert detect("no at sign, no digit: jane (at) contoso") == []
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+@given(
+    st.lists(st.one_of(st.sampled_from(_DETECT_FRAGMENTS), st.text(max_size=6)), max_size=8).map("".join),
+    st.sampled_from([None, {"Email"}, {"CreditCardNumber", "Person"}]),
+    st.booleans(),
+)
+def test_detect_matches_the_full_scan_for_random_texts(text, categories, triggers):
+    assert detect(text, categories, simulation_triggers=triggers) == _detect_scanning_every_pattern(
+        text, categories, simulation_triggers=triggers
+    )

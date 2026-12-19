@@ -110,15 +110,41 @@ def _ipv4_valid(match: str) -> bool:
     return all(int(octet) <= 255 for octet in match.split("."))
 
 
+_ANY_DIGIT = re.compile(r"\d")
+
+
+def _has_digit(text: str) -> bool:
+    """Whether ``\\d`` matches anywhere in ``text``: any decimal digit, not only 0 to 9."""
+    if text.isascii():
+        return any(map(text.__contains__, "0123456789"))
+    return _ANY_DIGIT.search(text) is not None
+
+
+def _has_at(text: str) -> bool:
+    return "@" in text
+
+
 @dataclass(frozen=True)
 class _Detector:
+    """``needs`` is a quick test a text must pass for ``pattern`` to match anywhere in it.
+
+    Every pattern but Email's has a digit on every path through it, and Email's
+    has an "@"; tests/test_language_pii.py reads that out of each pattern. A text
+    that fails the test is not scanned.
+    """
+
     category: str
     pattern: re.Pattern[str]
     validate: Callable[[str], bool] | None = None
+    needs: Callable[[str], bool] = _has_digit
 
 
 _DETECTORS: tuple[_Detector, ...] = (
-    _Detector("Email", re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")),
+    _Detector(
+        "Email",
+        re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b"),
+        needs=_has_at,
+    ),
     _Detector(
         "USSocialSecurityNumber",
         re.compile(r"(?<![\w-])(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?![\w-])"),
@@ -287,7 +313,13 @@ def detect(text: str, categories: set[str] | None = None, *, simulation_triggers
     ``CATEGORIES``.
     """
     candidates: list[PiiEntity] = _trigger_candidates(text) if simulation_triggers else []
+    passed: dict[Callable[[str], bool], bool] = {}
     for detector in _DETECTORS:
+        needs = detector.needs
+        if needs not in passed:
+            passed[needs] = needs(text)
+        if not passed[needs]:
+            continue
         for match in detector.pattern.finditer(text):
             value = match.group(0)
             if detector.validate is not None and not detector.validate(value):
