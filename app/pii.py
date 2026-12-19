@@ -315,6 +315,9 @@ def detect(text: str, categories: set[str] | None = None, *, simulation_triggers
     candidates: list[PiiEntity] = _trigger_candidates(text) if simulation_triggers else []
     passed: dict[Callable[[str], bool], bool] = {}
     for detector in _DETECTORS:
+        if categories is not None and detector.category not in categories:
+            # Its entities would be dropped below, before any overlap is settled.
+            continue
         needs = detector.needs
         if needs not in passed:
             passed[needs] = needs(text)
