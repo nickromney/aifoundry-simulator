@@ -24,6 +24,7 @@ successful completions — follow the documented Azure wire formats.
 
 from __future__ import annotations
 
+import functools
 import re
 import threading
 import time
@@ -127,12 +128,18 @@ def rewrite_output_directives(text: str) -> str:
     return _OUTPUT_DIRECTIVE_RE.sub(_replace, text)
 
 
+@functools.lru_cache(maxsize=4096)
+def _term_pattern(term: str) -> re.Pattern[str]:
+    """The whole-word, case-insensitive pattern for one lexicon term, built once per distinct term."""
+    return re.compile(rf"\b{re.escape(term)}\b", re.IGNORECASE)
+
+
 def _lexicon_severity(text: str, bands: dict[int, tuple[str, ...]]) -> tuple[int, list[str]]:
     severity = 0
     matched: list[str] = []
     for band in (6, 4, 2):
         for term in bands.get(band, ()):
-            if re.search(rf"\b{re.escape(term)}\b", text, re.IGNORECASE):
+            if _term_pattern(term).search(text):
                 matched.append(term)
                 severity = max(severity, band)
     return severity, matched
