@@ -176,6 +176,8 @@ def _regional(char: str) -> bool:
 
 # Where an element may be joined: a CR LF, or a run of characters outside ASCII.
 _MAY_JOIN_RE = re.compile(r"\r\n|[^\x00-\x7f]+")
+# UTF-16 code units by plane, the plane being read from UTF-32. A lone surrogate is in plane 0, and takes one.
+_UTF16_UNITS = bytes([1] + [2] * 255)
 
 
 def text_elements(text: str) -> list[int]:
@@ -222,7 +224,8 @@ def _positions(text: str, string_index_type: str) -> Sequence[int]:
     if string_index_type == "UnicodeCodePoint":
         return range(len(text) + 1)
     if string_index_type == "Utf16CodeUnit":
-        return list(accumulate((2 if ord(char) > 0xFFFF else 1 for char in text), initial=0))
+        # In UTF-32 the third byte of a character is its plane: 0 for one UTF-16 unit, 1 to 16 for two.
+        return list(accumulate(text.encode("utf-32-le", "surrogatepass")[2::4].translate(_UTF16_UNITS), initial=0))
     return text_elements(text)
 
 
