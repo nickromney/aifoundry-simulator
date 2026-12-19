@@ -134,12 +134,40 @@ def _term_pattern(term: str) -> re.Pattern[str]:
     return re.compile(rf"\b{re.escape(term)}\b", re.IGNORECASE)
 
 
+@functools.lru_cache(maxsize=256)
+def _any_term_pattern(terms: tuple[str, ...]) -> re.Pattern[str] | None:
+    """One pattern that finds a match wherever at least one of ``terms`` would be found, or None for no terms.
+
+    Each alternative is the term's own whole-word pattern, so this searches the text
+    successfully if and only if some ``_term_pattern(term).search(text)`` would.
+    """
+    if not terms:
+        return None
+    return re.compile("|".join(rf"(?:\b{re.escape(term)}\b)" for term in terms), re.IGNORECASE)
+
+
+# A text shorter than this is searched term by term at once: with compiled patterns that costs
+# about a microsecond a category, no more than the check costs when the text has a match. From
+# here up one search settles clean text, the usual case, instead of one search per term.
+_PRECHECK_FROM = 128
+
+
 def _lexicon_severity(text: str, bands: dict[int, tuple[str, ...]]) -> tuple[int, list[str]]:
+    start = 0
+    if len(text) >= _PRECHECK_FROM:
+        any_term = _any_term_pattern((*bands.get(6, ()), *bands.get(4, ()), *bands.get(2, ())))
+        first = any_term.search(text) if any_term is not None else None
+        if first is None:
+            return 0, []
+        # A search finds the leftmost match of any alternative, so no term matches before this one
+        # starts: each term is looked for from here. (A pattern searched from a position still sees
+        # the character before it, so its \b answers as it would in a search from the start.)
+        start = first.start()
     severity = 0
     matched: list[str] = []
     for band in (6, 4, 2):
         for term in bands.get(band, ()):
-            if _term_pattern(term).search(text):
+            if _term_pattern(term).search(text, start):
                 matched.append(term)
                 severity = max(severity, band)
     return severity, matched

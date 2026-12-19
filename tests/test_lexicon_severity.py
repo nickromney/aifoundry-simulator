@@ -1,6 +1,6 @@
-"""``_lexicon_severity`` returns exactly what it returned before its patterns were built once.
+"""``_lexicon_severity`` and ``analyze_text`` answer exactly as they did before the lexicon patterns were built once and checked first.
 
-``_before`` is the function as it was, kept verbatim as the reference. The hand-picked
+``_before`` and ``_analyze_before`` are the functions as they were, kept verbatim as the references. The hand-picked
 cases are the awkward ones for a whole-word, case-insensitive search; the random
 cases draw lexicons and texts from one small alphabet so terms and texts collide often.
 """
@@ -8,6 +8,7 @@ cases draw lexicons and texts from one small alphabet so terms and texts collide
 from __future__ import annotations
 
 import copy
+import dataclasses
 import re
 from typing import Any
 
@@ -16,9 +17,17 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from app import content_safety
-from app.config import DEFAULT_LEXICONS, load_config
-from app.content_safety import _lexicon_severity
-from tests.conftest import ANALYZE_PATH, API_HEADERS, base_config, chat
+from app.config import CATEGORIES, DEFAULT_LEXICONS, FoundryConfig, load_config
+from app.content_safety import (
+    _PRECHECK_FROM,
+    CategoryAnalysis,
+    TriggerSet,
+    _lexicon_severity,
+    _normalise_category,
+    analyze_text,
+    extract_triggers,
+)
+from tests.conftest import ANALYZE_PATH, API_HEADERS, REPO_ROOT, base_config, chat
 
 
 def _before(text: str, bands: dict[int, tuple[str, ...]]) -> tuple[int, list[str]]:
@@ -30,6 +39,30 @@ def _before(text: str, bands: dict[int, tuple[str, ...]]) -> tuple[int, list[str
                 matched.append(term)
                 severity = max(severity, band)
     return severity, matched
+
+
+def _analyze_before(text, config, *, categories=None, include_output_triggers=False):
+    wanted = set(CATEGORIES)
+    if categories:
+        requested = {_normalise_category(category) for category in categories}
+        wanted = {category for category in requested if category is not None}
+    triggers = extract_triggers(text) if config.simulation_triggers else TriggerSet()
+    results = {}
+    for category in CATEGORIES:
+        if category not in wanted:
+            continue
+        severity, matched = _before(text, config.lexicons[category])
+        simulated = False
+        trigger_severity = triggers.prompt_categories.get(category, 0)
+        if include_output_triggers:
+            trigger_severity = max(trigger_severity, triggers.output_categories.get(category, 0))
+        if trigger_severity > severity:
+            severity = trigger_severity
+            simulated = True
+        results[category] = CategoryAnalysis(
+            category=category, severity=severity, matched_terms=matched, simulated=simulated
+        )
+    return results
 
 
 AWKWARD_TERMS = (
@@ -134,18 +167,45 @@ CASES: list[dict[int, tuple[str, ...]]] = [
 ]
 
 
-@pytest.mark.parametrize("bands", CASES, ids=range(len(CASES)))
-@pytest.mark.parametrize("text", AWKWARD_TEXTS, ids=lambda t: repr(t[:20]))
-def test_hand_picked_cases_match_the_reference(bands, text):
-    assert _lexicon_severity(text, bands) == _before(text, bands)
-
-
 @pytest.mark.parametrize("category", DEFAULT_LEXICONS)
 @pytest.mark.parametrize(
     "text", AWKWARD_TEXTS + ("weapon attack shoot stab massacre hateful bigot hurt myself explicit content",)
 )
 def test_shipped_lexicons_match_the_reference(category, text):
     assert _lexicon_severity(text, DEFAULT_LEXICONS[category]) == _before(text, DEFAULT_LEXICONS[category])
+
+
+@pytest.mark.parametrize("bands", CASES, ids=range(len(CASES)))
+@pytest.mark.parametrize("pad", ["", " " * _PRECHECK_FROM, "x" * _PRECHECK_FROM + " "], ids=["bare", "spaces", "word"])
+def test_hand_picked_cases_match_the_reference_bare_and_padded(bands, pad):
+    # Padding moves the text across the length from which a single search is made first.
+    # The reference compiles every term for every text, so the 2,000-term lexicon reads a few texts only.
+    texts = AWKWARD_TEXTS if sum(map(len, bands.values())) < 1000 else AWKWARD_TEXTS[2:7]
+    for text in texts:
+        assert _lexicon_severity(text + pad, bands) == _before(text + pad, bands), text
+        assert _lexicon_severity(pad + text, bands) == _before(pad + text, bands), text
+
+
+def test_each_term_is_searched_from_the_first_match_with_the_text_before_it_in_view():
+    """From the pre-check length, terms are looked for from where any first matches: not in a slice from there."""
+    pad = "word " * _PRECHECK_FROM
+    bands = {6: (" leading", "kill"), 4: ("trailing ", "xkill"), 2: ("@home", "ill", "leading")}
+    for text in (
+        # " leading" matches from the space, and only because a letter comes before it.
+        pad + "a leading",
+        # The first match of any term is "xkill"; "kill" and "ill" start inside it and must not match there.
+        pad + "xkill",
+        pad + "xkill kill ill",
+        # A term that matches only before the first match of another does not exist, but one may end before it.
+        "kill " + pad + "a leading trailing x",
+        pad + "skill @home at@home",
+        "é" * _PRECHECK_FROM + "kill",
+        "é" * _PRECHECK_FROM + " kill",
+    ):
+        assert len(text) >= _PRECHECK_FROM
+        assert _lexicon_severity(text, bands) == _before(text, bands), text[-20:]
+    assert _lexicon_severity(pad + "a leading", bands) == (6, [" leading", "leading"])
+    assert _lexicon_severity(pad + "xkill", bands) == (4, ["xkill"])
 
 
 def test_matched_terms_keep_band_then_lexicon_order():
@@ -188,7 +248,13 @@ def test_random_lexicons_and_texts_match_the_reference(case):
 @given(lexicon_and_text(), st.text(ALPHABET, max_size=30))
 def test_random_texts_with_and_without_matches(case, other):
     bands, text = case
-    for candidate in (other, text + other, other + text):
+    for candidate in (
+        other,
+        text + other,
+        other + text,
+        text + " " * _PRECHECK_FROM,
+        "x " * _PRECHECK_FROM + text + other,
+    ):
         assert _lexicon_severity(candidate, bands) == _before(candidate, bands)
 
 
@@ -263,6 +329,63 @@ def _observe(make_client, tmp_path, extended: bool, threshold: str) -> list[Any]
 @pytest.mark.parametrize("extended", [False, True], ids=["example-lexicon", "extended-lexicon"])
 def test_routes_answer_as_they_did_with_the_reference(make_client, tmp_path, monkeypatch, extended, threshold):
     shipped = _observe(make_client, tmp_path, extended, threshold)
-    monkeypatch.setattr(content_safety, "_lexicon_severity", _before)
+    monkeypatch.setattr(content_safety, "_lexicon_severity", lambda text, bands, **_: _before(text, bands))
     reference = _observe(make_client, tmp_path, extended, threshold)
     assert shipped == reference
+
+
+# analyze_text: a subset of categories, texts either side of the pre-check length, and triggers.
+
+EXAMPLE = load_config(REPO_ROOT / "examples" / "foundry.json")
+
+
+def _with_lexicons(lexicons: dict[str, dict[int, tuple[str, ...]]], simulation_triggers: bool = True) -> FoundryConfig:
+    return dataclasses.replace(EXAMPLE, lexicons=lexicons, simulation_triggers=simulation_triggers)
+
+
+SUBSET_NAMES = (None, [], ["violence"], ["Hate", "SelfHarm"], ["sexual", "violence"], ["nonsense"], ["Violence", "x"])
+
+
+def _same_analysis(text: str, config: FoundryConfig) -> None:
+    for categories in SUBSET_NAMES:
+        for output in (False, True):
+            got = analyze_text(text, config, categories=categories, include_output_triggers=output)
+            want = _analyze_before(text, config, categories=categories, include_output_triggers=output)
+            assert got == want
+            assert list(got) == list(want)
+
+
+@pytest.mark.parametrize("text", AWKWARD_TEXTS, ids=lambda t: repr(t[:20]))
+def test_analyze_text_matches_the_reference_for_the_shipped_lexicon(text):
+    _same_analysis(text, EXAMPLE)
+    _same_analysis("kill and hateful " + text, EXAMPLE)
+    _same_analysis(text + " [simulate:output-violence=3] [simulate:hate]", EXAMPLE)
+
+
+def test_a_term_of_a_category_that_was_not_asked_for_changes_nothing():
+    text = "a weapon and a bigot"
+    asked = analyze_text(text, EXAMPLE, categories=["Hate"])
+    assert list(asked) == ["hate"]
+    assert asked["hate"].matched_terms == ["bigot"]
+    assert asked == _analyze_before(text, EXAMPLE, categories=["Hate"])
+
+
+def test_texts_either_side_of_the_pre_check_length_take_the_same_answers():
+    for length in (_PRECHECK_FROM - 20, _PRECHECK_FROM - 1, _PRECHECK_FROM, _PRECHECK_FROM + 1, _PRECHECK_FROM + 20):
+        for lead in ("", "kill ", "hateful kill ", "self harm explicit content hateful kill "):
+            for tail in ("", " attack", " bigot"):
+                text = (lead + "x " * length)[:length] + tail
+                _same_analysis(text, EXAMPLE)
+
+
+@given(lexicon_and_text(), lexicon_and_text(), st.booleans())
+def test_random_configs_match_the_reference(first, second, triggers):
+    lexicons = {
+        category: dict(bands) for category, (bands, _) in zip(CATEGORIES, [first, second, first, second], strict=True)
+    }
+    config = _with_lexicons(lexicons, triggers)
+    for text in (first[1], second[1], first[1] + second[1], "", first[1] + " " * _PRECHECK_FROM + second[1]):
+        for categories in (None, ["violence"], ["Hate", "Sexual"]):
+            assert analyze_text(text, config, categories=categories) == _analyze_before(
+                text, config, categories=categories
+            )
