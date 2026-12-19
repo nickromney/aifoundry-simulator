@@ -174,6 +174,10 @@ def _regional(char: str) -> bool:
     return "\U0001f1e6" <= char <= "\U0001f1ff"
 
 
+# Where an element may be joined: a CR LF, or a run of characters outside ASCII.
+_MAY_JOIN_RE = re.compile(r"\r\n|[^\x00-\x7f]+")
+
+
 def text_elements(text: str) -> list[int]:
     """How many text elements end by each position: ``found[i]`` counts those in ``text[:i]``.
 
@@ -182,19 +186,34 @@ def text_elements(text: str) -> list[int]:
     its neighbours, two regional indicators make a flag, and CR LF is one.
     Korean jamo and the Indic conjunct rules are left out.
     """
-    found, flags, previous = [0], 0, ""
-    for char in text:
-        joined = previous != "" and (
-            char == "\u200d"
-            or unicodedata.category(char) in ("Mn", "Me", "Mc")
-            or "\U0001f3fb" <= char <= "\U0001f3ff"
-            or (previous == "\u200d" and unicodedata.category(char) == "So")
-            or (_regional(char) and flags % 2 == 1)
-            or previous + char == "\r\n"
-        )
-        flags = flags + 1 if _regional(char) else 0
-        found.append(found[-1] + (not joined))
-        previous = char
+    # No ASCII character is a mark, a joiner, a skin tone, a regional indicator or a symbol, so one joins
+    # the character before it only as the LF of a CR LF, and leaves no flag half made for the next. Runs
+    # of ASCII are counted in bulk; the rules are applied only to the runs of other characters.
+    found, count, done = [0], 0, 0
+    for match in _MAY_JOIN_RE.finditer(text):
+        start, end = match.span()
+        found.extend(range(count + 1, count + 1 + start - done))
+        count += start - done
+        if text[start] == "\r":
+            found += (count + 1, count + 1)
+            count += 1
+        else:
+            flags, previous = 0, text[start - 1] if start else ""
+            for char in text[start:end]:
+                category, regional = unicodedata.category(char), _regional(char)
+                joined = previous != "" and (
+                    char == "\u200d"
+                    or category in ("Mn", "Me", "Mc")
+                    or "\U0001f3fb" <= char <= "\U0001f3ff"
+                    or (previous == "\u200d" and category == "So")
+                    or (regional and flags % 2 == 1)
+                )
+                flags = flags + 1 if regional else 0
+                count += not joined
+                found.append(count)
+                previous = char
+        done = end
+    found.extend(range(count + 1, count + 1 + len(text) - done))
     return found
 
 

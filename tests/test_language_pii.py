@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
+from itertools import accumulate
 from typing import Any
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from app.pii import Redaction, RedactionPolicy, detect, redact, text_elements
 from tests.conftest import API_KEY, base_config
@@ -533,3 +537,167 @@ def test_bad_exclude_pii_categories_are_refused(client, value):
     assert response.status_code == 400
     assert response.json()["error"]["innererror"]["code"] == "InvalidParameterValue"
     assert "excludePiiCategories" in response.json()["error"]["message"]
+
+
+def _reference_text_elements(text: str) -> list[int]:
+    """text_elements as it was before ASCII runs were counted in bulk: the rules applied to every character."""
+    import unicodedata
+
+    from app.pii import _regional
+
+    found, flags, previous = [0], 0, ""
+    for char in text:
+        joined = previous != "" and (
+            char == "\u200d"
+            or unicodedata.category(char) in ("Mn", "Me", "Mc")
+            or "\U0001f3fb" <= char <= "\U0001f3ff"
+            or (previous == "\u200d" and unicodedata.category(char) == "So")
+            or (_regional(char) and flags % 2 == 1)
+            or previous + char == "\r\n"
+        )
+        flags = flags + 1 if _regional(char) else 0
+        found.append(found[-1] + (not joined))
+        previous = char
+    return found
+
+
+def _reference_positions(text: str, string_index_type: str) -> Sequence[int]:
+    """_positions as it was before, with the UTF-16 lengths summed character by character."""
+    if string_index_type == "UnicodeCodePoint":
+        return range(len(text) + 1)
+    if string_index_type == "Utf16CodeUnit":
+        return list(accumulate((2 if ord(char) > 0xFFFF else 1 for char in text), initial=0))
+    return _reference_text_elements(text)
+
+
+_FLAG_HALVES = "\U0001f1ec\U0001f1e7"
+_JOINING_EDGES = [
+    "",
+    "a",
+    "plain ascii text, and some more",
+    "\r\n",
+    "\r",
+    "\n",
+    "\n\r",
+    "\r\r\n",
+    "a\r\nb\rc\nd\n\re\r\r\nf",
+    "\r\n\r\n\r",
+    "caf\u00e9 \u00a9 \u00ae \u00b0 \u00a6",  # Latin-1, with symbols
+    "\u6f22\u5b57\u304b\u306a \u0915\u094d\u0937",  # BMP letters and an Indic conjunct
+    "\U00010400\U0001d11e x \U0001f600",  # astral
+    "\ud800",
+    "a\udc00b",
+    "\udfff\ud800\U0001f600\ud83d",  # lone surrogates, which json_body refuses but a caller in Python can pass
+    "\U0001f1ec",
+    "a\U0001f1ecb",
+    "a\U0001f1ec\U0001f1e7b",
+    "a" + _FLAG_HALVES * 3 + "\U0001f1eb" + "b" + "\U0001f1eb" * 2,
+    "\U0001f1ec\U0001f1e7\U0001f1eb\U0001f1f7\U0001f1e9",
+    "\u200d",
+    "\u200da",
+    "a\u200db",
+    "a\u200d\u2764",
+    "\U0001f468\u200d\U0001f469\u200d\U0001f467",
+    "\u200d\u2764\u200d",
+    "a\u200d\u00b4",  # a joiner before a modifier symbol (Sk), which it does not join as it does a symbol (So)
+    "a\u200d\U0001f3fb",
+    "\u0301",
+    "\u0301a",
+    "\u20dd\u0903x",  # an enclosing mark and a spacing mark at the start
+    "e\u0301\u0327x",
+    "a\U0001f3fd",
+    "\U0001f3fd",
+    "\U0001f44d\U0001f3fd!",
+    "\u2764\ufe0f",
+    "\r\u0301\n",
+    "\r\n\u0301",
+    "\u00e9\r\n\U0001f600\r\n",
+    "\U0001f1ec\r\n\U0001f1e7",
+    "\U0001f1ec\u00e9\U0001f1e7",  # a character outside ASCII breaks a flag too
+    "\U0001f1ec\u200d\U0001f1e7\U0001f1eb",
+    "\uffff\U00010000\U0010ffff",  # either side of the first character that takes two UTF-16 units
+]
+
+
+@pytest.mark.parametrize("text", _JOINING_EDGES)
+def test_text_elements_and_positions_are_as_they_were(text):
+    from app.pii import _positions
+
+    assert text_elements(text) == _reference_text_elements(text)
+    assert type(text_elements(text)) is list
+    for index_type in ("TextElements_v8", "UnicodeCodePoint", "Utf16CodeUnit"):
+        assert list(_positions(text, index_type)) == list(_reference_positions(text, index_type))
+
+
+def test_no_ascii_character_can_join_another_but_the_lf_of_a_cr_lf():
+    # What text_elements counts ASCII runs in bulk on.
+    import unicodedata
+
+    from app.pii import _regional
+
+    for char in map(chr, range(128)):
+        assert unicodedata.category(char) not in ("Mn", "Me", "Mc", "So")
+        assert char != "\u200d" and not _regional(char) and not "\U0001f3fb" <= char <= "\U0001f3ff"
+
+
+def test_every_character_is_counted_as_it_was():
+    from app.pii import _positions
+
+    every = "".join(map(chr, range(0x110000)))
+    assert _positions(every, "Utf16CodeUnit") == _reference_positions(every, "Utf16CodeUnit")
+    # Planes 0, 1 and 14 hold every mark, symbol, joiner, skin tone and regional indicator.
+    marked = every[:0x20000] + every[0xE0000:0xE1000]
+    for text in (marked, "a".join(every[0x1F000:0x20000])):  # the second has each symbol after ASCII
+        assert text_elements(text) == _reference_text_elements(text)
+
+
+_INTERESTING = (
+    "ab \r\n\t~|^$"  # ASCII, with CR and LF
+    "\u0301\u0327\u0903\u20dd\ufe0f"  # marks and a variation selector
+    "\u200d"  # zero-width joiner
+    "\U0001f3fb\U0001f3fd\U0001f3ff"  # skin tones
+    "\U0001f1e6\U0001f1ec\U0001f1e7\U0001f1ff"  # regional indicators
+    "\u2764\u00a9\U0001f600\U0001f469\U0001f467"  # So symbols
+    "\u00e9\u6f22\uffff\U00010000\U00010400\U0001d11e\U0010ffff"  # Latin-1, BMP, astral
+    "\ud800\udc00\udfff\ud83d"  # lone surrogates
+)
+
+
+# Pieces of more than one character make the pairs the rules look at come up often.
+_PIECES = [*_INTERESTING, "\r\n", "\r\r\n", "\U0001f1ec\U0001f1e7", "\u200d\u2764"]
+
+
+@given(st.lists(st.sampled_from(_PIECES), max_size=40).map("".join) | st.text(st.characters(codec=None), max_size=60))
+def test_text_elements_and_positions_match_the_reference_for_any_text(text):
+    from app.pii import _positions
+
+    assert text_elements(text) == _reference_text_elements(text)
+    for index_type in ("TextElements_v8", "UnicodeCodePoint", "Utf16CodeUnit"):
+        assert list(_positions(text, index_type)) == list(_reference_positions(text, index_type))
+
+
+_MIXED_DOCUMENTS = [
+    "Hi \U0001f44b\U0001f3fd fam\u00edlia \U0001f468\u200d\U0001f469\u200d\U0001f467 jane@contoso.com\r\n"
+    "\U0001f1ec\U0001f1e7\U0001f1eb call (555) 010-0199 e\u0301\u0327 SSN 123-45-6789 \u6f22\u5b57",
+    "[simulate:pii=Person:J\u00f6rg \U0001f600] J\u00f6rg \U0001f600 a@example.com\r\r\n\U0001f1ec 10.0.0.1",
+    "\u0301\u200d\u2764 a@example.com \U0001f3fd\r\n\n\r b@example.org \ufeff c@example.net",
+]
+
+
+@pytest.mark.contract("LANG-PII-ANALYZE")
+@pytest.mark.parametrize("index_type", ["TextElements_v8", "UnicodeCodePoint", "Utf16CodeUnit"])
+@pytest.mark.parametrize("kind", ["characterMask", "entityMask", "noMask", "syntheticReplacement"])
+def test_the_route_answers_mixed_documents_as_it_did(client, monkeypatch, index_type, kind):
+    from app import pii
+    from app.routes import language_api
+
+    body = pii_body(*_MIXED_DOCUMENTS, stringIndexType=index_type)
+    body["parameters"]["redactionPolicies"] = [{"policyKind": kind, "isDefault": True}]
+    with monkeypatch.context() as patched:
+        patched.setattr(pii, "_positions", _reference_positions)
+        patched.setattr(language_api, "text_elements", _reference_text_elements)
+        expected = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=body)
+    response = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=body)
+    assert response.status_code == expected.status_code == 200
+    assert response.content == expected.content
+    assert all(document["entities"] for document in response.json()["results"]["documents"])
