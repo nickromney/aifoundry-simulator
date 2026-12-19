@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from itertools import chain
 from typing import Any
 
-from app.engine import PromptSize
+from app.engine import PromptSize, prompt_characters
 
 
 @dataclass(frozen=True)
@@ -77,18 +77,46 @@ class Context:
 
     ``size`` is the size of every message's flattened text, so a prompt
     built on this context is counted without flattening it again.
+    ``characters()`` is kept once first counted: the one slot set after a
+    context is made, and only to the value its messages already fix.
     """
 
-    __slots__ = ("parent", "size", "turn")
+    __slots__ = ("_characters", "parent", "size", "turn")
 
     parent: Context | None
     turn: tuple[dict[str, Any], ...]
     size: PromptSize
+    # Unset until ``characters()`` is first called here or after here.
+    _characters: int
 
     def __init__(self, parent: Context | None, turn: tuple[dict[str, Any], ...]) -> None:
         object.__setattr__(self, "parent", parent)
         object.__setattr__(self, "turn", turn)
         object.__setattr__(self, "size", (PromptSize() if parent is None else parent.size).then(PromptSize.of(turn)))
+
+    def characters(self) -> int:
+        """``prompt_characters(self.messages())``: what a rate limit charges for the turns a request continues from.
+
+        A list counts the sum of its items, so this is the parent's count
+        plus the turn's. Each segment counts its turn the first time it or a
+        later one is read and keeps the total, which its messages fix: a
+        request continuing a chain counts only the turns since the last one
+        read, and a deployment with no token limit never counts at all.
+        """
+        uncounted: list[Context] = []
+        total = 0
+        context: Context | None = self
+        while context is not None:
+            counted = getattr(context, "_characters", None)
+            if counted is not None:
+                total = counted
+                break
+            uncounted.append(context)
+            context = context.parent
+        for segment in reversed(uncounted):
+            total += prompt_characters(list(segment.turn))
+            object.__setattr__(segment, "_characters", total)
+        return total
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise AttributeError(f"Context is immutable; '{name}' cannot be set")

@@ -62,21 +62,6 @@ def _chat_overhead(body: dict[str, Any]) -> int:
     return found
 
 
-def _characters(value: Any) -> int:
-    """The characters of prompt text in a request field: strings, lists of them, and messages' or parts' text."""
-    # Not recursive: a body may nest deeper than Python's stack goes.
-    found, waiting = 0, [value]
-    while waiting:
-        value = waiting.pop()
-        if isinstance(value, str):
-            found += len(value)
-        elif isinstance(value, list):
-            waiting.extend(value)
-        elif isinstance(value, dict):
-            waiting.extend(value.get(field) for field in ("content", "text", "output"))
-    return found
-
-
 def _earlier_characters(state: AppState, body: dict[str, Any]) -> int:
     """The characters of the turns a Responses request continues from, its answers included."""
     previous, conversation = body.get("previous_response_id"), body.get("conversation")
@@ -87,7 +72,7 @@ def _earlier_characters(state: AppState, body: dict[str, Any]) -> int:
     elif conversation is not None:
         named = conversation.get("id") if isinstance(conversation, dict) else conversation
         context = state.conversations.context(named) if isinstance(named, str) else None
-    return 0 if context is None else _characters(context.messages())
+    return 0 if context is None else context.characters()
 
 
 async def arrival_tokens(request: Request, state: AppState) -> int:
@@ -107,7 +92,7 @@ async def arrival_tokens(request: Request, state: AppState) -> int:
         return 0
     if not isinstance(body, dict):
         return 0
-    characters = sum(_characters(body.get(field)) for field in ("input", "messages", "instructions"))
+    characters = sum(engine.prompt_characters(body.get(field)) for field in ("input", "messages", "instructions"))
     characters += _earlier_characters(state, body)
     return characters // 4 + (_chat_overhead(body) if "messages" in body else 0)
 

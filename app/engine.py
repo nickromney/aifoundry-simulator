@@ -95,6 +95,25 @@ def prompt_text_from_messages(messages: list[Any]) -> str:
     return "\n".join(chunks)
 
 
+def prompt_characters(value: Any) -> int:
+    """The characters of prompt text in a request field: strings, lists of them, and messages' or parts' text.
+
+    A list counts the sum of its items, so a run of messages split anywhere
+    counts the same as the two halves added up (``Context.characters()``).
+    """
+    # Not recursive: a body may nest deeper than Python's stack goes.
+    found, waiting = 0, [value]
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, str):
+            found += len(value)
+        elif isinstance(value, list):
+            waiting.extend(value)
+        elif isinstance(value, dict):
+            waiting.extend(value.get(field) for field in ("content", "text", "output"))
+    return found
+
+
 @dataclass(frozen=True, slots=True)
 class PromptSize:
     """``len(prompt_text_from_messages(messages).strip())``, known without building the text.
