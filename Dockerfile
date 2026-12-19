@@ -43,7 +43,20 @@ COPY --chown=${APP_UID}:${APP_GID} examples/foundry.keyless.json ./examples/foun
 
 EXPOSE 8000
 
+# Bytecode is compiled here, by the interpreter that will run it, because the
+# read-only container can never write any: without it every start compiles
+# about 330 modules from source. Hash-checked bytecode is reproducible, does
+# not depend on file times surviving a copy, and is never used for a source
+# file it does not match, such as one mounted over the image's.
+# The standard library is root's; the modules the server loads are compiled
+# (the runtime image has no shell, hence the exec form).
+USER 0:0
+RUN --mount=type=bind,source=scripts/compile_stdlib_in_use.py,target=/tmp/compile_stdlib_in_use.py \
+    ["python", "/tmp/compile_stdlib_in_use.py"]
+
 USER ${APP_UID}:${APP_GID}
+
+RUN ["python", "-m", "compileall", "-q", "-j0", "--invalidation-mode", "checked-hash", "/app/app", "/app/.venv"]
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=10 \
     CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/foundry/health', timeout=2).close()"]
