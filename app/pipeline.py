@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.responses import JSONResponse, Response
 
 from app import engine, model_rules, refusals, tools, wire
 from app.config import Deployment
@@ -281,11 +281,7 @@ def _wants_stream_usage(body: dict[str, Any]) -> bool:
 
 def _respond(payload: dict[str, Any], *, stream: bool, include_usage: bool, headers: dict[str, str]) -> Response:
     if stream:
-        return StreamingResponse(
-            wire.replay(engine.sse_chunks(payload, include_usage=include_usage)),
-            media_type="text/event-stream",
-            headers=headers,
-        )
+        return wire.RenderedStream(engine.sse_chunks(payload, include_usage=include_usage), headers=headers)
     return JSONResponse(content=payload, headers=headers)
 
 

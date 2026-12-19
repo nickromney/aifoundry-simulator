@@ -476,7 +476,8 @@ def test_model_inference_must_be_told_which_deployment(client):
 def test_streaming_stays_on_the_event_loop(client, monkeypatch, path, body):
     """Starlette runs a plain iterator in its thread pool, one hop per SSE event.
 
-    That hop cost more than the rest of the request, so streams are async generators.
+    That hop cost more than the rest of the request, so a stream's events are sent from the
+    event loop (app/wire.py:RenderedStream). This fails if one goes back to a plain iterator.
     """
 
     async def no_thread_pool(*args, **kwargs):

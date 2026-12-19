@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.types import Receive, Scope, Send
 
 from app import engine, errors, json_body, refusals, tools
 from app.refusals import Publisher
@@ -290,15 +291,33 @@ def parse_reasoning_effort(value: Any, field: str, *, chat: bool) -> str | None:
     return value
 
 
-async def replay(chunks: list[str]) -> AsyncIterator[str]:
+class RenderedStream(Response):
     """Send already-rendered SSE events, one write per event.
 
-    Starlette runs a plain iterator in its thread pool, one hop per event;
-    the events are already in memory, so an async generator sends the same
-    bytes in the same writes without leaving the event loop.
+    Under uvicorn's ASGI spec 2.3, Starlette's ``StreamingResponse`` runs a
+    stream in a task group beside a task that waits for the client to go.
+    Every event here is in memory before the response exists, so a write
+    waits only on uvicorn's flow control, which a disconnect releases, and
+    uvicorn drops what is sent after one: watching for it stopped nothing
+    (the remaining writes ran before the watcher woke) and cost a task group
+    and two loop turns per stream. The start message (the same headers, no
+    ``content-length``) and the body messages are the ones
+    ``StreamingResponse`` sent (tests/test_rendered_stream.py).
     """
-    for chunk in chunks:
-        yield chunk
+
+    media_type = "text/event-stream"
+
+    def __init__(self, chunks: list[str], headers: Mapping[str, str] | None = None) -> None:
+        self.chunks = chunks
+        self.status_code = 200
+        self.background = None
+        self.init_headers(headers)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers})
+        for chunk in self.chunks:
+            await send({"type": "http.response.body", "body": chunk.encode(self.charset), "more_body": True})
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 
 def positive_integer(value: Any, field: str) -> int | None:
