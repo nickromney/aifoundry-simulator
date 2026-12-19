@@ -14,16 +14,71 @@ sharing. That trade-off is documented in docs/SEMANTIC-CACHE.md.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 import uuid
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import compress
+from operator import itemgetter, mul
 from typing import Any
 
 from app.embeddings import cosine_distance
 
 EVENT_RING_SIZE = 50
+# An entry with at most this share of non-zero components is scanned through
+# those components only; denser ones are cheaper to scan whole.
+SPARSE_SHARE = 0.6
+
+
+@dataclass(frozen=True)
+class _Support:
+    """The non-zero components of a stored vector, taken when it was stored.
+
+    For a query of finite floats, the dot product over only these components
+    has the same bits as the full one: each omitted product is a signed zero,
+    and adding a signed zero changes neither the running sum (never -0.0) nor
+    the compensation of the built-in ``sum``. An infinite or NaN query
+    component would make an omitted product NaN, so such queries scan every
+    component, as does any vector that is not a list of floats.
+
+    The cache takes a vector as it is when stored. A caller that changes the
+    list afterwards would change what a full scan reads but not this copy, so
+    a stored vector must be left alone; app/generation.py stores a fresh list.
+    """
+
+    dimensions: int
+    pick: Callable[[list[float]], tuple[float, ...]]
+    values: tuple[float, ...]
+
+
+def _no_components(_vector: list[float]) -> tuple[float, ...]:
+    return ()
+
+
+def _support(vector: list[float]) -> _Support | None:
+    if type(vector) is not list or set(map(type, vector)) != {float}:
+        return None
+    # A float is truthy unless it is 0.0 or -0.0; NaN is truthy and kept.
+    indices = list(compress(range(len(vector)), vector))
+    if len(indices) > SPARSE_SHARE * len(vector):
+        return None
+    if not indices:
+        pick: Callable[[list[float]], tuple[float, ...]] = _no_components
+    elif len(indices) == 1:
+        (index,) = indices
+        pick = lambda query: (query[index],)  # noqa: E731  (itemgetter of one index returns a bare item)
+    else:
+        pick = itemgetter(*indices)
+    return _Support(dimensions=len(vector), pick=pick, values=tuple(compress(vector, vector)))
+
+
+def _finite_floats(vector: list[float]) -> bool:
+    # Any infinity or NaN makes the plain sum non-finite; an overflowing sum of
+    # finite floats only sends the lookup down the full scan.
+    return type(vector) is list and set(map(type, vector)) == {float} and math.isfinite(sum(vector))
 
 
 @dataclass
@@ -35,6 +90,7 @@ class CacheEntry:
     created_at: float
     hits: int = 0
     options_key: str | None = None
+    support: _Support | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -145,6 +201,7 @@ class SemanticCache:
 
     def complete(self, ticket: CacheTicket, payload: dict[str, Any]) -> str | None:
         """Store the answer for a ticket; ``None`` when a flush made the ticket stale."""
+        support = _support(ticket.vector)
         with self._lock:
             if ticket.epoch != self._epoch:
                 self._events.append(
@@ -165,6 +222,7 @@ class SemanticCache:
                 ttl_seconds=ticket.ttl_seconds,
                 max_entries=ticket.max_entries,
                 options_key=ticket.options_key,
+                support=support,
             )
 
     def _lookup_locked(
@@ -183,10 +241,21 @@ class SemanticCache:
         best: tuple[CacheEntry, float] | None = None
         if partition is not None:
             self._prune_expired(partition, ttl_seconds, now)
+            # Decided at the first sparse entry, once per lookup; a lone entry is scanned whole.
+            sparse_query: bool | None = None if len(partition.entries) > 1 else False
             for entry in partition.entries:
                 if entry.options_key != options_key:
                     continue
-                distance = cosine_distance(vector, entry.vector)
+                support = entry.support
+                if support is not None and support.dimensions == len(vector):
+                    if sparse_query is None:
+                        sparse_query = _finite_floats(vector)
+                    if sparse_query:
+                        distance = 1.0 - sum(map(mul, support.pick(vector), support.values))
+                    else:
+                        distance = cosine_distance(vector, entry.vector)
+                else:
+                    distance = cosine_distance(vector, entry.vector)
                 if best is None or distance < best[1]:
                     best = (entry, distance)
         if best is not None and best[1] <= score_threshold:
@@ -228,6 +297,7 @@ class SemanticCache:
         max_entries: int,
         options_key: str | None = None,
     ) -> str:
+        support = _support(vector)
         with self._lock:
             return self._store_locked(
                 partition_key,
@@ -237,6 +307,7 @@ class SemanticCache:
                 ttl_seconds=ttl_seconds,
                 max_entries=max_entries,
                 options_key=options_key,
+                support=support,
             )
 
     def _store_locked(
@@ -249,6 +320,7 @@ class SemanticCache:
         ttl_seconds: int,
         max_entries: int,
         options_key: str | None,
+        support: _Support | None,
     ) -> str:
         now = time.time()
         partition = self._partitions.setdefault(partition_key, _Partition())
@@ -260,6 +332,7 @@ class SemanticCache:
             payload=payload,
             created_at=now,
             options_key=options_key,
+            support=support,
         )
         partition.entries.append(entry)
         while len(partition.entries) > max_entries:
