@@ -313,35 +313,46 @@ the base and for all the changes together is `1349615a…4557`.
 
 All changes together against the base, nine alternating fresh-process
 pairs of 54 workloads; every pair was won by the new code in each row
-shown as changed:
+shown as changed. This is `BASE_REF=6498a0b make benchmark-compare` on
+19 December, with the load average near 5:
 
 | Request, in process | p50 before, ms | p50 after, ms |
 | --- | ---: | ---: |
-| Streamed chat completion | 0.302 | 0.062 |
-| Streamed Response | 0.380 | 0.098 |
-| Filtered chat completion | 0.105 | 0.084 |
-| Chat answered from the semantic cache, 512 entries | 1.891 | 0.647 |
-| Chat that misses the cache, 512 entries | 2.048 | 0.757 |
-| Chat answered from the cache, 1 entry | 0.088 | 0.079 |
-| PII, 32 characters | 0.049 | 0.040 |
-| PII, 5,000 ASCII characters and one email address | 1.522 | 0.232 |
-| PII, 50,000 ASCII characters and one email address | 10.204 | 0.698 |
-| PII, 5,000 characters of mixed scripts and emoji | 1.854 | 0.417 |
-| `text:analyze`, 32 characters | 0.043 | 0.036 |
-| `text:analyze`, 8,192 characters | 0.558 | 0.202 |
-| `text:analyze`, 8,192 characters, blocklist of 1,000 literal terms | 1.122 | 0.765 |
-| Embedding, 1,024 characters | 0.205 | 0.174 |
-| Embedding, 8,192 characters | 1.260 | 1.019 |
-| Plain chat completion | 0.051 | 0.051 |
-| Stored Response | 0.067 | 0.067 |
+| Streamed chat completion | 0.150 | 0.063 |
+| Streamed Response | 0.186 | 0.097 |
+| Filtered chat completion | 0.106 | 0.083 |
+| Chat answered from the semantic cache, 512 entries | 1.906 | 0.625 |
+| Chat that misses the cache, 512 entries | 2.052 | 0.723 |
+| Chat answered from the cache, 1 entry | 0.088 | 0.078 |
+| PII, 32 characters | 0.050 | 0.040 |
+| PII, 5,000 ASCII characters and one email address | 1.519 | 0.233 |
+| PII, 50,000 ASCII characters and one email address | 10.181 | 0.705 |
+| PII, 5,000 characters of mixed scripts and emoji | 1.841 | 0.416 |
+| `text:analyze`, 32 characters | 0.043 | 0.035 |
+| `text:analyze`, 8,192 characters | 0.596 | 0.206 |
+| `text:analyze`, 8,192 characters, blocklist of 1,000 literal terms | 1.147 | 0.762 |
+| Embedding, 1,024 characters | 0.208 | 0.176 |
+| Embedding, 8,192 characters | 1.295 | 1.040 |
+| Plain chat completion | 0.051 | 0.052 |
+| Stored Response | 0.067 | 0.066 |
 | `/foundry/health` | 0.011 | 0.011 |
+
+The same comparison on 18 December, with the scratch tools and the load
+average between 5 and 17, gave every row within 7% of these except the two
+streams, whose "before" was twice as long (0.302 and 0.380 ms). The base's
+stream runs in a task group and waits on two more turns of the event loop,
+which a busy machine stretches; the new one does not. Quote the gain on
+streams as about twice in process (1.9 and 2.4), not the 4 to 5 times of that first
+run.
 
 The PII documents hold no digit, which is where the round 3 change gains
 most; a document with digits gains less (see that change). Plain chat,
 tools, structured output, Responses, conversation items, the management
 routes, the request log, authentication failures and rate-limit admission
-and refusal did not move: the five that came out marginally slower in nine
-pairs were between 0.99 and 1.01 in fifteen. The two digests of
+and refusal did not move. Eight of them came out 1% to 3% slower in the
+nine pairs; seven of those, run again as fifteen pairs with both trees as
+archives, were between 0.98 and 1.01, and the base against itself gave
+0.99 to 1.01. The two digests of
 `scripts/benchmark_conversation.py --turns 2000` are those of the base.
 
 ### Round 1
@@ -427,9 +438,11 @@ one body message per SSE event and the empty terminator, and never reads
 - Review: one stale docstring, fixed.
 - Rollback: restore `wire.replay` and the two `StreamingResponse` calls.
 
-Streamed chat 373 → 64 µs CPU in process (9 of 9 pairs). The in-process
-driver's asyncio loop inflates the old figure; over a real uvicorn with
-uvloop it was 0.56–0.58 → 0.38–0.39 ms of server CPU per request.
+Streamed chat 373 → 64 µs CPU in process (9 of 9 pairs) on the busy
+machine of 18 December, and 150 → 63 µs p50 the next day at a load average
+near 5. The in-process driver's asyncio loop and a busy machine both
+inflate the old figure; over a real uvicorn with uvloop it was 0.56–0.58 →
+0.38–0.39 ms of server CPU per request.
 
 ### Change: the image ships bytecode, and health is probed every 250 ms while starting
 
