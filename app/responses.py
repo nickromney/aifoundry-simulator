@@ -509,12 +509,16 @@ class _ResponsesWire:
             )
         # A filtered answer is an incomplete response.
         if output is not None and output.blocked:
-            # Only a message has text to block, and it is always the last item.
-            payload["output"][-1]["content"][0]["text"] = ""
+            # Only a message has text to block, and it is always the last item. A reply that ends in a
+            # call keeps it, as chat does, and one that is all reasoning has no status of its own to change.
+            last = payload["output"][-1]
+            if last["type"] == "message":
+                last["content"][0]["text"] = ""
             payload["output_text"] = ""
             payload["status"] = "incomplete"
             payload["completed_at"] = None
-            payload["output"][-1]["status"] = "incomplete"
+            if last["type"] != "reasoning":
+                last["status"] = "incomplete"
             payload["incomplete_details"] = {"reason": "content_filter"}
 
 

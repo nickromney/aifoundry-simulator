@@ -233,7 +233,9 @@ and, when the policy filters output, one for the completion:
 ```
 
 A filtered completion has `blocked: true`, and the response is `incomplete`
-with `incomplete_details.reason: "content_filter"`. Azure's schema also has
+with `incomplete_details.reason: "content_filter"`. Its message is emptied; a
+reply that is a function call keeps the call, marked `incomplete`, as chat
+keeps `tool_calls` beside `finish_reason: "content_filter"`. Azure's schema also has
 `content_filter_offsets` and `task_adherence`; the simulator leaves them out.
 
 ## Blocklists

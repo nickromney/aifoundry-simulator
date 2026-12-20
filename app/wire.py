@@ -215,16 +215,19 @@ def parse_format(raw: Any, field: str, *, nested: bool, project: bool = False) -
     if not isinstance(schema, dict):
         raise refusals.invalid(f"'{field}' schema must be a JSON Schema object.", field)
     strict = _strict(described, f"{field}.json_schema" if nested else field)
+    # Live says response_format for both operations, and gives a code only on Responses.
+    said = {
+        "subject": f"response_format '{described['name']}'",
+        "param": field if nested else f"{field}.schema",
+        "code": None if nested else "invalid_json_schema",
+    }
     if project and strict:
-        schema = tools.closed_schema(schema, require_all=False)
-    _check_schema(
-        schema,
-        strict=strict,
-        # Live says response_format for both operations, and gives a code only on Responses.
-        subject=f"response_format '{described['name']}'",
-        param=field if nested else f"{field}.schema",
-        code=None if nested else "invalid_json_schema",
-    )
+        try:
+            schema = tools.closed_schema(schema, require_all=False)
+        except RecursionError:
+            # Too deep to copy, so far too deep to be taken: the plain check refuses it by its depth.
+            _check_schema(schema, strict=False, **said)
+    _check_schema(schema, strict=strict, **said)
     # Only a strict format says so, which keeps a legacy format's cache key as it was.
     return {"type": kind, "schema": schema, "strict": True} if strict else {"type": kind, "schema": schema}
 

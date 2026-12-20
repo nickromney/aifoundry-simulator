@@ -452,6 +452,17 @@ def _assert_invalid(response) -> None:
     assert response.json()["error"]["code"] == "InvalidRequestBody"
 
 
+@pytest.mark.contract("CS-BLOCKLIST-VALIDATION")
+def test_a_regex_the_compiler_cannot_hold_is_refused_as_any_invalid_regex(client):
+    # "(" is an re.error; a repeat count this large is an OverflowError.
+    for text in ("(", "a{99999999999}"):
+        response = client.post(
+            _items_path(), headers=API_HEADERS, json={"blocklistItems": [{"text": text, "isRegex": True}]}
+        )
+        _assert_invalid(response)
+        assert response.json()["error"]["message"].startswith("Invalid regular expression: ")
+
+
 @pytest.mark.contract("CS-BLOCKLIST-LIMITS")
 def test_blocklist_name_limits(client):
     def patch(name: str):

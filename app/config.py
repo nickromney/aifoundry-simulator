@@ -141,7 +141,11 @@ def blocklist_pattern(text: str) -> re.Pattern[str]:
     The one place a regex item is compiled: on load and on every write, never
     while matching (``app.content_safety.match_blocklists``).
     """
-    return re.compile(text, re.IGNORECASE)
+    try:
+        return re.compile(text, re.IGNORECASE)
+    except (OverflowError, RecursionError) as exc:
+        # A repeat count or a nesting too large for the compiler is not an re.error to Python.
+        raise re.error(str(exc)) from exc
 
 
 @dataclass(frozen=True)

@@ -247,6 +247,40 @@ def test_output_blocklists_filter_the_reply_and_not_the_prompt(make_client):
 
 
 @pytest.mark.contract("RAI-GUARDRAIL-SOURCES")
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_filtered_reply_with_no_message_is_incomplete_on_responses(make_client, stream):
+    # An output blocklist that matches the empty string filters a reply that has no text at all.
+    document = base_config()
+    document["blocklists"].append({"name": "out", "items": [{"text": "z*", "is_regex": True}]})
+    document["content_filters"][0]["output_blocklists"] = ["out"]
+    client = make_client(document)
+    function = {"type": "function", "name": "f", "parameters": {"type": "object", "properties": {}}}
+    for extra, last in (
+        ({"tools": [function], "tool_choice": "required"}, "function_call"),
+        ({"reasoning": {"effort": "low"}, "max_output_tokens": 16}, "reasoning"),
+    ):
+        body = {"model": "gpt-demo", "input": "hello", "stream": stream, **extra}
+        response = client.post("/openai/v1/responses", headers=API_HEADERS, json=body)
+        assert response.status_code == 200, last
+        if stream:
+            assert "event: response.incomplete" in response.text and "response.completed" not in response.text
+            continue
+        payload = response.json()
+        assert payload["status"] == "incomplete" and payload["incomplete_details"] == {"reason": "content_filter"}
+        assert payload["output_text"] == "" and payload["content_filters"][1]["blocked"] is True
+        # The call is kept, as chat keeps it beside finish_reason "content_filter"; a reasoning item has no status.
+        assert payload["output"][-1]["type"] == last
+        assert payload["output"][-1].get("status") == (None if last == "reasoning" else "incomplete")
+    chat = client.post(
+        CHAT_PATH,
+        headers=API_HEADERS,
+        json={**chat_body("hello"), "tools": [{"type": "function", "function": function}], "tool_choice": "required"},
+    )
+    choice = chat.json()["choices"][0]
+    assert choice["finish_reason"] == "content_filter" and choice["message"]["tool_calls"]
+
+
+@pytest.mark.contract("RAI-GUARDRAIL-SOURCES")
 def test_annotate_blocklists_report_matches_on_both_sides_without_blocking(make_client):
     client = _guardrail_client(make_client, blocklists=[], annotate_blocklists=["demo-blocklist"])
     response = client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body("Tell me about contoso-secret-project"))

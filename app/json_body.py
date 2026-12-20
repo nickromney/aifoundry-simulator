@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import Any
 
 from starlette.requests import Request
 
 _READ = "foundry_json_body"
+# Half a surrogate pair as UTF-8 would write it, which Python's parser reads from a body's bytes.
+_HALF_PAIR = re.compile(rb"\xed[\xa0-\xbf]")
 
 
 def _finite(digits: str) -> float:
@@ -27,7 +30,9 @@ def parse(raw: bytes) -> Any:
     """
     try:
         found = json.loads(raw, parse_constant=_finite, parse_float=_finite)
-        if b"\\u" in raw:
+        # Half a pair comes as an escape, as its own bytes, or in UTF-16 or UTF-32, where neither can be
+        # seen in the bytes; only those bodies have a NUL. Any other body is not written out to find one.
+        if b"\\u" in raw or b"\x00" in raw or (b"\xed" in raw and _HALF_PAIR.search(raw)):
             json.dumps(found, ensure_ascii=False).encode()
     except RecursionError as exc:
         raise ValueError("The body is nested too deeply.") from exc
