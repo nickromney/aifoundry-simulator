@@ -5,7 +5,7 @@ import json
 import pytest
 
 from app.config import ConfigError, load_config
-from tests.conftest import base_config
+from tests.conftest import API_HEADERS, base_config
 
 
 def write_config(tmp_path, document) -> str:
@@ -254,3 +254,121 @@ def test_root_embeddings_deployment_without_any_deployment_is_rejected(tmp_path)
     document["semantic_cache"] = {"enabled": False, "embeddings_deployment": "text-embedding-demo"}
     with pytest.raises(ConfigError, match="text-embedding-demo"):
         load_config(write_config(tmp_path, document))
+
+
+@pytest.mark.contract("CONFIG-VALIDATION")
+@pytest.mark.parametrize(
+    ("field", "value", "problem"),
+    [
+        ("latency_ms", True, "latency_ms must be an integer from 0 to 600000"),
+        ("latency_ms", 600_001, "latency_ms must be an integer from 0 to 600000"),
+        ("latency_ms", 10**400, "latency_ms must be an integer from 0 to 600000"),
+        ("dimensions", True, "dimensions must be an integer between 8 and 4096"),
+        ("tokens_per_minute", 10**12 + 1, "tokens_per_minute must be at most 1000000000000"),
+        ("requests_per_minute", 10**400, "requests_per_minute must be at most 1000000000000"),
+    ],
+)
+def test_a_deployment_number_is_a_whole_number_the_simulator_can_count_with(tmp_path, field, value, problem):
+    # A value past a float's range was taken, and then every request to the deployment failed.
+    document = base_config()
+    document["deployments"][0][field] = value
+    with pytest.raises(ConfigError, match=problem):
+        load_config(write_config(tmp_path, document))
+
+
+@pytest.mark.contract("CONFIG-VALIDATION")
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("score_threshold", True),
+        ("score_threshold", 10**400),
+        ("ttl_seconds", True),
+        ("max_entries", True),
+    ],
+)
+def test_a_cache_number_is_not_a_boolean_or_past_its_range(tmp_path, field, value):
+    document = base_config()
+    document["semantic_cache"][field] = value
+    with pytest.raises(ConfigError, match=f"semantic_cache.{field} must be"):
+        load_config(write_config(tmp_path, document))
+
+
+def test_the_largest_numbers_a_deployment_takes_are_served(make_client):
+    document = base_config()
+    document["deployments"][1].update(
+        {"tokens_per_minute": 10**12, "requests_per_minute": 10**12, "latency_ms": 0, "content_filter": None}
+    )
+    client = make_client(document)
+    path = "/openai/deployments/gpt-nofilter/chat/completions?api-version=2024-10-21"
+    reply = client.post(path, headers=API_HEADERS, json={"messages": [{"role": "user", "content": "hi"}]})
+    assert reply.status_code == 200
+    assert reply.headers["x-ratelimit-limit-requests"] == str(10**12)
+
+
+@pytest.mark.contract("CONFIG-VALIDATION")
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(a+)+$",
+        "(a*)*b",
+        "(?:a+)*!",
+        "((a+))+$",
+        r"(\w+\s?)+$",
+        r"(\.?\d+)+$",
+        "(a+?)+$",
+        "(a+){20,}$",
+        "x(?:y|(z+)+)w",
+        "(?=(a+)+b)a",
+        "(^a+$)+b",
+    ],
+)
+def test_a_regex_item_that_repeats_a_repeat_is_refused(tmp_path, pattern):
+    # ``re`` has no time limit, and "(a+)+$" doubles its work with every "a" before a "!".
+    document = base_config()
+    document["blocklists"][0]["items"][0] = {"text": pattern, "is_regex": True}
+    with pytest.raises(ConfigError, match="repeats a repeat"):
+        load_config(write_config(tmp_path, document))
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "a+b+c*",
+        r"(\d+\.)+\d+",
+        r"(\d{1,3}\.){3}\d{1,3}",
+        "(foo|bar)+",
+        "(a+|b)+c",
+        "(a+)?b",
+        "(a+){2}b",
+        "(a{2})+b",
+        "(a+)++b",
+        "(?>a+)+b",
+        r"internal-codename-\w+",
+        r"(ab+c)+",
+    ],
+)
+def test_a_regex_item_whose_repeats_cannot_trade_places_is_taken(pattern):
+    from app.config import blocklist_pattern
+
+    assert blocklist_pattern(pattern).pattern == pattern
+
+
+@pytest.mark.contract("CONFIG-VALIDATION")
+@pytest.mark.parametrize("field", ["api_keys", "admin_keys"])
+@pytest.mark.parametrize("key", ["ключ-€", "key\n", " key", "key ", "k\tey", "caf\u00e9", "\x7f"])
+def test_a_key_no_header_can_carry_is_refused(tmp_path, field, key):
+    # A header is ASCII without control characters, trimmed at both ends: such a key was loaded and never matched.
+    document = base_config()
+    document["auth"][field] = [key]
+    with pytest.raises(ConfigError, match=f"auth.{field} must hold keys of printable ASCII"):
+        load_config(write_config(tmp_path, document))
+
+
+def test_a_key_of_any_printable_ascii_is_taken_and_presented(make_client):
+    key = "a key ~!@#$%^&*()_+{}|:\"<>?`-=[]\\;',./ 9"
+    document = base_config()
+    document["auth"]["api_keys"] = [key]
+    client = make_client(document)
+    path = "/openai/deployments/gpt-demo/chat/completions?api-version=2024-10-21"
+    body = {"messages": [{"role": "user", "content": "hi"}]}
+    assert client.post(path, headers={"api-key": key}, json=body).status_code == 200

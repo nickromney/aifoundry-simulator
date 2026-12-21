@@ -818,3 +818,20 @@ def test_a_sparse_entry_keeps_its_vector_and_only_its_non_zero_components():
     entry = cache._partitions["p"].entries[0]
     assert entry.vector is vector
     assert "support" not in repr(entry)
+
+
+@pytest.mark.contract("SEMCACHE-THRESHOLD")
+def test_the_same_prompt_is_a_hit_at_a_threshold_of_zero(make_client):
+    # A vector's distance from itself is not always 0.0: it came out a rounding step either side, and one side missed.
+    document = base_config()
+    document["semantic_cache"]["score_threshold"] = 0.0
+    client = make_client(document)
+    for n in range(40):
+        prompt = f"What is the capital of country number {n}, and why?"
+        assert client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body(prompt)).headers["x-semantic-cache"] == "miss"
+        again = client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body(prompt))
+        assert (again.headers["x-semantic-cache"], again.headers["x-semantic-cache-score"]) == ("hit", "0.000000")
+    other = client.post(
+        CHAT_PATH, headers=API_HEADERS, json=chat_body("What is the capital of country number 1, and why??")
+    )
+    assert other.headers["x-semantic-cache"] == "miss"

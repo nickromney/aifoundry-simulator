@@ -12,6 +12,7 @@ import re
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
@@ -75,6 +76,9 @@ class ProjectEndpointAlias:
         if scope["type"] == "http":
             match = _PROJECT_V1.match(scope["path"])
             if match is not None:
+                if match.group(2).endswith("/"):
+                    # The router answers a trailing slash with a redirect, written from the path it is given.
+                    send = _within_project(send, quote(f"/api/projects/{match.group(1)}").encode("ascii"))
                 scope = {
                     **scope,
                     "path": match.group(2),
@@ -82,6 +86,23 @@ class ProjectEndpointAlias:
                     "state": {**scope.get("state", {}), errors.PROJECT_ROUTE: match.group(1)},
                 }
         await self.app(scope, receive, send)
+
+
+def _within_project(send: Send, prefix: bytes) -> Send:
+    """``send``, with the project's prefix put back on the path a redirect names."""
+
+    async def send_redirect(message: Message) -> None:
+        if message["type"] == "http.response.start" and message["status"] == 307:
+            headers = []
+            for name, value in message.get("headers", ()):
+                if name == b"location":
+                    origin, slash, path = value.partition(b"/openai/v1")
+                    value = origin + prefix + slash + path
+                headers.append((name, value))
+            message = {**message, "headers": headers}
+        await send(message)
+
+    return send_redirect
 
 
 class _ConsoleFiles(StaticFiles):
@@ -163,9 +184,11 @@ def create_app(config_path: str | Path | None = None) -> Starlette:
         become invalid raises ``ConfigError`` and leaves the running state
         alone. The JWKS cache and the start time are carried over: fetched
         signing keys are not simulator state, and uptime is the process's.
+        A key read from a ``public_key_file`` is read again.
         """
         previous: AppState = application.state.foundry
         fresh = AppState(config=load_config(config_path), jwks=previous.jwks, started_at=previous.started_at)
+        previous.jwks.forget_key_files()
         application.state.foundry = fresh
         return fresh
 

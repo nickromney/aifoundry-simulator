@@ -177,7 +177,8 @@ def test_conversation_lifecycle():
     assert must(store.set_metadata(conversation_id, {"topic": "new"}))["metadata"] == {"topic": "new"}
     assert must(store.get(conversation_id))["metadata"] == {"topic": "new"}
 
-    assert store.append(conversation_id, [entry("msg_2", "two"), entry("msg_3", "three")]) is True
+    added = [entry("msg_2", "two"), entry("msg_3", "three")]
+    assert store.append(conversation_id, added) == added
     assert ids(must(store.page(conversation_id, limit=100, order="asc"))) == ["msg_1", "msg_2", "msg_3"]
     assert [m["content"] for m in must(store.context(conversation_id)).messages()] == ["one", "two", "three"]
     must(store.page(conversation_id, limit=100, order="asc")).data[0]["id"] = "changed by a reader"
@@ -199,7 +200,7 @@ def test_a_missing_conversation_answers_none_or_false_everywhere():
     assert store.page("conv_missing", limit=1, order="asc") is None
     assert store.item("conv_missing", "msg_1") is None
     assert store.context("conv_missing") is None
-    assert store.append("conv_missing", [entry("msg_1", "one")]) is False
+    assert store.append("conv_missing", [entry("msg_1", "one")]) is None
     assert store.delete_item("conv_missing", "msg_1") is None
     assert store.delete("conv_missing") is False
 
@@ -216,7 +217,7 @@ def test_a_conversation_context_is_a_snapshot_that_later_changes_fork_from():
     assert [m["content"] for m in read.messages()] == ["one"]  # reasoning stands for no message
     assert must(store.context(conversation_id)) is read
 
-    assert store.append(conversation_id, [reasoning("rs_2")]) is True
+    assert store.append(conversation_id, [reasoning("rs_2")]) == [reasoning("rs_2")]
     assert must(store.context(conversation_id)) is read  # nothing said, nothing added
     store.append(conversation_id, [entry("msg_2", "two"), reasoning("rs_3"), entry("msg_3", "three")])
     grown = must(store.context(conversation_id))
@@ -589,3 +590,45 @@ def test_the_characters_a_context_keeps_are_the_sum_of_its_turns_however_they_ar
             assert context.characters() == _characters(context.messages())
 
     check()
+
+
+def test_an_id_a_conversation_already_holds_is_replaced_so_that_a_cursor_names_one_item():
+    # Four items of one ID: a list followed by ``after`` never ended, and one delete removed all four.
+    store = ConversationStore()
+    first, second = entry("fc_same", "one"), entry("fc_same", "two")
+    conversation_id = store.create({}, [first, second, entry("fc_other", "other")])["id"]
+    assert (first[0]["id"], second[0]["id"]) == ("fc_same", "fc_same")  # the caller's items are not changed
+    created = ids(must(store.page(conversation_id, limit=100, order="asc")))
+    assert (created[0], created[2]) == ("fc_same", "fc_other")
+    assert created[1].startswith("item_") and len(created[1]) == len("item_") + 24
+
+    third = entry("fc_same", "three")
+    added = must(store.append(conversation_id, [third, entry("fc_same", "four"), entry("fc_new", "new")]))
+    assert [message for _, message in added] == [message("three"), message("four"), message("new")]
+    assert added[0][0] == {**third[0], "id": added[0][0]["id"]} and third[0]["id"] == "fc_same"
+    held = ids(must(store.page(conversation_id, limit=100, order="asc")))
+    assert held == [*created, *(item["id"] for item, _ in added)]
+    assert len(set(held)) == 6 and held[5] == "fc_new"
+    assert held.count("fc_same") == 1
+
+    walked, cursor = [], None
+    for _ in range(7):
+        page = must(store.page(conversation_id, limit=2, order="asc", after=cursor))
+        walked += ids(page)
+        if not page.has_more:
+            break
+        cursor = walked[-1]
+    assert walked == held
+
+    assert must(store.delete_item(conversation_id, "fc_same"))["id"] == conversation_id
+    assert ids(must(store.page(conversation_id, limit=100, order="asc"))) == held[1:]
+    assert [m["content"] for m in must(store.context(conversation_id)).messages()] == [
+        "two",
+        "other",
+        "three",
+        "four",
+        "new",
+    ]
+    # Deleted, the ID is free again.
+    assert must(store.append(conversation_id, [entry("fc_same", "again")]))[0][0]["id"] == "fc_same"
+    assert must(store.append(conversation_id, [entry("fc_same", "and again")]))[0][0]["id"] != "fc_same"

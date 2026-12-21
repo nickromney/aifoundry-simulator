@@ -21,9 +21,10 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from app import engine
-from app.config import Deployment
+from app.config import MAX_LATENCY_MS, Deployment
 from app.content_safety import FilterOutcome, apply_filter_policy
 from app.embeddings import embed_text
+from app.query import parse_limit
 from app.semantic_cache import CacheLookupResult, CacheTicket
 from app.state import AppState
 
@@ -73,11 +74,15 @@ class Generation:
     cache_hit: CacheLookupResult | None = None
 
 
+# A vector's distance from itself comes out a rounding step either side of 0.0. Anything this
+# close is the same prompt, so a threshold of 0 still hits it.
+_SAME_VECTOR = 1e-9
+
+
 def latency_ms(deployment: Deployment) -> int:
-    override = os.getenv("FOUNDRY_LATENCY_MS")
-    if override is not None and override.isdigit():
-        return int(override)
-    return deployment.latency_ms
+    """The deployment's delay, or ``FOUNDRY_LATENCY_MS`` when that is one a deployment could be given."""
+    override = parse_limit(os.getenv("FOUNDRY_LATENCY_MS", ""), MAX_LATENCY_MS, minimum=0)
+    return deployment.latency_ms if override is None else override
 
 
 async def generate(
@@ -125,7 +130,7 @@ async def generate(
         found = state.semantic_cache.begin(
             deployment.name,
             embed_text(prompt_text, embeddings_deployment.dimensions),
-            score_threshold=cache.score_threshold,
+            score_threshold=max(cache.score_threshold, _SAME_VECTOR),
             ttl_seconds=cache.ttl_seconds,
             max_entries=cache.max_entries,
             prompt_text=prompt_text,

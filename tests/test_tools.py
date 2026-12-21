@@ -12,6 +12,7 @@ import json
 import pytest
 
 from app.tools import (
+    MAX_INSTANCE_VALUES,
     SERVICE_TIERS,
     FunctionTool,
     SchemaProblem,
@@ -710,3 +711,139 @@ def test_properties_make_a_strict_schema_an_object_whatever_its_type_says():
     assert problem(schema, strict=True) == (
         "In context=('properties', 'a'), 'additionalProperties' is required to be supplied and to be false."
     )
+
+
+def test_a_trigger_takes_only_its_own_json():
+    # A greedy match ran on to the last "}]" of the message, failed to parse, and built the arguments instead.
+    two = decide(user('[simulate:tool_call=get_weather:{"city":"Oslo"}] then [simulate:tool_call=get_time:{"a":1}]'))
+    assert (two.name, two.arguments) == ("get_weather", '{"city":"Oslo"}')
+    assert decide(user('[simulate:tool_call=get_weather:{"city":"Oslo"}] note {x}]')).arguments == '{"city":"Oslo"}'
+    assert decide(user('[simulate:tool_call=get_weather:{"city":"a}]b"}] ok')).arguments == '{"city":"a}]b"}'
+    assert (
+        decide(user('[simulate:tool_call=get_weather:{"c":{"d":[1,{"e":2}]}}]')).arguments == '{"c":{"d":[1,{"e":2}]}}'
+    )
+
+
+def test_a_trigger_whose_json_is_not_closed_by_a_bracket_builds_the_arguments():
+    # What does not parse still calls the tool while a "}]" follows, as it always did.
+    assert decide(user('[simulate:tool_call=get_weather:{"city":"Oslo"} x}]')).arguments == '{"city":""}'
+    assert decide(user('[simulate:tool_call=get_weather:{"city":"Oslo"}}]')).arguments == '{"city":""}'
+    # With no "}]" after it, it is not a trigger, and a later one is read.
+    assert decide(user('[simulate:tool_call=get_weather:{"city":"Oslo"} x')) is None
+    assert decide(user("[simulate:tool_call=get_weather:{oops [simulate:tool_call=get_time]")).name == "get_time"
+    assert decide(user("[simulate:tool_call=get_weather [simulate:tool_call=get_time]")).name == "get_time"
+    assert decide(user("[simulate:tool_call=get_weather:x] [simulate:tool_call=get_time]")).name == "get_time"
+    assert decide(user("[simulate:tool_call=get_weather:{}]")).arguments == "{}"
+    assert decide(user("[simulate:tool_call=get_weather:{}}]x}]")).arguments == '{"city":""}'
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "1e999"])
+def test_trigger_arguments_json_cannot_hold_are_built_instead(value):
+    # ``arguments`` is a JSON document, and JSON has no NaN.
+    assert decide(user(f'[simulate:tool_call=get_weather:{{"city":{value}}}]')).arguments == '{"city":""}'
+
+
+def test_trigger_arguments_nested_past_the_stack_are_built_instead():
+    deep = "[" * 100_000
+    assert decide(user(f'[simulate:tool_call=get_weather:{{"city":{deep}}}]')).arguments == '{"city":""}'
+
+
+def test_reading_triggers_takes_time_in_proportion_to_the_message():
+    import time
+
+    def seconds(count: int) -> float:
+        content = "[simulate:tool_call=get_weather:{" * count
+        started = time.perf_counter()
+        assert decide(user(content)) is None
+        return time.perf_counter() - started
+
+    # Each start scanned to the end: 16,000 took 1.5 s. Linear, it is a few milliseconds.
+    assert seconds(16_000) < 0.5
+
+
+def test_two_tools_of_one_name_are_the_first_however_it_is_chosen():
+    first = FunctionTool("f", {"type": "object", "properties": {"one": {"type": "integer"}}, "required": ["one"]})
+    second = FunctionTool("f", {"type": "object", "properties": {"two": {"type": "integer"}}, "required": ["two"]})
+    both = (first, second)
+    assert decide(user("x"), mode="required", tools=both).arguments == '{"one":0}'
+    assert decide(user("x"), mode="function", forced="f", tools=both).arguments == '{"one":0}'
+    assert decide(user("[simulate:tool_call=f]"), tools=both).arguments == '{"one":0}'
+
+
+def test_schema_instance_follows_a_ref_as_far_as_the_check_does():
+    # One hop was followed, with no escapes and no list indexes, so a schema the strict check took got null.
+    chain = {
+        "type": "object",
+        "properties": {"a": {"$ref": "#/$defs/b"}},
+        "$defs": {"b": {"$ref": "#/$defs/c"}, "c": {"$ref": "#/$defs/d"}, "d": {"type": "string"}},
+    }
+    assert schema_instance(chain) == {"a": ""}
+    escaped = {"type": "object", "properties": {"s": {"$ref": "#/$defs/a~1b~0c"}}, "$defs": {"a/b~c": {"const": 7}}}
+    assert schema_instance(escaped) == {"s": 7}
+    indexed = {
+        "type": "object",
+        "properties": {"p": {"$ref": "#/properties/u/anyOf/1"}, "u": {"anyOf": [{"type": "null"}, {"const": "x"}]}},
+    }
+    assert schema_instance(indexed) == {"p": "x", "u": None}
+    assert schema_instance({"type": "object", "properties": {"me": {"$ref": "#"}}}) == {
+        "me": {"me": {"me": {"me": {"me": {"me": {"me": {"me": {"me": None}}}}}}}}
+    }
+
+
+@pytest.mark.parametrize(
+    "defs",
+    [
+        {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}},
+        {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/c"}, "c": {"$ref": "#/$defs/b"}},
+        {"a": {"$ref": "#/$defs/a"}},
+        {"a": {"$ref": "#/$defs/b"}, "b": 3},
+    ],
+)
+def test_refs_that_only_name_each_other_yield_null(defs):
+    assert schema_instance({"type": "object", "properties": {"x": {"$ref": "#/$defs/a"}}, "$defs": defs}) == {"x": None}
+
+
+def _values(found) -> int:
+    if isinstance(found, dict):
+        return 1 + sum(_values(value) for value in found.values())
+    if isinstance(found, list):
+        return 1 + sum(_values(value) for value in found)
+    return 1
+
+
+def test_schema_instance_stops_growing_at_its_limit():
+    # Arrays of 8 nested 7 deep made a 22 MB answer from a 400-byte schema.
+    schema: dict = {"type": "string", "minLength": 1}
+    for _ in range(7):
+        schema = {"type": "array", "minItems": 8, "items": schema}
+    found = schema_instance(schema)
+    assert _values(found) == MAX_INSTANCE_VALUES == 10_000
+    # Filled in the schema's order: the first branch whole, the rest left out once the room is gone.
+    first = found
+    for _ in range(7):
+        first = first[0]
+    assert first == "x"
+    assert len(found[0][0][0]) == 8 and len(found) < 8
+
+    wide = {"type": "object", "properties": {f"p{n}": {"type": "boolean"} for n in range(MAX_INSTANCE_VALUES + 5)}}
+    answer = schema_instance(wide)
+    assert len(answer) == MAX_INSTANCE_VALUES - 1
+    assert list(answer)[-1] == f"p{MAX_INSTANCE_VALUES - 2}"
+    # One schema's limit is not the next one's.
+    assert _values(schema_instance(schema)) == MAX_INSTANCE_VALUES
+
+
+def test_schema_instance_under_its_limit_is_whole():
+    schema: dict = {"type": "integer"}
+    for _ in range(4):
+        schema = {"type": "array", "minItems": 8, "items": schema}
+    assert _values(schema_instance(schema)) == 1 + 8 + 64 + 512 + 4096
+
+
+def test_a_trigger_needs_its_closing_bracket_after_it_not_before():
+    assert decide(user("x}] [simulate:tool_call=get_weather:{oops")) is None
+    assert decide(user("a}] [simulate:tool_call=get_weather:{oops} x}]")).arguments == '{"city":""}'
+
+
+def test_schema_instance_reads_refs_from_the_root_it_is_given():
+    assert schema_instance({"$ref": "#/$defs/a"}, {"$defs": {"a": {"const": 5}}}) == 5

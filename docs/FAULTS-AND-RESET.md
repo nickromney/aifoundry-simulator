@@ -45,6 +45,9 @@ Azure counterpart.
 | `latency_ms` | Delay added before the answer, up to 600,000 |
 | `fault` | The failure that replaces the answer. Omitted means the request is only delayed |
 
+A deployment that a rule names cannot be deleted: the DELETE answers 409
+until the rule is removed, as it does for a deployment a semantic cache uses.
+
 A rule needs `latency_ms`, `fault`, or both. Unknown fields, at either level,
 are refused with 422 `InvalidFaultRules`, and a refused `PUT` leaves the
 previous rule set in place. A set holds at most 64 rules.
@@ -104,6 +107,7 @@ fresh one:
 - the semantic cache, its events and counters, the content-safety counters
   and stored Responses are emptied
 - fault rules are removed
+- a `public_key_file` is read again when a token next needs it
 - [rate-limit](RATE-LIMITS.md) windows are emptied
 
 ```json

@@ -32,6 +32,7 @@ import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import accumulate
+from operator import sub
 
 MODEL_VERSION = "2026-05-01"
 
@@ -307,14 +308,33 @@ def _without_escapes(text: str) -> str:
 
 
 def _trigger_candidates(text: str, scanned: str) -> list[PiiEntity]:
+    """Each trigger's value wherever it stands as whole text elements, once for each category that names it.
+
+    Half a character is not an entity: a combining mark alone was found
+    inside every "é", with a length of no text elements, and a document may
+    hold any number of marks inside its 5,120 elements.
+    """
     candidates: list[PiiEntity] = []
+    asked: set[tuple[str, str]] = set()
+    starts: bytes | None = None
     for trigger in _TRIGGER_RE.finditer(text):
         category = canonical_category(trigger.group(1))
         value = trigger.group(2).strip()
-        if category is None or not value:
+        if category is None or not value or (category, value) in asked:
             continue
-        for occurrence in re.finditer(re.escape(value), scanned):
-            candidates.append(PiiEntity(value, category, occurrence.start(), len(value), CONFIDENCE["Person"]))
+        asked.add((category, value))
+        if starts is None:
+            # 1 where a text element starts, and after the last one.
+            elements = text_elements(text)
+            starts = bytes(map(sub, elements[1:], elements)) + b"\1"
+        if _KINDS[ord(value[0])] in "jz":
+            # It opens with a mark or a joiner, which starts a text element only as the first character of all.
+            found_at = iter([0] if scanned.startswith(value) else [])
+        else:
+            found_at = (occurrence.start() for occurrence in re.finditer(re.escape(value), scanned))
+        for offset in found_at:
+            if starts[offset] and starts[offset + len(value)]:
+                candidates.append(PiiEntity(value, category, offset, len(value), CONFIDENCE["Person"]))
     return candidates
 
 

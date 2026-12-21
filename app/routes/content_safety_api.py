@@ -283,7 +283,11 @@ async def remove_blocklist_items(request: Request) -> Response:
     item_ids = body.get("blocklistItemIds")
     if not isinstance(item_ids, list) or not all(isinstance(item, str) for item in item_ids):
         return _invalid("'blocklistItemIds' must be a list of strings.")
-    store.remove_items(name, item_ids)
+    try:
+        store.remove_items(name, item_ids)
+    except BlocklistError as exc:
+        # Deleted while the body was read: the 404 it would have had a moment earlier.
+        return _blocklist_error(exc)
     return Response(status_code=204)
 
 

@@ -9,6 +9,7 @@ container start instead of a later request.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
@@ -50,6 +51,10 @@ DEFAULT_LEXICONS: dict[str, dict[int, tuple[str, ...]]] = {
         6: ("massacre",),
     },
 }
+
+# The standard library's own regex parser, which has no public name (``sre_parse`` is deprecated).
+# Read to judge a blocklist pattern's shape; ``re.compile`` has already parsed the same text with it.
+_regex_parser: Any = importlib.import_module("re._parser")
 
 
 # Built-in Azure roles whose data actions cover each surface. Inference roles
@@ -142,10 +147,68 @@ def blocklist_pattern(text: str) -> re.Pattern[str]:
     while matching (``app.content_safety.match_blocklists``).
     """
     try:
-        return re.compile(text, re.IGNORECASE)
+        pattern = re.compile(text, re.IGNORECASE)
+        if _repeats_a_repeat(_regex_parser.parse(text, re.IGNORECASE)):
+            raise re.error("it repeats a repeat, as '(a+)+' does, and such a search can take time without limit")
+        return pattern
     except (OverflowError, RecursionError) as exc:
         # A repeat count or a nesting too large for the compiler is not an re.error to Python.
         raise re.error(str(exc)) from exc
+
+
+# ``re`` searches with no time limit, and one shape of pattern needs one: a repeat of a repeat with
+# nothing fixed between the rounds, where the same text can be shared out between them in a number
+# of ways that doubles with each character. That shape is refused when the item is written. It is
+# not every slow pattern ("(a|a)+$" is another), only the one that is written by accident.
+_REPEATS = (_regex_parser.MAX_REPEAT, _regex_parser.MIN_REPEAT)
+# An outer repeat of fewer rounds than this is bounded work: "(a+){2}" shares its text out n ways.
+_MANY_ROUNDS = 16
+
+
+def _may_be_empty(op: Any, argument: Any) -> bool:
+    if op in _REPEATS or op is _regex_parser.POSSESSIVE_REPEAT:
+        return argument[0] == 0
+    if op is _regex_parser.SUBPATTERN:
+        return all(_may_be_empty(*item) for item in argument[3])
+    return op is _regex_parser.AT
+
+
+def _open_repeat(op: Any, argument: Any) -> bool:
+    if op is _regex_parser.SUBPATTERN:
+        return _is_an_open_repeat(argument[3])
+    return op in _REPEATS and argument[1] >= _MANY_ROUNDS
+
+
+def _is_an_open_repeat(items: Any) -> bool:
+    """Whether ``items`` is one repeat of many rounds and nothing else that must match."""
+    needed = [item for item in items if not _may_be_empty(*item)]
+    if not needed:
+        return any(_open_repeat(*item) for item in items)
+    return len(needed) == 1 and _open_repeat(*needed[0])
+
+
+def _repeats_a_repeat(items: Any) -> bool:
+    for op, argument in items:
+        if op in _REPEATS:
+            if argument[1] >= _MANY_ROUNDS and _is_an_open_repeat(argument[2]):
+                return True
+            inner: Any = [argument[2]]
+        elif op is _regex_parser.SUBPATTERN:
+            inner = [argument[3]]
+        elif op is _regex_parser.BRANCH:
+            inner = argument[1]
+        elif op in (_regex_parser.ASSERT, _regex_parser.ASSERT_NOT):
+            inner = [argument[1]]
+        elif op is _regex_parser.GROUPREF_EXISTS:
+            inner = [argument[1], argument[2] or []]
+        elif op in (_regex_parser.POSSESSIVE_REPEAT, _regex_parser.ATOMIC_GROUP):
+            # Neither gives back what it took, so nothing is shared out again. What is inside still may be.
+            inner = [argument[2] if op is _regex_parser.POSSESSIVE_REPEAT else argument]
+        else:
+            continue
+        if any(_repeats_a_repeat(part) for part in inner):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -258,6 +321,17 @@ class FoundryConfig:
         return self.content_filters[deployment.content_filter]
 
 
+# The longest a deployment waits before it answers: ten minutes, as a fault rule's delay (app/faults.py).
+MAX_LATENCY_MS = 600_000
+# Far past any quota, and well inside what the limiter's arithmetic holds exactly as a float.
+MAX_RATE_LIMIT = 10**12
+
+
+def _whole(value: Any) -> bool:
+    """True for a JSON whole number. ``true`` is an ``int`` to Python and is not one."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ConfigError(message)
@@ -269,14 +343,14 @@ def _parse_semantic_cache(raw: Any, *, context: str, defaults: SemanticCacheSett
     _require(isinstance(enabled, bool), f"{context}: semantic_cache.enabled must be a boolean")
     threshold = raw.get("score_threshold", defaults.score_threshold)
     _require(
-        isinstance(threshold, int | float) and 0.0 <= float(threshold) <= 1.0,
+        isinstance(threshold, int | float) and not isinstance(threshold, bool) and 0 <= threshold <= 1,
         f"{context}: semantic_cache.score_threshold must be a number between 0.0 and 1.0",
     )
     ttl = raw.get("ttl_seconds", defaults.ttl_seconds)
-    _require(isinstance(ttl, int) and ttl > 0, f"{context}: semantic_cache.ttl_seconds must be a positive integer")
+    _require(_whole(ttl) and ttl > 0, f"{context}: semantic_cache.ttl_seconds must be a positive integer")
     max_entries = raw.get("max_entries", defaults.max_entries)
     _require(
-        isinstance(max_entries, int) and max_entries > 0,
+        _whole(max_entries) and max_entries > 0,
         f"{context}: semantic_cache.max_entries must be a positive integer",
     )
     embeddings_deployment = raw.get("embeddings_deployment", defaults.embeddings_deployment)
@@ -303,10 +377,13 @@ def parse_deployment(raw: Any, context: str, defaults: SemanticCacheSettings) ->
     kind = raw.get("kind", "chat")
     _require(kind in ("chat", "embeddings"), f"{context}: kind must be 'chat' or 'embeddings'")
     latency_ms = raw.get("latency_ms", 0)
-    _require(isinstance(latency_ms, int) and latency_ms >= 0, f"{context}: latency_ms must be a non-negative integer")
+    _require(
+        _whole(latency_ms) and 0 <= latency_ms <= MAX_LATENCY_MS,
+        f"{context}: latency_ms must be an integer from 0 to {MAX_LATENCY_MS}",
+    )
     dimensions = raw.get("dimensions", 256)
     _require(
-        isinstance(dimensions, int) and 8 <= dimensions <= 4096,
+        _whole(dimensions) and 8 <= dimensions <= 4096,
         f"{context}: dimensions must be an integer between 8 and 4096",
     )
     if "content_filter" in raw:
@@ -324,9 +401,10 @@ def parse_deployment(raw: Any, context: str, defaults: SemanticCacheSettings) ->
     for limit in ("tokens_per_minute", "requests_per_minute"):
         value = raw.get(limit)
         _require(
-            value is None or (isinstance(value, int) and not isinstance(value, bool) and value >= 1),
+            value is None or (_whole(value) and value >= 1),
             f"{context}: {limit} must be a positive integer or null",
         )
+        _require(value is None or value <= MAX_RATE_LIMIT, f"{context}: {limit} must be at most {MAX_RATE_LIMIT}")
         limits[limit] = value
     window = raw.get("request_window_seconds", 60)
     _require(
@@ -468,6 +546,9 @@ def _parse_lexicons(raw: Any) -> dict[str, dict[int, tuple[str, ...]]]:
     return lexicons
 
 
+_PRESENTABLE_KEY = re.compile(r"[!-~](?:[ -~]*[!-~])?")
+
+
 def _string_list(raw: Any, label: str, *, allow_empty: bool = True) -> tuple[str, ...]:
     _require(
         isinstance(raw, list) and all(isinstance(item, str) and item for item in raw),
@@ -554,6 +635,12 @@ def _parse_auth(raw: Any) -> AuthSettings:
     _require(isinstance(raw, dict), "auth must be an object")
     api_keys = _string_list(raw.get("api_keys", []), "auth.api_keys")
     admin_keys = _string_list(raw.get("admin_keys", []), "auth.admin_keys")
+    for label, keys in (("auth.api_keys", api_keys), ("auth.admin_keys", admin_keys)):
+        # A key arrives in a header, which carries nothing else: any other key would load and never match.
+        _require(
+            all(_PRESENTABLE_KEY.fullmatch(key) for key in keys),
+            f"{label} must hold keys of printable ASCII that do not start or end with a space",
+        )
     allow_anonymous = raw.get("allow_anonymous", False)
     _require(isinstance(allow_anonymous, bool), "auth.allow_anonymous must be a boolean")
     disable_local_auth = raw.get("disable_local_auth", False)

@@ -98,6 +98,12 @@ called only when the request makes it certain:
 | Last user message has `[simulate:tool_call=get_weather:{"city":"Paris"}]` | Called with those arguments |
 | Anything else, or `tool_choice: "none"` | The usual text answer |
 
+The first trigger in the message is the one read, and its arguments are the
+one JSON object after the colon. If that is not JSON, holds `NaN` or
+`Infinity`, or is not followed by `]`, the tool is still called while a `}]`
+comes later in the message, with arguments built from the schema. Two tools
+declared with one name are the first of them.
+
 Without arguments in the trigger, the arguments are the smallest value that
 fits the function's `parameters` schema: required properties only, `""` for a
 string (or a sample of its `format`, or enough of `x` for its `minLength`), the
@@ -128,7 +134,9 @@ A client that reads `choices[0]` of every chunk has to skip it.
 `response_format` (chat) and `text.format` (Responses) take `json_object`,
 which returns `{"simulated":true,"model":...,"prompt":...}`, and `json_schema`,
 which returns the smallest value that fits the schema, with properties in the
-order the schema lists them. A schema whose nested shape is wrong (a
+order the schema lists them. An answer is built from at most 10,000 values:
+past that, the arrays and objects still being filled are left short, so a
+schema of nested `minItems` cannot ask for megabytes. A schema whose nested shape is wrong (a
 `required` that is not a list of strings, a `properties` that is not an
 object of schemas) is a 400 before any output, streamed or not. Its code is
 `invalid_json_schema` on Responses, `null` on chat, and

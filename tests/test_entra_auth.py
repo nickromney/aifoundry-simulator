@@ -21,6 +21,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
+from starlette.testclient import TestClient
 
 from app import http_client
 from app.auth import INVALID_TOKEN_MESSAGE
@@ -412,3 +413,41 @@ def test_keyless_example_config_trusts_apim_issuer():
     assert keyless.deployments == baseline.deployments
     assert keyless.content_filters == baseline.content_filters
     assert keyless.blocklists == baseline.blocklists
+
+
+def _serving(body: bytes):
+    def send(method: str, url: str, *, timeout: float) -> http_client.HttpResponse:
+        return http_client.HttpResponse(200, Message(), body)
+
+    return send
+
+
+def test_a_private_key_in_the_jwks_is_not_a_verification_key(entra_client, keys):
+    # It was kept, and checking a signature with it raised: a 500 for every token of that kid.
+    private = {**RSAAlgorithm.to_jwk(keys.private, as_dict=True), "kid": keys.kid, "use": "sig", "alg": "RS256"}
+    application = entra_client().app
+    application.state.foundry.jwks.send = _serving(json.dumps({"keys": [private]}).encode())
+    client = TestClient(application, raise_server_exceptions=False)
+    response = client.post(CHAT_PATH, headers=bearer(keys.token()), json=chat_body("hi"))
+    assert (response.status_code, response.json()) == (401, {"statusCode": 401, "message": INVALID_TOKEN_MESSAGE})
+
+
+def test_a_jwks_nested_past_the_stack_fails_closed_with_401(entra_client, keys):
+    application = entra_client().app
+    application.state.foundry.jwks.send = _serving(b"[" * 300_000)
+    client = TestClient(application, raise_server_exceptions=False)
+    assert client.post(CHAT_PATH, headers=bearer(keys.token()), json=chat_body("hi")).status_code == 401
+
+
+def test_reset_reads_a_public_key_file_again(entra_client, keys, tmp_path):
+    # The key was read once and kept for the life of the process, so a replaced file was trusted only after a restart.
+    pem = tmp_path / "issuer.pem"
+    pem.write_bytes(keys.public_pem())
+    client = entra_client(issuer={"issuer": ISSUER, "public_key_file": str(pem)})
+    assert client.post(CHAT_PATH, headers=bearer(keys.token()), json=chat_body("hi")).status_code == 200
+    replaced = Keypair("kid-two")
+    pem.write_bytes(replaced.public_pem())
+    assert client.post(CHAT_PATH, headers=bearer(keys.token()), json=chat_body("hi")).status_code == 200
+    assert client.post("/foundry/management/reset", headers=ADMIN_HEADERS).status_code == 200
+    assert client.post(CHAT_PATH, headers=bearer(keys.token()), json=chat_body("hi")).status_code == 401
+    assert client.post(CHAT_PATH, headers=bearer(replaced.token()), json=chat_body("hi")).status_code == 200

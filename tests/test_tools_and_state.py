@@ -860,3 +860,18 @@ def test_protected_material_is_detected_only_by_its_trigger(client, make_client)
     quiet = make_client(document)
     off = quiet.post(path, headers=API_HEADERS, json={"text": "[simulate:protected-material]"})
     assert off.json() == {"protectedMaterialAnalysis": {"detected": False}}
+
+
+def test_a_call_cut_by_the_token_limit_reports_no_more_tokens_than_the_limit(client):
+    # The tool's name was counted whole however little room there was: 9 tokens against a limit of 1.
+    named = [{"type": "function", "function": {"name": "a_function_with_quite_a_long_name"}}]
+    cut = chat(client, tools=named, tool_choice="required", max_tokens=1).json()
+    assert cut["choices"][0]["finish_reason"] == "length"
+    assert cut["usage"]["completion_tokens"] == 1
+    whole = chat(client, tools=named, tool_choice="required", max_tokens=100).json()
+    assert (whole["choices"][0]["finish_reason"], whole["usage"]["completion_tokens"]) == ("tool_calls", 9)
+
+    long_name = "f" * 80
+    tool = {"type": "function", "name": long_name, "parameters": {"type": "object", "properties": {}}}
+    reply = respond(client, input="x", tools=[tool], tool_choice="required", max_output_tokens=16).json()
+    assert (reply["status"], reply["usage"]["output_tokens"]) == ("incomplete", 16)

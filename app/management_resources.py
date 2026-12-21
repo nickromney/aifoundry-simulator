@@ -189,6 +189,9 @@ def _remove_deployment(state: AppState, ids: Ids) -> None:
     (name,) = ids
     _load_deployment(state, ids)
     _refuse_if_in_use(state.config, "deployment", "Deployment", "deployment", name)
+    # A rule set is refused when it names a deployment that is not loaded, so none is left naming one.
+    if rules := state.faults.naming(name):
+        raise ManagementError(409, "Conflict", f"Deployment '{name}' is used by fault rule(s) {rules}.")
     deployments = {key: value for key, value in state.config.deployments.items() if key != name}
     _validated(dataclasses.replace(state.config, deployments=deployments), status=409)
     del state.config.deployments[name]

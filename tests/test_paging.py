@@ -237,3 +237,32 @@ def test_request_log_limits_are_bounded_decimals(client):
         }
     for good in ("1", "1000", "0001000", "0" * 5000 + "7"):
         assert client.get(REQUESTS, params={"limit": good}, headers=ADMIN_HEADERS).status_code == 200, good[-8:]
+
+
+def test_items_sent_with_one_id_are_listed_to_the_end_and_deleted_one_at_a_time(client):
+    # A caller names its own function calls. Four of one ID made a list that never ended.
+    def call(n):
+        return {"type": "function_call", "id": "fc_same", "call_id": f"call_{n}", "name": "f", "arguments": "{}"}
+
+    path = f"{PROJECT_V1}/conversations"
+    conversation_id = client.post(path, headers=API_HEADERS, json={"items": [call(0), call(1)]}).json()["id"]
+    path = f"{path}/{conversation_id}/items"
+    added = client.post(path, headers=API_HEADERS, json={"items": [call(2), call(3)]}).json()["data"]
+    assert [item["call_id"] for item in added] == ["call_2", "call_3"]
+
+    seen, query = [], {"limit": 2, "order": "asc"}
+    for _ in range(4):
+        page = client.get(path, params=query, headers=API_HEADERS).json()
+        seen += page["data"]
+        if not page["has_more"]:
+            break
+        query["after"] = page["last_id"]
+    assert [item["call_id"] for item in seen] == ["call_0", "call_1", "call_2", "call_3"]
+    ids = [item["id"] for item in seen]
+    assert len(set(ids)) == 4 and ids[0] == "fc_same"
+    # What the POST answered is what the list holds.
+    assert [item["id"] for item in added] == ids[2:]
+
+    assert client.delete(f"{path}/fc_same", headers=API_HEADERS).status_code == 200
+    left = client.get(path, params={"order": "asc"}, headers=API_HEADERS).json()["data"]
+    assert [item["call_id"] for item in left] == ["call_1", "call_2", "call_3"]

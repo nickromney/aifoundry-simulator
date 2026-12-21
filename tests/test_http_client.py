@@ -115,3 +115,63 @@ def test_cli_client_sends_method_query_headers_and_json(server, capsys):
 def test_cli_reports_a_transport_failure_and_exits_1(capsys):
     assert cli.main(["--base-url", "file:///tmp", "status"]) == 1
     assert capsys.readouterr().err == "request failed: only http and https URLs are supported\n"
+
+
+@pytest.mark.parametrize("url", ["http://[::1", "http://[not-an-address]/x", "http://127.0.0.1:port/x"])
+def test_a_url_that_cannot_be_read_is_a_transport_error(url):
+    # ``urlsplit`` raised its own ValueError before the request was tried.
+    with pytest.raises(http_client.TransportError):
+        http_client.send("GET", url, timeout=5)
+
+
+@pytest.mark.contract("CLI-CLIENT")
+def test_cli_reports_a_rules_file_it_cannot_read_and_exits_1(tmp_path, capsys):
+    missing = tmp_path / "no-such-rules.json"
+    assert cli.main(["faults-set", str(missing)]) == 1
+    assert capsys.readouterr().err.startswith(f"cannot read {missing}: ")
+    binary = tmp_path / "rules.bin"
+    binary.write_bytes(b"\xff\xfe\x00")
+    assert cli.main(["faults-set", str(binary)]) == 1
+    assert capsys.readouterr().err.startswith(f"cannot read {binary}: ")
+
+
+@pytest.mark.contract("CLI-CLIENT")
+def test_cli_embed_shows_an_answer_that_is_not_an_embedding_and_exits_1(server, capsys):
+    # A 200 from something that is not the simulator: shown as it came, not a traceback.
+    assert cli.main(["--base-url", server, "embed", "some text"]) == 1
+    shown = capsys.readouterr()
+    assert json.loads(shown.out)["method"] == "POST"
+    assert shown.err == "the answer is not an embeddings response\n"
+
+
+def test_the_timeout_bounds_the_whole_request_and_not_each_read():
+    # It was the wait for each piece: a server sending a byte at a time, each inside it, was read to the end.
+    import socket
+    import time
+
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def drip() -> None:
+        connection, _ = listener.accept()
+        with connection:
+            connection.recv(65536)
+            connection.sendall(b"HTTP/1.1 200 OK\r\ncontent-length: 40\r\n\r\n")
+            try:
+                for _ in range(40):
+                    connection.sendall(b"x")
+                    time.sleep(0.1)
+            except OSError:
+                pass
+
+    threading.Thread(target=drip, daemon=True).start()
+    started = time.perf_counter()
+    with pytest.raises(http_client.TransportError, match="timed out"):
+        http_client.send("GET", f"http://127.0.0.1:{listener.getsockname()[1]}/", timeout=0.5)
+    assert time.perf_counter() - started < 1.5
+    listener.close()
+
+
+def test_a_worker_that_fails_is_the_transport_error_it_was(server):
+    assert http_client.send("GET", f"{server}/x", timeout=5).status_code == 200
+    with pytest.raises(http_client.TransportError, match="only http and https"):
+        http_client.send("GET", "file:///etc/hosts", timeout=5)

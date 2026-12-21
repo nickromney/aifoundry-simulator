@@ -256,6 +256,12 @@ were `gpt-4o-mini` and `Phi-4-mini-instruct`.
 
 Still not recorded:
 
+- **From the [20 December invariant audit](INVARIANT-AUDIT-2026-12-20.md).**
+  What live does with two conversation items of one `id` (the simulator
+  renames the second), with a trailing slash on a project path (redirected
+  within the project here), with a strict schema whose `required` names a
+  property it does not describe, and with two tools of one name.
+
 - **A blocked prompt on a chat model that does not reason.** The two jailbreak
   requests were written and not sent.
 - **`/models` chat with no `model` when only one deployment could answer.** The

@@ -409,7 +409,7 @@ async def run_chat_completion(
     if generation.cache_status is not None:
         headers["x-semantic-cache"] = generation.cache_status
     if generation.cache_hit is not None:
-        headers["x-semantic-cache-score"] = f"{generation.cache_hit.distance:.6f}"
+        headers["x-semantic-cache-score"] = f"{max(0.0, generation.cache_hit.distance):.6f}"  # never "-0.000000"
         headers["age"] = str(int(generation.cache_hit.age_seconds))
     assert generation.payload is not None
     return Answer(

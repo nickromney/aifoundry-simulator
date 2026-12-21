@@ -66,7 +66,8 @@ def resource_not_found() -> JSONResponse:
     return Unserved(status_code=404, content={"error": {"code": "404", "message": "Resource not found"}})
 
 
-_DATED_VERSION = re.compile(r"(\d{4}-\d{2}-\d{2})(-preview)?")
+# ASCII digits only: "\d" alone takes every script's, and the date is then compared as text.
+_DATED_VERSION = re.compile(r"(\d{4}-\d{2}-\d{2})(-preview)?", re.ASCII)
 
 
 def api_version_unserved(version: str | None, earliest: str) -> bool:

@@ -297,3 +297,29 @@ def test_recent_rows_are_flat_projections_of_the_approved_fields(monkeypatch):
     assert all(type(value) in (int, float, str, bool, type(None)) for value in first[0].values())
     first[0]["deployment"] = "changed by a reader"
     assert first[0] is not second[0] and log.recent()[0]["deployment"] == "d"
+
+
+def test_a_request_whose_runner_fails_is_recorded_as_a_500(make_client, monkeypatch):
+    # Nothing was written: the log showed one request fewer than the caller had sent.
+    from starlette.testclient import TestClient
+
+    from app.refusals import Operation
+    from app.routes import inference
+
+    async def broken(state, deployment, request, endpoint):
+        raise RuntimeError("runner bug")
+
+    client = TestClient(make_client().app, raise_server_exceptions=False)
+    assert client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body("hi")).status_code == 200
+    monkeypatch.setitem(inference._RUNNERS, Operation.CHAT, broken)
+    assert client.post(CHAT_PATH, headers=API_HEADERS, json=chat_body("hi")).status_code == 500
+    logged = client.get(REQUESTS, headers=ADMIN_HEADERS).json()
+    assert logged["recorded"] == 2 and logged["summary"]["gpt-demo"]["outcomes"]["error"] == 1
+    newest = max(logged["requests"], key=lambda record: record["sequence"])
+    assert (newest["status"], newest["outcome"], newest["operation"]) == (500, "error", "chat.completions")
+    assert (newest["deployment"], newest["total_tokens"], newest["cache"], newest["stream"]) == (
+        "gpt-demo",
+        0,
+        None,
+        False,
+    )

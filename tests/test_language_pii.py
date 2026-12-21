@@ -936,3 +936,37 @@ def test_detect_matches_the_full_scan_for_random_texts(text, categories, trigger
     assert detect(text, categories, simulation_triggers=triggers) == _detect_scanning_every_pattern(
         text, categories, simulation_triggers=triggers
     )
+
+
+@pytest.mark.parametrize("index_type", ["TextElements_v8", "UnicodeCodePoint", "Utf16CodeUnit"])
+def test_a_trigger_value_is_found_only_as_whole_text_elements(client, index_type):
+    # A lone combining mark was found inside "é": an entity of no text elements, at every mark in the document.
+    text = (
+        "e\u0301 x [simulate:pii=Person:\u0301] Zoe\u0301 [simulate:pii=Person:Zoe] Zoe [simulate:pii=Person:e\u0301]"
+    )
+    entities = _entities(client, text, stringIndexType=index_type)
+    # The "é" of "Zoé" is one; the "Zoe" in it is not. The values inside the triggers are found too.
+    assert [entity["text"] for entity in entities] == ["e\u0301", "e\u0301", "Zoe", "Zoe", "e\u0301"]
+    assert all(entity["length"] >= 1 for entity in entities)
+    assert [entity["offset"] for entity in entities][:1] == [0]
+
+
+def test_trigger_occurrences_stay_on_element_boundaries_of_flags_and_line_ends():
+    flag = "\U0001f1ec\U0001f1e7"
+    found = detect(f"{flag} \U0001f1ec x [simulate:pii=Person:\U0001f1ec] a\r\n [simulate:pii=Person:\n]")
+    # Half a flag and half a CR LF are not found; the lone regional indicator is, and so is the trigger's own.
+    assert [(entity.text, entity.offset) for entity in found] == [("\U0001f1ec", 3), ("\U0001f1ec", 28)]
+
+
+def test_repeated_triggers_and_a_long_run_of_marks_are_read_in_the_time_of_the_text():
+    import time
+
+    # 200 triggers each found 80,000 marks: 16 million candidates, 21 s and a 15 MB reply.
+    text = "[simulate:pii=Person:\u0301]" * 200 + "a" + "\u0301" * 80_000
+    started = time.perf_counter()
+    assert detect(text) == []
+    assert time.perf_counter() - started < 1
+
+    same = "[simulate:pii=Person:ab]" * 200 + " ab" * 1000
+    found = detect(same)
+    assert len(found) == 1200 and len({entity.offset for entity in found}) == 1200

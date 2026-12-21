@@ -143,7 +143,9 @@ Every occurrence of `Jane Doe` in the document, including the one inside
 the trigger, becomes a `Person` entity with confidence 1.0. The same form
 works for any supported category, for example
 `[simulate:pii=Email:not-an-address]`. The value cannot contain `]`, `"` or
-`\`. Triggers follow the resource-wide `content_safety.simulation_triggers`
+`\`. It is found only where it stands as whole characters: `Zoe` is not found
+in `Zoé` written with a combining accent, and an accent alone is not found at
+all. Triggers follow the resource-wide `content_safety.simulation_triggers`
 switch; when it is `false`, no trigger entities are produced.
 
 ### Offsets and `stringIndexType`

@@ -19,6 +19,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -187,7 +188,20 @@ async def _run(request: Request, deployment: Deployment, endpoint: Endpoint, ope
     """
     state = _state(request)
     started = time.perf_counter()
-    answer = await _answer(state, request, deployment, endpoint, operation)
+    try:
+        answer = await _answer(state, request, deployment, endpoint, operation)
+    except (Refusal, HTTPException):
+        raise  # answered by the app's handlers, as it was
+    except Exception:
+        # A bug in a runner is the 500 the caller gets, and is logged as one: the log is where an operator looks.
+        state.requests.record(
+            deployment=deployment.name,
+            operation=operation.value,
+            status=500,
+            outcome=outcome_for(500, blocked=False, injected=False),
+            duration_ms=(time.perf_counter() - started) * 1000,
+        )
+        raise
     response = answer.response
     served = model_rules.served_model(deployment)
     # Every inference route names the model and version on an answer, and on no refusal.
@@ -489,9 +503,10 @@ async def v1_create_conversation_items(request: Request) -> Response:
     conversation_id = request.path_params["conversation_id"]
     body = await _conversation_body(request)
     entries = _conversation_entries(body, required=True)
-    if not _state(request).conversations.append(conversation_id, entries):
+    added = _state(request).conversations.append(conversation_id, entries)
+    if added is None:
         raise _conversation_missing(request, conversation_id)
-    return _item_list([item for item, _ in entries])
+    return _item_list([item for item, _ in added])
 
 
 @v1_router.get("/conversations/{conversation_id}/items/{item_id}")
