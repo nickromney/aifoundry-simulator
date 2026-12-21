@@ -75,8 +75,18 @@ target-version = "py313"
 extend-exclude = ["mutants"]
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "B", "C4", "UP"]
+select = ["E", "W", "F", "I", "B", "C4", "UP", "C90"]
 ignore = ["E501"]
+
+[tool.ruff.lint.mccabe]
+# Held for app/. A function past it is split by concern, not given a noqa.
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+# Request matrices, probes and test helpers: long runs of cases rather than branching logic.
+"scripts/**" = ["C901"]
+"tests/**" = ["C901"]
+"docs/**" = ["C901"]
 
 [tool.ruff.format]
 quote-style = "double"

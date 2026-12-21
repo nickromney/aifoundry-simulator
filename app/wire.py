@@ -133,6 +133,57 @@ async def read_json_body(request: Request) -> dict[str, Any]:
 ToolChoice = tuple[str, str | None]
 
 
+_CHOICE_PROBLEM = "'tool_choice' must be 'none', 'auto', 'required' or name a function."
+
+
+def _parse_tool(raw: Any, field: str, *, nested: bool) -> FunctionTool:
+    if not isinstance(raw, dict):
+        raise refusals.invalid(f"'{field}' must be an object.", field)
+    if raw.get("type") != "function":
+        # Hosted tools (file search, code interpreter, MCP, ...) need a runtime the simulator lacks.
+        raise refusals.own_words(
+            "Only function tools are supported by the simulator.",
+            param=f"{field}.type",
+            code="parameter_not_supported",
+        )
+    function = raw.get("function") if nested else raw
+    name = function.get("name") if isinstance(function, dict) else None
+    if not isinstance(function, dict) or not isinstance(name, str) or not name:
+        raise refusals.invalid(f"'{field}' needs a function name.", field)
+    parameters = function.get("parameters")
+    if parameters is not None and not isinstance(parameters, dict):
+        raise refusals.invalid(f"'{field}' parameters must be a JSON Schema object.", field)
+    path = f"{field}.function" if nested else field
+    strict = _strict(function, path)
+    if parameters is not None:
+        _check_schema(
+            parameters,
+            strict=strict,
+            subject=f"function '{name}'",
+            param=f"{path}.parameters",
+            code="invalid_function_parameters",
+        )
+    return FunctionTool(name=name, parameters=parameters)
+
+
+def _parse_choice(choice: Any, declared: list[FunctionTool], *, nested: bool) -> ToolChoice:
+    if choice is None:
+        return ("auto", None)
+    if isinstance(choice, dict):
+        named = choice.get("function") if nested else choice
+        name = named.get("name") if isinstance(named, dict) else None
+        if choice.get("type") != "function" or not isinstance(name, str):
+            raise refusals.invalid(_CHOICE_PROBLEM, "tool_choice")
+        if name not in {tool.name for tool in declared}:
+            raise refusals.invalid(f"'tool_choice' names '{name}', which is not in 'tools'.", "tool_choice")
+        return ("function", name)
+    if not isinstance(choice, str) or choice not in ("none", "auto", "required"):
+        raise refusals.invalid(_CHOICE_PROBLEM, "tool_choice")
+    if choice != "none" and not declared:
+        raise refusals.invalid("'tool_choice' needs 'tools'.", "tool_choice")
+    return (choice, None)
+
+
 def parse_tools(body: dict[str, Any], *, nested: bool) -> tuple[list[FunctionTool], ToolChoice]:
     """Check ``tools``, ``tool_choice`` and ``parallel_tool_calls``; return the tools and the choice.
 
@@ -142,58 +193,12 @@ def parse_tools(body: dict[str, Any], *, nested: bool) -> tuple[list[FunctionToo
     "function" has a name, a declared tool's.
     """
     raw_tools = body.get("tools")
-    declared: list[FunctionTool] = []
-    if raw_tools is not None:
-        if not isinstance(raw_tools, list):
-            raise refusals.invalid("'tools' must be an array.", "tools")
-        for index, raw in enumerate(raw_tools):
-            field = f"tools[{index}]"
-            if not isinstance(raw, dict):
-                raise refusals.invalid(f"'{field}' must be an object.", field)
-            if raw.get("type") != "function":
-                # Hosted tools (file search, code interpreter, MCP, ...) need a runtime the simulator lacks.
-                raise refusals.own_words(
-                    "Only function tools are supported by the simulator.",
-                    param=f"{field}.type",
-                    code="parameter_not_supported",
-                )
-            function = raw.get("function") if nested else raw
-            name = function.get("name") if isinstance(function, dict) else None
-            if not isinstance(function, dict) or not isinstance(name, str) or not name:
-                raise refusals.invalid(f"'{field}' needs a function name.", field)
-            parameters = function.get("parameters")
-            if parameters is not None and not isinstance(parameters, dict):
-                raise refusals.invalid(f"'{field}' parameters must be a JSON Schema object.", field)
-            strict = _strict(function, f"{field}.function" if nested else field)
-            if parameters is not None:
-                _check_schema(
-                    parameters,
-                    strict=strict,
-                    subject=f"function '{name}'",
-                    param=f"{field}.function.parameters" if nested else f"{field}.parameters",
-                    code="invalid_function_parameters",
-                )
-            declared.append(FunctionTool(name=name, parameters=parameters))
+    if raw_tools is not None and not isinstance(raw_tools, list):
+        raise refusals.invalid("'tools' must be an array.", "tools")
+    declared = [_parse_tool(raw, f"tools[{index}]", nested=nested) for index, raw in enumerate(raw_tools or [])]
     if "parallel_tool_calls" in body and not isinstance(body["parallel_tool_calls"], bool):
         raise refusals.wrong_type("parallel_tool_calls", body["parallel_tool_calls"], "boolean")
-    choice = body.get("tool_choice")
-    if choice is None:
-        return declared, ("auto", None)
-    if isinstance(choice, dict):
-        named = choice.get("function") if nested else choice
-        name = named.get("name") if isinstance(named, dict) else None
-        if choice.get("type") != "function" or not isinstance(name, str):
-            raise refusals.invalid(
-                "'tool_choice' must be 'none', 'auto', 'required' or name a function.", "tool_choice"
-            )
-        if name not in {tool.name for tool in declared}:
-            raise refusals.invalid(f"'tool_choice' names '{name}', which is not in 'tools'.", "tool_choice")
-        return declared, ("function", name)
-    if not isinstance(choice, str) or choice not in ("none", "auto", "required"):
-        raise refusals.invalid("'tool_choice' must be 'none', 'auto', 'required' or name a function.", "tool_choice")
-    if choice != "none" and not declared:
-        raise refusals.invalid("'tool_choice' needs 'tools'.", "tool_choice")
-    return declared, (choice, None)
+    return declared, _parse_choice(body.get("tool_choice"), declared, nested=nested)
 
 
 def parse_format(raw: Any, field: str, *, nested: bool, project: bool = False) -> dict[str, Any] | None:

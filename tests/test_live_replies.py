@@ -206,7 +206,7 @@ def stream_runs(events: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     return runs
 
 
-def stream_problems(events: list[dict[str, Any]]) -> list[str]:  # noqa: C901 - one check per stream rule
+def stream_problems(events: list[dict[str, Any]]) -> list[str]:
     """What is wrong with one Responses stream on its own: order, numbering, identity and the text it rebuilds."""
     if not events:
         return ["no events"]

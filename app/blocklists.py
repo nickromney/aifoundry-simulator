@@ -150,30 +150,8 @@ class Blocklists:
         blocklist = self.get(name)
         if limits is not None and len(drafts) > limits.items_per_request:
             raise BlocklistError(TOO_MANY_ITEMS, name=name, detail=limits.items_per_request)
-        items: list[BlocklistItem] = []
         seen_ids: set[str] = set()
-        for draft in drafts:
-            if limits is not None and len(draft.text) > limits.item_text_length:
-                raise BlocklistError(TEXT_TOO_LONG, name=name, detail=limits.item_text_length)
-            if draft.item_id is not None:
-                if limits is not None and len(draft.item_id) > limits.item_id_length:
-                    raise BlocklistError(ITEM_ID_TOO_LONG, name=name, detail=limits.item_id_length)
-                if draft.item_id in seen_ids:
-                    raise BlocklistError(DUPLICATE_ITEM_ID, name=name, detail=draft.item_id)
-                seen_ids.add(draft.item_id)
-            if limits is not None and len(draft.description) > limits.description_length:
-                raise BlocklistError(DESCRIPTION_TOO_LONG, name=name, detail=limits.description_length)
-            try:
-                # Compiles a regex item's search pattern, once, before anything is stored.
-                item = BlocklistItem(
-                    item_id=draft.item_id or uuid.uuid4().hex,
-                    text=draft.text,
-                    is_regex=draft.is_regex,
-                    description=draft.description,
-                )
-            except re.error as exc:
-                raise BlocklistError(INVALID_REGEX, name=name, detail=str(exc)) from exc
-            items.append(item)
+        items = [_item_from(name, draft, limits, seen_ids) for draft in drafts]
         stored: list[tuple[BlocklistItem, bool]] = []
         for item in items:
             index = _index_of(blocklist, item.item_id)
@@ -199,6 +177,33 @@ class Blocklists:
         """Remove one item, which must exist."""
         self.get_item(name, item_id)
         self.remove_items(name, [item_id])
+
+
+def _check_draft(name: str, draft: ItemDraft, limits: BlocklistLimits | None, seen_ids: set[str]) -> None:
+    if limits is not None and len(draft.text) > limits.item_text_length:
+        raise BlocklistError(TEXT_TOO_LONG, name=name, detail=limits.item_text_length)
+    if draft.item_id is not None:
+        if limits is not None and len(draft.item_id) > limits.item_id_length:
+            raise BlocklistError(ITEM_ID_TOO_LONG, name=name, detail=limits.item_id_length)
+        if draft.item_id in seen_ids:
+            raise BlocklistError(DUPLICATE_ITEM_ID, name=name, detail=draft.item_id)
+        seen_ids.add(draft.item_id)
+    if limits is not None and len(draft.description) > limits.description_length:
+        raise BlocklistError(DESCRIPTION_TOO_LONG, name=name, detail=limits.description_length)
+
+
+def _item_from(name: str, draft: ItemDraft, limits: BlocklistLimits | None, seen_ids: set[str]) -> BlocklistItem:
+    _check_draft(name, draft, limits, seen_ids)
+    try:
+        # Compiles a regex item's search pattern, once, before anything is stored.
+        return BlocklistItem(
+            item_id=draft.item_id or uuid.uuid4().hex,
+            text=draft.text,
+            is_regex=draft.is_regex,
+            description=draft.description,
+        )
+    except re.error as exc:
+        raise BlocklistError(INVALID_REGEX, name=name, detail=str(exc)) from exc
 
 
 def _index_of(blocklist: Blocklist, item_id: str) -> int | None:

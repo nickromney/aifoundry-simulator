@@ -23,7 +23,7 @@ from app.content_safety import FilterOutcome
 from app.generation import generate
 from app.model_rules import ReasoningModel
 from app.refusals import Endpoint, Operation, Refusal
-from app.response_store import EMPTY
+from app.response_store import EMPTY, Context
 from app.state import AppState
 from app.tools import FunctionTool, ToolCall
 from app.wire import Answer
@@ -55,7 +55,7 @@ def _text_of(content: Any, field: str, part_types: tuple[str, ...]) -> str:
 Entry = tuple[dict[str, Any], dict[str, Any] | None]
 
 
-def _input_entry(raw_item: Any, field: str) -> Entry:  # noqa: C901 - one branch per item type
+def _input_entry(raw_item: Any, field: str) -> Entry:
     """One Responses input item as (the item as stored and listed, the chat message it stands for)."""
     if not isinstance(raw_item, dict):
         raise refusals.not_an_item(field, raw_item)
@@ -278,14 +278,8 @@ def _check_text(text: Any) -> None:
         raise refusals.invalid("'text.verbosity' must be 'low', 'medium' or 'high'.", "text.verbosity")
 
 
-def _validate_responses_body(  # noqa: C901 - one check per field
-    body: dict[str, Any], rules: ReasoningModel | None = None, *, project: bool = False
-) -> _ResponsesRequest:
-    """Check a Responses body. ``rules`` are the deployment's, when it is a reasoning model.
-
-    ``project`` is set for a request sent to a project endpoint, which named a missing ``input`` differently.
-    """
-    supported = {
+_RESPONSES_FIELDS = frozenset(
+    {
         *LABEL_FIELDS,
         "conversation",
         "include",
@@ -307,11 +301,33 @@ def _validate_responses_body(  # noqa: C901 - one check per field
         "top_p",
         "truncation",
     }
+)
+
+
+def _check_fields(body: dict[str, Any]) -> None:
     for field in body:
         if field in NOT_SIMULATED_FIELDS:
             raise refusals.unsupported(field, body[field])
-        if field not in supported:
+        if field not in _RESPONSES_FIELDS:
             raise refusals.unknown_field(field, body[field])
+
+
+def _check_label(field: str, label: Any, longest: int) -> None:
+    if label is None:
+        return
+    if not isinstance(label, str):
+        raise refusals.wrong_type(field, label, "string")
+    if len(label) > longest:
+        raise refusals.azure_words(
+            f"Invalid '{field}': string too long. Expected a string with maximum length {longest}, "
+            f"but got a string with length {len(label)} instead.",
+            param=field,
+            code="string_above_max_length",
+        )
+
+
+def _check_scalars(body: dict[str, Any]) -> None:
+    """Refuse a wrong instructions, token limit, sampling value, flag or label."""
     if "instructions" in body and not isinstance(body["instructions"], str):
         raise refusals.wrong_type("instructions", body["instructions"], "string")
     max_output_tokens = wire.positive_integer(body.get("max_output_tokens"), "max_output_tokens")
@@ -322,57 +338,50 @@ def _validate_responses_body(  # noqa: C901 - one check per field
             param="max_output_tokens",
             code="integer_below_min_value",
         )
-    for field in ("temperature", "top_p"):
-        low, high = (0.0, 2.0) if field == "temperature" else (0.0, 1.0)
-        wire.validate_range(body.get(field), field, low, high)
+    wire.validate_range(body.get("temperature"), "temperature", 0.0, 2.0)
+    wire.validate_range(body.get("top_p"), "top_p", 0.0, 1.0)
     for field in ("stream", "store"):
         if field in body and not isinstance(body[field], bool):
             raise refusals.wrong_type(field, body[field], "boolean")
     for field, longest in LABEL_FIELDS.items():
-        label = body.get(field)
-        if label is None:
-            continue
-        if not isinstance(label, str):
-            raise refusals.wrong_type(field, label, "string")
-        if len(label) > longest:
-            raise refusals.azure_words(
-                f"Invalid '{field}': string too long. Expected a string with maximum length {longest}, "
-                f"but got a string with length {len(label)} instead.",
-                param=field,
-                code="string_above_max_length",
-            )
-    _check_include(body.get("include"))
-    metadata = body.get("metadata", {})
-    if not wire.is_metadata(metadata):
-        raise refusals.invalid("'metadata' must be an object of string keys and values.", "metadata")
-    text_format: dict[str, Any] | None = None
-    if "text" in body:
-        text = body["text"]
-        _check_text(text)
-        sent = text.get("format")
-        if isinstance(sent, dict) and sent.get("type") == "json_schema" and "strict" not in sent and not project:
-            # Live held an open schema that did not say ``strict`` to the strict rules, where a tool is closed instead.
-            sent = {**sent, "strict": True}
-        text_format = wire.parse_format(sent, "text.format", nested=False, project=project)
-        if isinstance(sent, dict) and text_format is not None and "schema" in text_format and "schema" in sent:
-            # Reported as it is held: a project endpoint may have closed it, and the account names a description.
-            described = {} if project else {"description": None}
-            held = {**described, **sent, "schema": text_format["schema"]}
-            body = {**body, "text": {**text, "format": held}}
+        _check_label(field, body.get(field), longest)
+
+
+def _strict_unless_said(sent: Any, *, project: bool) -> Any:
+    """Live held an open schema that did not say ``strict`` to the strict rules, where a tool is closed instead."""
+    if isinstance(sent, dict) and sent.get("type") == "json_schema" and "strict" not in sent and not project:
+        return {**sent, "strict": True}
+    return sent
+
+
+def _text_format(body: dict[str, Any], *, project: bool) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The body as it is reported back, and its checked ``text.format``."""
+    if "text" not in body:
+        return body, None
+    text = body["text"]
+    _check_text(text)
+    sent = _strict_unless_said(text.get("format"), project=project)
+    text_format = wire.parse_format(sent, "text.format", nested=False, project=project)
+    if not (isinstance(sent, dict) and text_format is not None and "schema" in text_format and "schema" in sent):
+        return body, text_format
+    # Reported as it is held: a project endpoint may have closed it, and the account names a description.
+    described = {} if project else {"description": None}
+    held = {**described, **sent, "schema": text_format["schema"]}
+    return {**body, "text": {**text, "format": held}}, text_format
+
+
+def _check_truncation(truncation: Any) -> None:
     # Nothing here has a context window to run out of, so "auto" never drops a turn.
-    truncation = body.get("truncation")
-    if truncation not in (None, "auto", "disabled"):
-        if not isinstance(truncation, str):
-            raise refusals.invalid("'truncation' must be 'auto' or 'disabled'.", "truncation")
-        raise refusals.invalid_value(truncation, ("auto", "disabled"), "truncation")
-    declared, tool_choice = wire.parse_tools(body, nested=False)
-    if declared:
-        reported, declared = _held_tools(body["tools"], declared, project=project)
-        body = {**body, "tools": reported}
-    service_tier = wire.parse_service_tier(body, chat=False)
-    reasoning = body.get("reasoning")
-    if reasoning is None:
-        reasoning = {}
+    if truncation in (None, "auto", "disabled"):
+        return
+    if not isinstance(truncation, str):
+        raise refusals.invalid("'truncation' must be 'auto' or 'disabled'.", "truncation")
+    raise refusals.invalid_value(truncation, ("auto", "disabled"), "truncation")
+
+
+def _reasoning(raw: Any, rules: ReasoningModel | None, *, project: bool) -> tuple[str | None, str | None]:
+    """The reasoning summary to report, and the effort asked for."""
+    reasoning = {} if raw is None else raw
     if not isinstance(reasoning, dict):
         raise refusals.invalid("'reasoning' must be an object.", "reasoning")
     reasoning_summary = None
@@ -389,27 +398,55 @@ def _validate_responses_body(  # noqa: C901 - one check per field
     if project and effort is not None and effort not in PROJECT_EFFORTS:
         # ``max`` among them, which the account endpoint takes.
         raise refusals.unknown_project_effort()
-    reasoning_effort = wire.parse_reasoning_effort(effort, "reasoning.effort", chat=False)
-    previous = body.get("previous_response_id")
-    if previous is not None and (not isinstance(previous, str) or not previous):
-        raise refusals.invalid("'previous_response_id' must be a response id.", "previous_response_id")
-    conversation = body.get("conversation")
-    if isinstance(conversation, dict):
-        conversation = conversation.get("id")
-    if (
-        "conversation" in body
-        and body["conversation"] is not None
-        and (not isinstance(conversation, str) or not conversation)
-    ):
+    return reasoning_summary, wire.parse_reasoning_effort(effort, "reasoning.effort", chat=False)
+
+
+def _conversation_id(body: dict[str, Any], *, project: bool) -> str | None:
+    raw = body.get("conversation")
+    conversation = raw.get("id") if isinstance(raw, dict) else raw
+    if raw is not None and (not isinstance(conversation, str) or not conversation):
         raise refusals.invalid("'conversation' must be a conversation id or an object with one.", "conversation")
     if project and conversation is not None and re.fullmatch(f"conv{_SERVICE_ID}", conversation) is None:
         raise refusals.project_malformed_conversation(conversation)
+    return conversation
+
+
+def _thread_ids(body: dict[str, Any], *, project: bool) -> tuple[str | None, str | None]:
+    """The previous response and the conversation a request continues, at most one of them."""
+    previous = body.get("previous_response_id")
+    if previous is not None and (not isinstance(previous, str) or not previous):
+        raise refusals.invalid("'previous_response_id' must be a response id.", "previous_response_id")
+    conversation = _conversation_id(body, project=project)
     if previous is not None and conversation is not None:
         # The doubled quotes and the cut name are the live message's own.
         raise refusals.azure_words(
             "Mutually exclusive parameters: ''. Ensure you are only providing one of: 'pre..._id' or 'conversation'.",
             code="mutually_exclusive_parameters",
         )
+    return previous, conversation
+
+
+def _validate_responses_body(
+    body: dict[str, Any], rules: ReasoningModel | None = None, *, project: bool = False
+) -> _ResponsesRequest:
+    """Check a Responses body. ``rules`` are the deployment's, when it is a reasoning model.
+
+    ``project`` is set for a request sent to a project endpoint, which named a missing ``input`` differently.
+    """
+    _check_fields(body)
+    _check_scalars(body)
+    _check_include(body.get("include"))
+    if not wire.is_metadata(body.get("metadata", {})):
+        raise refusals.invalid("'metadata' must be an object of string keys and values.", "metadata")
+    body, text_format = _text_format(body, project=project)
+    _check_truncation(body.get("truncation"))
+    declared, tool_choice = wire.parse_tools(body, nested=False)
+    if declared:
+        reported, declared = _held_tools(body["tools"], declared, project=project)
+        body = {**body, "tools": reported}
+    service_tier = wire.parse_service_tier(body, chat=False)
+    reasoning_summary, reasoning_effort = _reasoning(body.get("reasoning"), rules, project=project)
+    previous, conversation = _thread_ids(body, project=project)
     _check_input(body)
     entries = input_entries(body.get("input"))
     if all(message is None for _, message in entries):
@@ -555,6 +592,43 @@ def _check_reasoning_items(state: AppState, entries: list[Entry], *, store: bool
         raise refusals.azure_words(f"Item with id '{item['id']}' not found.{'' if store else unstored}", param="input")
 
 
+def _refuse_previous(previous_response_id: str, *, project: bool) -> Refusal:
+    """The refusal of a previous_response_id the store does not hold."""
+    if project and re.fullmatch(f"resp{_SERVICE_ID}", previous_response_id) is None:
+        return refusals.project_invalid_payload(
+            f"Invalid previous_response_id '{previous_response_id}'. The Agents Responses API"
+            " requires an ID returned by a previous Responses operation. See the Responses API"
+            " response-chaining documentation for your Azure cloud.",
+            "previous_response_id",
+            numbered=True,
+        )
+    if not previous_response_id.startswith("resp"):
+        return refusals.azure_words(
+            f"Invalid 'previous_response_id': '{previous_response_id}'. Expected an ID that begins with 'resp'.",
+            param="previous_response_id",
+            code="invalid_value",
+        )
+    return refusals.azure_words(
+        f"Previous response with id '{previous_response_id}' not found.",
+        param="previous_response_id",
+        code="previous_response_not_found",
+    )
+
+
+def _context_before(state: AppState, validated: _ResponsesRequest, *, project: bool) -> Context:
+    if validated.previous_response_id is not None:
+        previous = state.responses.get(validated.previous_response_id)
+        if previous is None:
+            raise _refuse_previous(validated.previous_response_id, project=project)
+        return previous.context
+    if validated.conversation is None:
+        return EMPTY
+    found = state.conversations.context(validated.conversation)
+    if found is None:
+        raise refusals.no_conversation_to_continue(validated.conversation)
+    return found
+
+
 async def run_responses(state: AppState, deployment: Deployment, request: Request, endpoint: Endpoint) -> Answer:
     body = await wire.read_json_body(request)
     project = endpoint is Endpoint.PROJECT
@@ -564,36 +638,7 @@ async def run_responses(state: AppState, deployment: Deployment, request: Reques
     stream = body.get("stream", False)
 
     # What came before this request: a stored response's turns, or a conversation's.
-    before = EMPTY
-    if validated.previous_response_id is not None:
-        previous = state.responses.get(validated.previous_response_id)
-        if previous is None:
-            if project and re.fullmatch(f"resp{_SERVICE_ID}", validated.previous_response_id) is None:
-                raise refusals.project_invalid_payload(
-                    f"Invalid previous_response_id '{validated.previous_response_id}'. The Agents Responses API"
-                    " requires an ID returned by a previous Responses operation. See the Responses API"
-                    " response-chaining documentation for your Azure cloud.",
-                    "previous_response_id",
-                    numbered=True,
-                )
-            if not validated.previous_response_id.startswith("resp"):
-                raise refusals.azure_words(
-                    f"Invalid 'previous_response_id': '{validated.previous_response_id}'. "
-                    "Expected an ID that begins with 'resp'.",
-                    param="previous_response_id",
-                    code="invalid_value",
-                )
-            raise refusals.azure_words(
-                f"Previous response with id '{validated.previous_response_id}' not found.",
-                param="previous_response_id",
-                code="previous_response_not_found",
-            )
-        before = previous.context
-    elif validated.conversation is not None:
-        found = state.conversations.context(validated.conversation)
-        if found is None:
-            raise refusals.no_conversation_to_continue(validated.conversation)
-        before = found
+    before = _context_before(state, validated, project=project)
     input_items = [item for item, _ in validated.entries]
     asked = [message for _, message in validated.entries if message is not None]
     context = before.messages()

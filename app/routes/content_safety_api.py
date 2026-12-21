@@ -72,6 +72,44 @@ async def _json_body(request: Request) -> dict[str, Any] | JSONResponse:
     return body
 
 
+def _string_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _check_analyze_options(body: dict[str, Any]) -> JSONResponse | None:
+    """Refuse a text, a category list or an output type the analyze call does not take."""
+    text = body.get("text")
+    if not isinstance(text, str) or text == "":
+        return _invalid("'text' is required and must be a string.")
+    if len(text) > MAX_TEXT_LENGTH:
+        return _invalid(f"'text' must be at most {MAX_TEXT_LENGTH} characters.")
+    categories = body.get("categories")
+    if categories is not None and not _string_list(categories):
+        return _invalid("'categories' must be a list of strings.")
+    known = {name.lower() for name in AZURE_CATEGORY_NAMES.values()}
+    unknown = next((item for item in categories or [] if item.lower() not in known), None)
+    if unknown is not None:
+        return _invalid(f"Unknown category '{unknown}'. Expected one of Hate, SelfHarm, Sexual, Violence.")
+    if body.get("outputType", "FourSeverityLevels") not in ("FourSeverityLevels", "EightSeverityLevels"):
+        return _invalid("'outputType' must be 'FourSeverityLevels' or 'EightSeverityLevels'.")
+    return None
+
+
+def _selected_blocklists(state: AppState, body: dict[str, Any]) -> list[Blocklist] | JSONResponse:
+    blocklist_names = body.get("blocklistNames", [])
+    if not _string_list(blocklist_names):
+        return _invalid("'blocklistNames' must be a list of strings.")
+    selected: list[Blocklist] = []
+    for name in blocklist_names:
+        blocklist = state.blocklists.find(name)
+        if blocklist is None:
+            return errors.content_safety_error(404, "NotFound", f"Blocklist '{name}' was not found.")
+        selected.append(blocklist)
+    if not isinstance(body.get("haltOnBlocklistHit", False), bool):
+        return _invalid("'haltOnBlocklistHit' must be a boolean.")
+    return selected
+
+
 @router.post("/text:analyze")
 async def analyze(request: Request) -> Response:
     if (gate := await _gates(request)) is not None:
@@ -80,34 +118,15 @@ async def analyze(request: Request) -> Response:
     if isinstance(body, JSONResponse):
         return body
     state = _state(request)
-    text = body.get("text")
-    if not isinstance(text, str) or text == "":
-        return _invalid("'text' is required and must be a string.")
-    if len(text) > MAX_TEXT_LENGTH:
-        return _invalid(f"'text' must be at most {MAX_TEXT_LENGTH} characters.")
+    if (refused := _check_analyze_options(body)) is not None:
+        return refused
+    selected = _selected_blocklists(state, body)
+    if isinstance(selected, JSONResponse):
+        return selected
+    text: str = body["text"]
     categories = body.get("categories")
-    if categories is not None:
-        if not isinstance(categories, list) or not all(isinstance(item, str) for item in categories):
-            return _invalid("'categories' must be a list of strings.")
-        known = {name.lower() for name in AZURE_CATEGORY_NAMES.values()}
-        for item in categories:
-            if item.lower() not in known:
-                return _invalid(f"Unknown category '{item}'. Expected one of Hate, SelfHarm, Sexual, Violence.")
     output_type = body.get("outputType", "FourSeverityLevels")
-    if output_type not in ("FourSeverityLevels", "EightSeverityLevels"):
-        return _invalid("'outputType' must be 'FourSeverityLevels' or 'EightSeverityLevels'.")
-    blocklist_names = body.get("blocklistNames", [])
-    if not isinstance(blocklist_names, list) or not all(isinstance(item, str) for item in blocklist_names):
-        return _invalid("'blocklistNames' must be a list of strings.")
-    selected: list[Blocklist] = []
-    for name in blocklist_names:
-        blocklist = state.blocklists.find(name)
-        if blocklist is None:
-            return errors.content_safety_error(404, "NotFound", f"Blocklist '{name}' was not found.")
-        selected.append(blocklist)
     halt_on_blocklist_hit = body.get("haltOnBlocklistHit", False)
-    if not isinstance(halt_on_blocklist_hit, bool):
-        return _invalid("'haltOnBlocklistHit' must be a boolean.")
 
     state.safety_stats.record_analyze()
     matches = match_blocklists(text, selected)

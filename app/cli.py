@@ -11,6 +11,8 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -202,80 +204,127 @@ def cmd_faults_set(args: argparse.Namespace) -> int:
         return _show(client.put("/foundry/management/faults", headers=headers, content=document))
 
 
+@dataclass(frozen=True)
+class _Bodiless:
+    """A subcommand that makes one bodiless request and shows the response."""
+
+    path: str
+    method: str = "GET"
+    headers: Callable[[argparse.Namespace], dict[str, str]] = _admin_headers
+
+    def __call__(self, args: argparse.Namespace) -> int:
+        with _client(args) as client:
+            return _show(client.request(self.method, self.path, headers=self.headers(args)))
+
+
+# Each global option: its flag, the variable that overrides its default, the default, and its help.
+_GLOBAL_OPTIONS = (
+    (
+        "--base-url",
+        "FOUNDRY_BASE_URL",
+        DEFAULT_BASE_URL,
+        f"Simulator base URL (env FOUNDRY_BASE_URL, default {DEFAULT_BASE_URL})",
+    ),
+    (
+        "--api-key",
+        "FOUNDRY_API_KEY",
+        "local-foundry-key-alpha",
+        "Inference/content-safety api-key (env FOUNDRY_API_KEY, defaults to the shipped demo key)",
+    ),
+    (
+        "--admin-key",
+        "FOUNDRY_ADMIN_KEY",
+        "local-foundry-admin-key",
+        "Management admin key (env FOUNDRY_ADMIN_KEY, defaults to the shipped demo key)",
+    ),
+    (
+        "--api-version",
+        "FOUNDRY_API_VERSION",
+        DEFAULT_API_VERSION,
+        f"api-version for deployment-scoped calls (default {DEFAULT_API_VERSION})",
+    ),
+)
+
+_Argument = tuple[tuple[str, ...], dict[str, Any]]
+_Command = tuple[str, str, Callable[[argparse.Namespace], int], tuple[_Argument, ...]]
+
+# Every subcommand, in the order `--help` lists them: name, help, what it runs, and its arguments.
+_COMMANDS: tuple[_Command, ...] = (
+    ("inspect", "Collect read-only system evidence as one JSON document", cmd_inspect, ()),
+    ("status", "Management status summary", _Bodiless("/foundry/management/status"), ()),
+    ("deployments", "List configured deployments", _Bodiless("/foundry/management/deployments"), ()),
+    ("models", "List models via /openai/v1/models", _Bodiless("/openai/v1/models", headers=_api_headers), ()),
+    (
+        "chat",
+        "Send one chat completion",
+        cmd_chat,
+        ((("prompt",), {}), (("--deployment",), {"default": "gpt-demo"})),
+    ),
+    (
+        "embed",
+        "Embed one text and preview the vector",
+        cmd_embed,
+        ((("text",), {}), (("--deployment",), {"default": "text-embedding-demo"})),
+    ),
+    (
+        "analyze",
+        "Content safety text:analyze",
+        cmd_analyze,
+        (
+            (("text",), {}),
+            (("--blocklist",), {"action": "append", "default": [], "help": "Blocklist name (repeatable)"}),
+            (
+                ("--output-type",),
+                {"default": "FourSeverityLevels", "choices": ["FourSeverityLevels", "EightSeverityLevels"]},
+            ),
+        ),
+    ),
+    (
+        "shield",
+        "Content safety text:shieldPrompt",
+        cmd_shield,
+        (
+            (("text",), {}),
+            (("--document",), {"action": "append", "default": [], "help": "Document text (repeatable)"}),
+        ),
+    ),
+    ("cache-stats", "Semantic cache counters", _Bodiless("/foundry/management/semantic-cache"), ()),
+    ("cache-events", "Recent semantic cache events", _Bodiless("/foundry/management/semantic-cache/events"), ()),
+    (
+        "cache-flush",
+        "Flush the semantic cache",
+        _Bodiless("/foundry/management/semantic-cache", method="DELETE"),
+        (),
+    ),
+    ("safety-stats", "Content safety counters", _Bodiless("/foundry/management/content-safety"), ()),
+    ("rate-limits", "Deployment rate limits and current use", _Bodiless("/foundry/management/rate-limits"), ()),
+    ("faults", "Show the fault rules and their fire counts", _Bodiless("/foundry/management/faults"), ()),
+    (
+        "faults-set",
+        "Replace the fault rules from a JSON file",
+        cmd_faults_set,
+        ((("file",), {"help": "Path to a JSON rule set, or '-' for stdin"}),),
+    ),
+    ("faults-clear", "Remove every fault rule", _Bodiless("/foundry/management/faults", method="DELETE"), ()),
+    (
+        "reset",
+        "Return to the config file's starting state",
+        _Bodiless("/foundry/management/reset", method="POST"),
+        (),
+    ),
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="foundrysim", description="Client for a running aifoundry-simulator")
-    parser.add_argument(
-        "--base-url",
-        default=os.getenv("FOUNDRY_BASE_URL", DEFAULT_BASE_URL),
-        help=f"Simulator base URL (env FOUNDRY_BASE_URL, default {DEFAULT_BASE_URL})",
-    )
-    parser.add_argument(
-        "--api-key",
-        default=os.getenv("FOUNDRY_API_KEY", "local-foundry-key-alpha"),
-        help="Inference/content-safety api-key (env FOUNDRY_API_KEY, defaults to the shipped demo key)",
-    )
-    parser.add_argument(
-        "--admin-key",
-        default=os.getenv("FOUNDRY_ADMIN_KEY", "local-foundry-admin-key"),
-        help="Management admin key (env FOUNDRY_ADMIN_KEY, defaults to the shipped demo key)",
-    )
-    parser.add_argument(
-        "--api-version",
-        default=os.getenv("FOUNDRY_API_VERSION", DEFAULT_API_VERSION),
-        help=f"api-version for deployment-scoped calls (default {DEFAULT_API_VERSION})",
-    )
+    for flag, variable, default, help_text in _GLOBAL_OPTIONS:
+        parser.add_argument(flag, default=os.getenv(variable, default), help=help_text)
     subparsers = parser.add_subparsers(dest="command", required=True)
-
-    def simple(name: str, help: str, path: str, method: str = "GET", headers=_admin_headers) -> None:
-        """Register a subcommand that makes one bodiless request and shows the response."""
-
-        def run(args: argparse.Namespace) -> int:
-            with _client(args) as client:
-                return _show(client.request(method, path, headers=headers(args)))
-
-        subparsers.add_parser(name, help=help).set_defaults(func=run)
-
-    subparsers.add_parser("inspect", help="Collect read-only system evidence as one JSON document").set_defaults(
-        func=cmd_inspect
-    )
-    simple("status", "Management status summary", "/foundry/management/status")
-    simple("deployments", "List configured deployments", "/foundry/management/deployments")
-    simple("models", "List models via /openai/v1/models", "/openai/v1/models", headers=_api_headers)
-
-    chat = subparsers.add_parser("chat", help="Send one chat completion")
-    chat.add_argument("prompt")
-    chat.add_argument("--deployment", default="gpt-demo")
-    chat.set_defaults(func=cmd_chat)
-
-    embed = subparsers.add_parser("embed", help="Embed one text and preview the vector")
-    embed.add_argument("text")
-    embed.add_argument("--deployment", default="text-embedding-demo")
-    embed.set_defaults(func=cmd_embed)
-
-    analyze = subparsers.add_parser("analyze", help="Content safety text:analyze")
-    analyze.add_argument("text")
-    analyze.add_argument("--blocklist", action="append", default=[], help="Blocklist name (repeatable)")
-    analyze.add_argument(
-        "--output-type", default="FourSeverityLevels", choices=["FourSeverityLevels", "EightSeverityLevels"]
-    )
-    analyze.set_defaults(func=cmd_analyze)
-
-    shield = subparsers.add_parser("shield", help="Content safety text:shieldPrompt")
-    shield.add_argument("text")
-    shield.add_argument("--document", action="append", default=[], help="Document text (repeatable)")
-    shield.set_defaults(func=cmd_shield)
-
-    simple("cache-stats", "Semantic cache counters", "/foundry/management/semantic-cache")
-    simple("cache-events", "Recent semantic cache events", "/foundry/management/semantic-cache/events")
-    simple("cache-flush", "Flush the semantic cache", "/foundry/management/semantic-cache", method="DELETE")
-    simple("safety-stats", "Content safety counters", "/foundry/management/content-safety")
-    simple("rate-limits", "Deployment rate limits and current use", "/foundry/management/rate-limits")
-    simple("faults", "Show the fault rules and their fire counts", "/foundry/management/faults")
-    faults_set = subparsers.add_parser("faults-set", help="Replace the fault rules from a JSON file")
-    faults_set.add_argument("file", help="Path to a JSON rule set, or '-' for stdin")
-    faults_set.set_defaults(func=cmd_faults_set)
-    simple("faults-clear", "Remove every fault rule", "/foundry/management/faults", method="DELETE")
-    simple("reset", "Return to the config file's starting state", "/foundry/management/reset", method="POST")
+    for name, help_text, run, arguments in _COMMANDS:
+        command = subparsers.add_parser(name, help=help_text)
+        for flags, options in arguments:
+            command.add_argument(*flags, **options)
+        command.set_defaults(func=run)
     return parser
 
 

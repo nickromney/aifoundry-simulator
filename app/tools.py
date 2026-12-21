@@ -170,16 +170,8 @@ class _SchemaCheck:
             raise SchemaProblem(path, "a schema must be a JSON Schema object.")
         if len(path) > MAX_SCHEMA_WALK_DEPTH:
             raise SchemaProblem(path, f"the schema is nested more than {MAX_SCHEMA_WALK_DEPTH} levels deep.")
-        kind = node.get("type")
-        types = [kind] if isinstance(kind, str) else kind
-        if "type" in node and not (isinstance(types, list) and all(isinstance(name, str) for name in types)):
-            raise SchemaProblem(path, "'type' must be a string or an array of strings.")
-        required = node.get("required")
-        if "required" in node and not isinstance(required, list):
-            raise SchemaProblem(None, f"{required!r} is not of type 'array'.")
-        for name in required or []:
-            if not isinstance(name, str):
-                raise SchemaProblem(None, f"{name!r} is not of type 'string'.")
+        types = _types(node, path)
+        _check_required(node)
         if "$ref" in node:
             self.reference(node["$ref"], path)
         if not isinstance(node.get("properties", {}), dict):
@@ -192,27 +184,21 @@ class _SchemaCheck:
 
     def members(self, node: dict[str, Any], path: tuple[str | int, ...]) -> Iterator[tuple[tuple[str | int, ...], Any]]:
         """Each schema ``node`` holds, with the context steps that lead to it."""
-        for keyword in ("properties", "$defs", "definitions"):
-            if keyword in node:
-                if not isinstance(node[keyword], dict):
-                    raise SchemaProblem(path, f"'{keyword}' must be an object of schemas.")
-                for name, member in node[keyword].items():
-                    yield (keyword, name), member
-        for keyword in ("anyOf", "oneOf", "allOf"):
-            if keyword in node:
-                if not isinstance(node[keyword], list):
-                    raise SchemaProblem(path, f"'{keyword}' must be an array of schemas.")
-                for index, option in enumerate(node[keyword]):
-                    yield (keyword, index), option
+        for keyword, shape in _MEMBER_KEYWORDS:
+            for key, member in _keyword_members(node, keyword, shape, path):
+                yield (keyword, key), member
+        yield from self.items(node)
+        for keyword in ("additionalProperties", "not"):
+            if keyword in node and not isinstance(node[keyword], bool):
+                yield (keyword,), node[keyword]
+
+    def items(self, node: dict[str, Any]) -> Iterator[tuple[tuple[str | int, ...], Any]]:
         items = node.get("items")
         if isinstance(items, list) and not self.strict:
             for index, item in enumerate(items):  # the older tuple form
                 yield ("items", index), item
         elif "items" in node:
             yield ("items",), items
-        for keyword in ("additionalProperties", "not"):
-            if keyword in node and not isinstance(node[keyword], bool):
-                yield (keyword,), node[keyword]
 
     def reference(self, ref: Any, path: tuple[str | int, ...]) -> None:
         if not isinstance(ref, str):
@@ -239,41 +225,91 @@ class _SchemaCheck:
             )
         if isinstance(node.get("not"), dict):
             self.schema(node["not"], (*path, "not"), objects)  # live complained of what is inside first
-        for keyword in STRICT_UNSUPPORTED:
-            if keyword == "not" and keyword in node and "type" in node:
-                # Live worded this one differently, once its own type was there.
-                raise SchemaProblem(None, f"context={path!r}, Unsupported keywords ('not',).")
-            if keyword in node:
-                raise SchemaProblem(path, f"'{keyword}' is not permitted.")
-        if not any(keyword in node for keyword in ("type", "$ref", "anyOf", "enum")):
-            raise SchemaProblem(path, "schema must have a 'type' key.")
-        if "format" in node and not (isinstance(node["format"], str) and node["format"] in STRICT_FORMATS):
-            raise SchemaProblem(path, f"{node['format']!r} is not a valid format.")
-        for name in types:
-            if name not in STRICT_TYPES:
-                raise SchemaProblem(path, f"type '{name}' is not supported in a strict schema.")
-        if not path and "anyOf" in node:
-            raise SchemaProblem(path, "'anyOf' is not permitted.")
+        _strict_keywords(node, types, path)
         if "object" not in types and "properties" not in node:
             return objects
         objects += 1
         if objects > STRICT_MAX_OBJECT_DEPTH:
             raise SchemaProblem(None, f"{objects} levels of nesting exceeds limit of {STRICT_MAX_OBJECT_DEPTH}.")
-        if node.get("additionalProperties") is not False:
-            raise SchemaProblem(path, "'additionalProperties' is required to be supplied and to be false.")
-        properties = node.get("properties", {})
+        properties = _closed_properties(node, path)
         self.properties += len(properties)
         if self.properties > STRICT_MAX_PROPERTIES:
             raise SchemaProblem(path, f"the schema has more than {STRICT_MAX_PROPERTIES} object properties.")
-        required = node.get("required", [])
-        missing = [name for name in properties if name not in required]
-        if missing:
-            raise SchemaProblem(
-                path,
-                "'required' is required to be supplied and to be an array including every key in properties. "
-                f"Missing {missing[0]!r}.",
-            )
         return objects
+
+
+# The keywords whose members are schemas: by name in an object, by place in an array.
+_MEMBER_KEYWORDS: tuple[tuple[str, type], ...] = (
+    ("properties", dict),
+    ("$defs", dict),
+    ("definitions", dict),
+    ("anyOf", list),
+    ("oneOf", list),
+    ("allOf", list),
+)
+
+
+def _types(node: dict[str, Any], path: tuple[str | int, ...]) -> list[str] | None:
+    """The node's ``type`` as a list; None when it has none."""
+    kind = node.get("type")
+    types = [kind] if isinstance(kind, str) else kind
+    if "type" in node and not (isinstance(types, list) and all(isinstance(name, str) for name in types)):
+        raise SchemaProblem(path, "'type' must be a string or an array of strings.")
+    return types
+
+
+def _check_required(node: dict[str, Any]) -> None:
+    required = node.get("required")
+    if "required" in node and not isinstance(required, list):
+        raise SchemaProblem(None, f"{required!r} is not of type 'array'.")
+    for name in required or []:
+        if not isinstance(name, str):
+            raise SchemaProblem(None, f"{name!r} is not of type 'string'.")
+
+
+def _keyword_members(node: dict[str, Any], keyword: str, shape: type, path: tuple[str | int, ...]) -> Iterator[Any]:
+    """The (key, schema) pairs under an object keyword, or (index, schema) under an array one."""
+    if keyword not in node:
+        return
+    held = node[keyword]
+    if not isinstance(held, shape):
+        kind = "object" if shape is dict else "array"
+        raise SchemaProblem(path, f"'{keyword}' must be an {kind} of schemas.")
+    yield from held.items() if isinstance(held, dict) else enumerate(held)
+
+
+def _strict_keywords(node: dict[str, Any], types: list[str], path: tuple[str | int, ...]) -> None:
+    for keyword in STRICT_UNSUPPORTED:
+        if keyword == "not" and keyword in node and "type" in node:
+            # Live worded this one differently, once its own type was there.
+            raise SchemaProblem(None, f"context={path!r}, Unsupported keywords ('not',).")
+        if keyword in node:
+            raise SchemaProblem(path, f"'{keyword}' is not permitted.")
+    if not any(keyword in node for keyword in ("type", "$ref", "anyOf", "enum")):
+        raise SchemaProblem(path, "schema must have a 'type' key.")
+    if "format" in node and not (isinstance(node["format"], str) and node["format"] in STRICT_FORMATS):
+        raise SchemaProblem(path, f"{node['format']!r} is not a valid format.")
+    for name in types:
+        if name not in STRICT_TYPES:
+            raise SchemaProblem(path, f"type '{name}' is not supported in a strict schema.")
+    if not path and "anyOf" in node:
+        raise SchemaProblem(path, "'anyOf' is not permitted.")
+
+
+def _closed_properties(node: dict[str, Any], path: tuple[str | int, ...]) -> dict[str, Any]:
+    """A strict object's properties, once it is closed and requires every one."""
+    if node.get("additionalProperties") is not False:
+        raise SchemaProblem(path, "'additionalProperties' is required to be supplied and to be false.")
+    properties = node.get("properties", {})
+    required = node.get("required", [])
+    missing = [name for name in properties if name not in required]
+    if missing:
+        raise SchemaProblem(
+            path,
+            "'required' is required to be supplied and to be an array including every key in properties. "
+            f"Missing {missing[0]!r}.",
+        )
+    return properties
 
 
 def check_schema(schema: dict[str, Any], *, strict: bool) -> None:
@@ -345,12 +381,34 @@ def schema_instance(schema: Any, root: Any = None, depth: int = 0) -> Any:
     return _instance(schema, schema if root is None else root, depth, [MAX_INSTANCE_VALUES])
 
 
-def _instance(schema: Any, root: Any, depth: int, room: list[int]) -> Any:  # noqa: C901 - one branch per JSON Schema keyword
+_NOTHING = object()
+
+
+def _instance(schema: Any, root: Any, depth: int, room: list[int]) -> Any:
     """``schema_instance`` with ``room``, the values the whole answer may still hold, counted down in place."""
     room[0] -= 1
     if not isinstance(schema, dict) or depth > _MAX_SCHEMA_DEPTH:
         return None
     schema = _resolve_ref(schema, root)
+    chosen = _chosen(schema, root, depth, room)
+    if chosen is not _NOTHING:
+        return chosen
+    kind = schema.get("type")
+    if isinstance(kind, list):
+        kind = kind[0] if kind else None
+    if kind == "object" or (kind is None and isinstance(schema.get("properties"), dict)):
+        return _object_instance(schema, root, depth, room)
+    if kind == "array":
+        return _array_instance(schema, root, depth, room)
+    if kind == "string":
+        return _string_instance(schema)
+    if kind in ("integer", "number"):
+        return _number_instance(schema, whole=kind == "integer")
+    return False if kind == "boolean" else None
+
+
+def _chosen(schema: dict[str, Any], root: Any, depth: int, room: list[int]) -> Any:
+    """The value a ``const``, ``enum`` or combinator settles; ``_NOTHING`` when none does."""
     if "const" in schema:
         return schema["const"]
     enum = schema.get("enum")
@@ -360,35 +418,30 @@ def _instance(schema: Any, root: Any, depth: int, room: list[int]) -> Any:  # no
         options = schema.get(keyword)
         if isinstance(options, list) and options:
             return _instance(options[0], root, depth + 1, room)
-    kind = schema.get("type")
-    if isinstance(kind, list):
-        kind = kind[0] if kind else None
-    if kind == "object" or (kind is None and isinstance(schema.get("properties"), dict)):
-        properties = schema.get("properties")
-        properties = properties if isinstance(properties, dict) else {}
-        required = schema.get("required")
-        # Properties come in the schema's order, which strict structured output keeps; `required` only selects.
-        names = [name for name in properties if name in required] if isinstance(required, list) else list(properties)
-        made: dict[str, Any] = {}
-        for name in names:
-            if room[0] <= 0:
-                break
-            made[name] = _instance(properties[name], root, depth + 1, room)
-        return made
-    if kind == "array":
-        count = schema.get("minItems")
-        count = count if isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= 8 else 0
-        items: list[Any] = []
-        while len(items) < count and room[0] > 0:
-            items.append(_instance(schema.get("items"), root, depth + 1, room))
-        return items
-    if kind == "string":
-        return _string_instance(schema)
-    if kind in ("integer", "number"):
-        return _number_instance(schema, whole=kind == "integer")
-    if kind == "boolean":
-        return False
-    return None
+    return _NOTHING
+
+
+def _object_instance(schema: dict[str, Any], root: Any, depth: int, room: list[int]) -> dict[str, Any]:
+    properties = schema.get("properties")
+    properties = properties if isinstance(properties, dict) else {}
+    required = schema.get("required")
+    # Properties come in the schema's order, which strict structured output keeps; `required` only selects.
+    names = [name for name in properties if name in required] if isinstance(required, list) else list(properties)
+    made: dict[str, Any] = {}
+    for name in names:
+        if room[0] <= 0:
+            break
+        made[name] = _instance(properties[name], root, depth + 1, room)
+    return made
+
+
+def _array_instance(schema: dict[str, Any], root: Any, depth: int, room: list[int]) -> list[Any]:
+    count = schema.get("minItems")
+    count = count if isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= 8 else 0
+    items: list[Any] = []
+    while len(items) < count and room[0] > 0:
+        items.append(_instance(schema.get("items"), root, depth + 1, room))
+    return items
 
 
 def _string_instance(schema: dict[str, Any]) -> str:
