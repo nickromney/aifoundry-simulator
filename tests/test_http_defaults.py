@@ -140,3 +140,40 @@ def test_the_route_list_has_every_route_with_its_methods_and_path_parameters(cli
     item = schema["paths"]["/foundry/management/blocklists/{blocklist_name}/items/{item_id}"]
     assert list(item) == ["get", "put", "delete"]
     assert "/openapi.json" not in schema["paths"]
+
+
+def test_a_trailing_slash_on_a_project_is_redirected_within_the_project(make_client):
+    # The prefix is dropped before routing, and the redirect was written from what was left of the path.
+    client = TestClient(make_client().app, follow_redirects=False)
+    response = client.get("/api/projects/demo/openai/v1/models/?a=1")
+    assert response.status_code == 307
+    assert response.headers["location"] == "http://testserver/api/projects/demo/openai/v1/models?a=1"
+    assert client.get("/openai/v1/models/").headers["location"] == "http://testserver/openai/v1/models"
+
+
+def test_a_path_that_ends_in_a_line_break_is_not_the_route(client):
+    # "$" in a route's pattern matched before a final line break, which then reached the path parameters.
+    assert client.get("/openai/v1/models", headers=API_HEADERS).status_code == 200
+    assert client.get("/openai/v1/models%0A", headers=API_HEADERS).status_code == 404
+    assert client.get("/foundry/health%0A").status_code == 404
+    listed = client.get("/openai/v1/models/gpt-demo", headers=API_HEADERS)
+    broken = client.get("/openai/v1/models/gpt-demo%0A", headers=API_HEADERS)
+    assert (listed.status_code, broken.status_code) == (200, 404)
+    assert all(route.path_regex.pattern.endswith(r"\Z") for route in _api_routes(client.app))
+
+
+def test_a_version_written_in_other_digits_is_not_a_date():
+    # "\d" takes every script's digits, and the comparison that follows is of ASCII text.
+    from app.errors import api_version_unserved
+
+    assert api_version_unserved("2024-10-21", "2024-06-01") is False
+    assert api_version_unserved("2024-1٠-21", "2024-06-01") is True
+    assert api_version_unserved("２０２４-10-21", "2024-06-01") is True
+    assert api_version_unserved("2024-10-21\n", "2024-06-01") is True
+
+
+def test_chat_refuses_a_version_written_in_other_digits(client):
+    path = "/openai/deployments/gpt-demo/chat/completions"
+    body = {"messages": [{"role": "user", "content": "hi"}]}
+    assert client.post(path, params={"api-version": "2024-10-21"}, headers=API_HEADERS, json=body).status_code == 200
+    assert client.post(path, params={"api-version": "2024-1٠-21"}, headers=API_HEADERS, json=body).status_code == 404

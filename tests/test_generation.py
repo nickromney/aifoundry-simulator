@@ -12,7 +12,8 @@ from typing import Any
 
 import pytest
 
-from app.generation import Generation, generate
+from app.config import Deployment
+from app.generation import Generation, generate, latency_ms
 from app.main import create_app
 from app.state import AppState
 from tests.conftest import base_config
@@ -151,3 +152,15 @@ def test_a_counted_prompt_is_flattened_only_when_the_filter_or_the_cache_reads_i
     cached = create_app(path).state.foundry
     assert given(cached, "gpt-nofilter", prompt_tokens=3, cache_options="{}") == "user:   hello  "
     assert given(cached, "gpt-nofilter", prompt_tokens=3) is None
+
+
+@pytest.mark.parametrize("override", ["²", "9" * 5000, "600001", "-1", "", "1.5"])
+def test_a_latency_override_that_is_not_a_delay_is_ignored(monkeypatch, override):
+    # "²" is a digit to ``str.isdigit`` and not to ``int``: every request failed.
+    monkeypatch.setenv("FOUNDRY_LATENCY_MS", override)
+    assert latency_ms(Deployment(name="d", model="m", kind="chat", latency_ms=7)) == 7
+
+
+def test_a_latency_override_may_be_zero(monkeypatch):
+    monkeypatch.setenv("FOUNDRY_LATENCY_MS", "0")
+    assert latency_ms(Deployment(name="d", model="m", kind="chat", latency_ms=7)) == 0

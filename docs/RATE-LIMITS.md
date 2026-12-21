@@ -17,7 +17,7 @@ be exercised against a backend that throttles for a reason
 }
 ```
 
-Both limits are positive integers; omitted or `null` means unlimited. They
+Both limits are positive integers up to 1,000,000,000,000; omitted or `null` means unlimited. They
 are ordinary deployment fields, so they can be set in the config file or with
 `PUT /foundry/management/deployments/{name}`, and a write takes effect on the
 next request. The shipped example configs give `gpt-demo` 1,000,000 TPM and 6,000

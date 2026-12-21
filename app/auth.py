@@ -96,7 +96,7 @@ class JwksCache:
             if not response.is_success:
                 raise http_client.TransportError(f"status {response.status_code}")
             document = response.json()
-        except (http_client.TransportError, ValueError) as exc:
+        except (http_client.TransportError, ValueError, RecursionError) as exc:
             raise JwksUnavailableError(f"cannot fetch JWKS from {uri}: {exc}") from exc
         if not isinstance(document, dict) or not isinstance(document.get("keys"), list):
             raise JwksUnavailableError(f"JWKS from {uri} has no 'keys' list")
@@ -107,7 +107,11 @@ class JwksCache:
             if entry.get("use", "sig") != "sig" or entry.get("alg", "RS256") not in ALLOWED_ALGORITHMS:
                 continue
             try:
-                keys[str(entry["kid"])] = RSAAlgorithm.from_jwk(entry)
+                key = RSAAlgorithm.from_jwk(entry)
+                # A private JWK reads as a private key, which verifies nothing and must not have been published.
+                if not isinstance(key, rsa.RSAPublicKey):
+                    raise TypeError("not a public key")
+                keys[str(entry["kid"])] = key
             except (jwt.InvalidKeyError, ValueError, KeyError, TypeError):
                 logger.warning("skipping unusable JWKS entry kid=%s from %s", entry.get("kid"), uri)
         return keys
@@ -130,6 +134,10 @@ class JwksCache:
                 self._jwks[uri] = (time.monotonic(), await self._fetch(uri))
                 keys = self._jwks[uri][1]
             return keys.get(kid)
+
+    def forget_key_files(self) -> None:
+        """Read each ``public_key_file`` again when next needed: a reset returns to what the files hold now."""
+        self._pem.clear()
 
     def pem_key(self, path: str) -> Any:
         if path not in self._pem:

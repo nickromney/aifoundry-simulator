@@ -145,19 +145,24 @@ def cmd_embed(args: argparse.Namespace) -> int:
             headers=_api_headers(args),
             json={"input": args.text},
         )
-    if response.is_success:
+    if not response.is_success:
+        return _show(response)
+    try:
         payload = response.json()
         vector = payload["data"][0]["embedding"]
-        _print(
-            {
-                "model": payload["model"],
-                "dimensions": len(vector),
-                "usage": payload["usage"],
-                "vector_preview": [round(component, 4) for component in vector[:8]],
-            }
-        )
-        return 0
-    return _show(response)
+        preview = {
+            "model": payload["model"],
+            "dimensions": len(vector),
+            "usage": payload["usage"],
+            "vector_preview": [round(component, 4) for component in vector[:8]],
+        }
+    except (ValueError, LookupError, TypeError):
+        # A 200 from something else at this address: shown as it came.
+        _show(response)
+        print("the answer is not an embeddings response", file=sys.stderr)
+        return 1
+    _print(preview)
+    return 0
 
 
 def cmd_analyze(args: argparse.Namespace) -> int:
@@ -187,7 +192,11 @@ def cmd_shield(args: argparse.Namespace) -> int:
 
 def cmd_faults_set(args: argparse.Namespace) -> int:
     """Replace the fault rule set with the JSON document in a file ('-' reads stdin)."""
-    document = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+    try:
+        document = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"cannot read {args.file}: {exc}", file=sys.stderr)
+        return 1
     headers = {**_admin_headers(args), "content-type": "application/json"}
     with _client(args) as client:
         return _show(client.put("/foundry/management/faults", headers=headers, content=document))

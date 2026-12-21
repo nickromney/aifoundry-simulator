@@ -28,9 +28,11 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from typing import Any
+from typing import Any, TypeGuard
 
-_TOOL_TRIGGER_RE = re.compile(r"\[simulate:tool_call=([A-Za-z0-9_.-]+)(?::(\{.*\}))?\]", re.DOTALL)
+# A trigger as far as its tool's name. What follows is read by ``_trigger``: one pattern for the
+# whole of it ran on to the last "}]" of the message, and took as long as the message squared.
+_TOOL_TRIGGER_RE = re.compile(r"\[simulate:tool_call=([A-Za-z0-9_.-]+)")
 _MAX_SCHEMA_DEPTH = 8
 
 SERVICE_TIERS = ("auto", "default", "flex", "priority")
@@ -64,13 +66,15 @@ def served_tier(requested: str) -> str:
 
 
 def _resolve_ref(schema: dict[str, Any], root: dict[str, Any]) -> dict[str, Any]:
-    ref = schema.get("$ref")
-    if not isinstance(ref, str) or not ref.startswith("#/"):
-        return schema
-    node: Any = root
-    for part in ref[2:].split("/"):
-        node = node.get(part) if isinstance(node, dict) else None
-    return node if isinstance(node, dict) else {}
+    """The schema a local ``$ref`` comes to, through any others on the way; ``{}`` when it comes to none."""
+    seen: set[str] = set()
+    while _local(ref := schema.get("$ref")):
+        target = None if ref in seen else _pointer(ref, root)
+        if not isinstance(target, dict):
+            return {}
+        seen.add(ref)
+        schema = target
+    return schema
 
 
 # How deep the request-boundary check walks a schema before refusing it; a
@@ -128,7 +132,7 @@ class SchemaProblem(ValueError):
         super().__init__(complaint if path is None else f"In context={path!r}, {complaint}")
 
 
-def _local(ref: Any) -> bool:
+def _local(ref: Any) -> TypeGuard[str]:
     """True for a reference into the request's own schema: ``#`` or a ``#/`` pointer."""
     return isinstance(ref, str) and (ref == "#" or ref.startswith("#/"))
 
@@ -327,11 +331,25 @@ def strict_by_default(schema: dict[str, Any]) -> dict[str, Any] | None:
     return closed
 
 
-def schema_instance(schema: Any, root: Any = None, depth: int = 0) -> Any:  # noqa: C901 - one branch per JSON Schema keyword
-    """The smallest JSON value that fits ``schema``, for the keywords clients commonly send."""
+# The most values one answer is built from. Past it nothing more is written: arrays of eight, a few
+# deep, or references to one wide object made megabytes from a schema of a few hundred bytes.
+MAX_INSTANCE_VALUES = 10_000
+
+
+def schema_instance(schema: Any, root: Any = None, depth: int = 0) -> Any:
+    """The smallest JSON value that fits ``schema``, for the keywords clients commonly send.
+
+    It fits while the schema nests no deeper than ``_MAX_SCHEMA_DEPTH`` and
+    needs no more than ``MAX_INSTANCE_VALUES`` values; past either it is cut short.
+    """
+    return _instance(schema, schema if root is None else root, depth, [MAX_INSTANCE_VALUES])
+
+
+def _instance(schema: Any, root: Any, depth: int, room: list[int]) -> Any:  # noqa: C901 - one branch per JSON Schema keyword
+    """``schema_instance`` with ``room``, the values the whole answer may still hold, counted down in place."""
+    room[0] -= 1
     if not isinstance(schema, dict) or depth > _MAX_SCHEMA_DEPTH:
         return None
-    root = schema if root is None else root
     schema = _resolve_ref(schema, root)
     if "const" in schema:
         return schema["const"]
@@ -341,7 +359,7 @@ def schema_instance(schema: Any, root: Any = None, depth: int = 0) -> Any:  # no
     for keyword in ("anyOf", "oneOf", "allOf"):
         options = schema.get(keyword)
         if isinstance(options, list) and options:
-            return schema_instance(options[0], root, depth + 1)
+            return _instance(options[0], root, depth + 1, room)
     kind = schema.get("type")
     if isinstance(kind, list):
         kind = kind[0] if kind else None
@@ -351,11 +369,19 @@ def schema_instance(schema: Any, root: Any = None, depth: int = 0) -> Any:  # no
         required = schema.get("required")
         # Properties come in the schema's order, which strict structured output keeps; `required` only selects.
         names = [name for name in properties if name in required] if isinstance(required, list) else list(properties)
-        return {name: schema_instance(properties[name], root, depth + 1) for name in names}
+        made: dict[str, Any] = {}
+        for name in names:
+            if room[0] <= 0:
+                break
+            made[name] = _instance(properties[name], root, depth + 1, room)
+        return made
     if kind == "array":
         count = schema.get("minItems")
         count = count if isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= 8 else 0
-        return [schema_instance(schema.get("items"), root, depth + 1) for _ in range(count)]
+        items: list[Any] = []
+        while len(items) < count and room[0] > 0:
+            items.append(_instance(schema.get("items"), root, depth + 1, room))
+        return items
     if kind == "string":
         return _string_instance(schema)
     if kind in ("integer", "number"):
@@ -440,6 +466,42 @@ def structured_text(response_format: dict[str, Any] | None, *, model: str, promp
     return _dump(schema_instance(response_format.get("schema") or {}))
 
 
+def _json_number(digits: str) -> float:
+    value = float(digits)
+    if not math.isfinite(value):
+        raise ValueError  # not a number JSON can hold
+    return value
+
+
+# Reads a trigger's arguments, and refuses what ``arguments`` could not carry: NaN, Infinity, 1e999.
+_ARGUMENTS = json.JSONDecoder(parse_constant=_json_number, parse_float=_json_number)
+
+
+def _trigger(content: str) -> tuple[str, dict[str, Any] | None] | None:
+    """The first tool trigger in ``content``: the tool's name and the arguments it gives, if it gives any.
+
+    ``[simulate:tool_call=name]`` gives none, and ``[simulate:tool_call=name:{...}]``
+    gives the one JSON object after the colon. Braces that are not such an
+    object, or are not closed by ``]``, still make a trigger while a ``}]``
+    comes later in the message, and give no arguments.
+    """
+    last_close = content.rfind("}]")
+    for head in _TOOL_TRIGGER_RE.finditer(content):
+        end = head.end()
+        if content.startswith("]", end):
+            return head.group(1), None
+        if not content.startswith(":{", end) or end not in range(last_close):
+            # No "}]" is left to close any arguments, here or after here.
+            continue
+        try:
+            # The text starts with a brace, so what parses is an object.
+            arguments, stop = _ARGUMENTS.raw_decode(content, end + 1)
+        except (ValueError, RecursionError):
+            return head.group(1), None
+        return head.group(1), arguments if content.startswith("]", stop) else None
+    return None
+
+
 def decide_tool_call(
     tools: list[FunctionTool],
     mode: str,
@@ -455,7 +517,10 @@ def decide_tool_call(
     """
     if not tools or mode == "none":
         return None
-    by_name = {tool.name: tool for tool in tools}
+    # Two tools of one name are the first of them, however it is chosen.
+    by_name: dict[str, FunctionTool] = {}
+    for declared in tools:
+        by_name.setdefault(declared.name, declared)
     # A JSON object the trigger gave; None means "build them from the schema".
     arguments: dict[str, Any] | None = None
     if mode == "required":
@@ -467,16 +532,10 @@ def decide_tool_call(
         content = last.get("content")
         if not triggers or last.get("role") != "user" or not isinstance(content, str):
             return None
-        match = _TOOL_TRIGGER_RE.search(content)
-        if match is None or match.group(1) not in by_name:
+        found = _trigger(content)
+        if found is None or found[0] not in by_name:
             return None
-        tool = by_name[match.group(1)]
-        if match.group(2) is not None:
-            try:
-                # The pattern only takes text in braces, so what parses is an object.
-                arguments = json.loads(match.group(2))
-            except ValueError:
-                pass
+        tool, arguments = by_name[found[0]], found[1]
     if arguments is None:
         instance = schema_instance(tool.parameters)
         arguments = instance if isinstance(instance, dict) else {}

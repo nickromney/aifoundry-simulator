@@ -619,3 +619,51 @@ def test_reset_reinstalls_regex_patterns_from_the_config_file(client):
         json={"text": "INTERNAL-CODENAME-Falcon replaced-7", "blocklistNames": ["demo-blocklist"]},
     )
     assert [hit["blocklistItemText"] for hit in analysis.json()["blocklistsMatch"]] == ["internal-codename-\\w+"]
+
+
+def test_a_blocklist_deleted_while_a_removal_is_read_is_a_404(client, monkeypatch):
+    # The blocklist was looked up before the body was read and used after: a delete in between was a 500.
+    from app.routes import content_safety_api
+
+    path = "/contentsafety/text/blocklists/racing-list"
+    assert client.patch(f"{path}?{CS_VERSION}", headers=API_HEADERS, json={}).status_code == 201
+    read_body = content_safety_api._json_body
+
+    async def deleted_meanwhile(request):
+        body = await read_body(request)
+        request.app.state.foundry.blocklists.delete("racing-list")
+        return body
+
+    monkeypatch.setattr(content_safety_api, "_json_body", deleted_meanwhile)
+    gone = client.post(
+        f"{path}:removeBlocklistItems?{CS_VERSION}", headers=API_HEADERS, json={"blocklistItemIds": ["x"]}
+    )
+    monkeypatch.undo()
+    missing = client.post(
+        f"{path}:removeBlocklistItems?{CS_VERSION}", headers=API_HEADERS, json={"blocklistItemIds": ["x"]}
+    )
+    assert (gone.status_code, gone.json()) == (404, missing.json())
+
+
+def test_a_literal_item_matches_where_greek_writes_its_last_letter_another_way(client):
+    # Lowered, "ΑΣ" ends in a final sigma and the same letters inside "ΑΣΑ" do not.
+    path = "/contentsafety/text/blocklists/greek-list"
+    assert client.patch(f"{path}?{CS_VERSION}", headers=API_HEADERS, json={}).status_code == 201
+    items = {"blocklistItems": [{"text": "ΑΣ"}]}
+    assert (
+        client.post(f"{path}:addOrUpdateBlocklistItems?{CS_VERSION}", headers=API_HEADERS, json=items).status_code
+        == 200
+    )
+
+    def matched(text):
+        body = {"text": text, "blocklistNames": ["greek-list"]}
+        return bool(client.post(ANALYZE_PATH, headers=API_HEADERS, json=body).json()["blocklistsMatch"])
+
+    assert [matched(text) for text in ("ΑΣΑ", "ΑΣ", "ας", "ασα", "x ΑΣ.", "ΑΒ")] == [
+        True,
+        True,
+        True,
+        True,
+        True,
+        False,
+    ]

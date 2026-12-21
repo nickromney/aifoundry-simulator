@@ -61,6 +61,11 @@ def _spend_reasoning(effort: str | None, max_tokens: int | None) -> tuple[int, i
     return spent, max_tokens - spent
 
 
+def _within(tokens: int, limit: int | None) -> int:
+    """``tokens``, or the limit when it is less: a call's name is never cut, and may alone be more than the limit."""
+    return tokens if limit is None else min(tokens, limit)
+
+
 def estimate_tokens(text: str) -> int:
     return tokens_for_length(len(text.strip()))
 
@@ -263,7 +268,7 @@ def chat_completion_payload(
         tool_call, cut = tool_call.within(answer_tokens)
         message = {"role": "assistant", "content": None, "tool_calls": [tool_call.chat_message_call()]}
         finish_reason = "length" if cut else "tool_calls"
-        completion_tokens = estimate_tokens(tool_call.name + tool_call.arguments)
+        completion_tokens = _within(estimate_tokens(tool_call.name + tool_call.arguments), answer_tokens)
     else:
         if structured is not None:
             completion, finish_reason = _cut(structured, answer_tokens)
@@ -357,7 +362,7 @@ def responses_payload(
     elif tool_call is not None:
         tool_call, cut = tool_call.within(answer_tokens)
         completion, status = "", "incomplete" if cut else "completed"
-        output_tokens = estimate_tokens(tool_call.name + tool_call.arguments)
+        output_tokens = _within(estimate_tokens(tool_call.name + tool_call.arguments), answer_tokens)
         output.append(
             {
                 "type": "function_call",

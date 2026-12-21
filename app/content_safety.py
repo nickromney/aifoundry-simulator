@@ -231,6 +231,11 @@ def _matches_jailbreak_pattern(text: str) -> bool:
     return any(pattern.search(text) for pattern in _JAILBREAK_PATTERNS)
 
 
+def _lowered(text: str) -> str:
+    """``text`` in lower case, with one sigma: ``lower`` writes a word's last sigma as "ς" and any other as "σ"."""
+    return text.lower().replace("ς", "σ")
+
+
 def match_blocklists(text: str, blocklists: list[Blocklist], *, blocking: bool = True) -> list[BlocklistMatch]:
     """Every item that matches ``text``, in list then item order.
 
@@ -246,8 +251,8 @@ def match_blocklists(text: str, blocklists: list[Blocklist], *, blocking: bool =
                 hit = item.pattern.search(text) is not None
             else:
                 if lowered is None:
-                    lowered = text.lower()
-                hit = item.text.lower() in lowered
+                    lowered = _lowered(text)
+                hit = _lowered(item.text) in lowered
             if hit:
                 matches.append(
                     BlocklistMatch(

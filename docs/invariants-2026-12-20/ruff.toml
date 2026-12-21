@@ -1,0 +1,9 @@
+# Probe scripts kept as they were run: star imports from a shared helper that re-exports,
+# imports after the path is set, and one-off code that the app's rules would have tidied.
+extend = "../../pyproject.toml"
+
+[lint]
+extend-ignore = [
+    "B007", "B023", "B905", "C401", "C416", "E401", "E402", "E731",
+    "F401", "F403", "F405", "F541", "F841", "I001", "UP031",
+]

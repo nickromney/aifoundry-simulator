@@ -258,6 +258,17 @@ class FoundryConfig:
         return self.content_filters[deployment.content_filter]
 
 
+# The longest a deployment waits before it answers: ten minutes, as a fault rule's delay (app/faults.py).
+MAX_LATENCY_MS = 600_000
+# Far past any quota, and well inside what the limiter's arithmetic holds exactly as a float.
+MAX_RATE_LIMIT = 10**12
+
+
+def _whole(value: Any) -> bool:
+    """True for a JSON whole number. ``true`` is an ``int`` to Python and is not one."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ConfigError(message)
@@ -269,14 +280,14 @@ def _parse_semantic_cache(raw: Any, *, context: str, defaults: SemanticCacheSett
     _require(isinstance(enabled, bool), f"{context}: semantic_cache.enabled must be a boolean")
     threshold = raw.get("score_threshold", defaults.score_threshold)
     _require(
-        isinstance(threshold, int | float) and 0.0 <= float(threshold) <= 1.0,
+        isinstance(threshold, int | float) and not isinstance(threshold, bool) and 0 <= threshold <= 1,
         f"{context}: semantic_cache.score_threshold must be a number between 0.0 and 1.0",
     )
     ttl = raw.get("ttl_seconds", defaults.ttl_seconds)
-    _require(isinstance(ttl, int) and ttl > 0, f"{context}: semantic_cache.ttl_seconds must be a positive integer")
+    _require(_whole(ttl) and ttl > 0, f"{context}: semantic_cache.ttl_seconds must be a positive integer")
     max_entries = raw.get("max_entries", defaults.max_entries)
     _require(
-        isinstance(max_entries, int) and max_entries > 0,
+        _whole(max_entries) and max_entries > 0,
         f"{context}: semantic_cache.max_entries must be a positive integer",
     )
     embeddings_deployment = raw.get("embeddings_deployment", defaults.embeddings_deployment)
@@ -303,10 +314,13 @@ def parse_deployment(raw: Any, context: str, defaults: SemanticCacheSettings) ->
     kind = raw.get("kind", "chat")
     _require(kind in ("chat", "embeddings"), f"{context}: kind must be 'chat' or 'embeddings'")
     latency_ms = raw.get("latency_ms", 0)
-    _require(isinstance(latency_ms, int) and latency_ms >= 0, f"{context}: latency_ms must be a non-negative integer")
+    _require(
+        _whole(latency_ms) and 0 <= latency_ms <= MAX_LATENCY_MS,
+        f"{context}: latency_ms must be an integer from 0 to {MAX_LATENCY_MS}",
+    )
     dimensions = raw.get("dimensions", 256)
     _require(
-        isinstance(dimensions, int) and 8 <= dimensions <= 4096,
+        _whole(dimensions) and 8 <= dimensions <= 4096,
         f"{context}: dimensions must be an integer between 8 and 4096",
     )
     if "content_filter" in raw:
@@ -324,9 +338,10 @@ def parse_deployment(raw: Any, context: str, defaults: SemanticCacheSettings) ->
     for limit in ("tokens_per_minute", "requests_per_minute"):
         value = raw.get(limit)
         _require(
-            value is None or (isinstance(value, int) and not isinstance(value, bool) and value >= 1),
+            value is None or (_whole(value) and value >= 1),
             f"{context}: {limit} must be a positive integer or null",
         )
+        _require(value is None or value <= MAX_RATE_LIMIT, f"{context}: {limit} must be at most {MAX_RATE_LIMIT}")
         limits[limit] = value
     window = raw.get("request_window_seconds", 60)
     _require(

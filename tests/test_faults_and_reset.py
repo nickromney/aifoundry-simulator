@@ -371,3 +371,16 @@ def test_reset_refuses_an_invalid_file_and_keeps_the_running_state(make_client, 
 @pytest.mark.contract("MGMT-RESET")
 def test_reset_reads_no_body(client):
     assert client.post(RESET, headers=ADMIN_HEADERS, content=b"not json").status_code == 200
+
+
+def test_a_deployment_a_fault_rule_names_cannot_be_deleted(client):
+    # The PUT refuses a rule for a deployment that is not loaded, so a delete may not leave one behind.
+    rules = {"rules": [{"name": "slow", "deployment": "gpt-nofilter", "latency_ms": 1}]}
+    assert client.put("/foundry/management/faults", headers=ADMIN_HEADERS, json=rules).status_code == 200
+    refused = client.delete("/foundry/management/deployments/gpt-nofilter", headers=ADMIN_HEADERS)
+    assert refused.status_code == 409
+    assert refused.json()["error"]["message"] == "Deployment 'gpt-nofilter' is used by fault rule(s) ['slow']."
+    assert client.get("/foundry/management/deployments/gpt-nofilter", headers=ADMIN_HEADERS).status_code == 200
+
+    assert client.delete("/foundry/management/faults", headers=ADMIN_HEADERS).status_code == 200
+    assert client.delete("/foundry/management/deployments/gpt-nofilter", headers=ADMIN_HEADERS).status_code == 204

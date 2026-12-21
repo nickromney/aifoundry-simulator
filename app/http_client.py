@@ -2,8 +2,10 @@
 
 Used for the two requests the package makes itself: the JWKS fetch in
 ``app.auth`` and the ``foundrysim`` CLI. It speaks http and https only and
-never follows a redirect, so a configured URL is the only host contacted; a
-3xx, 4xx or 5xx comes back as a response for the caller to judge.
+never follows a redirect, so a configured URL is the only host contacted,
+through the proxy the environment names when it names one (``http_proxy``,
+``https_proxy``, ``no_proxy``); a 3xx, 4xx or 5xx comes back as a response
+for the caller to judge.
 """
 
 from __future__ import annotations
@@ -51,10 +53,11 @@ def _opener() -> urllib.request.OpenerDirector:
 def send(
     method: str, url: str, *, headers: dict[str, str] | None = None, content: bytes | None = None, timeout: float
 ) -> HttpResponse:
-    if urlsplit(url).scheme not in ("http", "https"):
-        raise TransportError("only http and https URLs are supported")
-    request = urllib.request.Request(url, data=content, headers=headers or {}, method=method)
     try:
+        if urlsplit(url).scheme not in ("http", "https"):
+            raise TransportError("only http and https URLs are supported")
+        # Inside the try: a URL or header that cannot be written is a ValueError from either line.
+        request = urllib.request.Request(url, data=content, headers=headers or {}, method=method)
         with _opener().open(request, timeout=timeout) as response:
             return HttpResponse(response.status, response.headers, response.read())
     except (OSError, http.client.HTTPException, ValueError) as exc:

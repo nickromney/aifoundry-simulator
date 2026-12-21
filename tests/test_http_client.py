@@ -115,3 +115,30 @@ def test_cli_client_sends_method_query_headers_and_json(server, capsys):
 def test_cli_reports_a_transport_failure_and_exits_1(capsys):
     assert cli.main(["--base-url", "file:///tmp", "status"]) == 1
     assert capsys.readouterr().err == "request failed: only http and https URLs are supported\n"
+
+
+@pytest.mark.parametrize("url", ["http://[::1", "http://[not-an-address]/x", "http://127.0.0.1:port/x"])
+def test_a_url_that_cannot_be_read_is_a_transport_error(url):
+    # ``urlsplit`` raised its own ValueError before the request was tried.
+    with pytest.raises(http_client.TransportError):
+        http_client.send("GET", url, timeout=5)
+
+
+@pytest.mark.contract("CLI-CLIENT")
+def test_cli_reports_a_rules_file_it_cannot_read_and_exits_1(tmp_path, capsys):
+    missing = tmp_path / "no-such-rules.json"
+    assert cli.main(["faults-set", str(missing)]) == 1
+    assert capsys.readouterr().err.startswith(f"cannot read {missing}: ")
+    binary = tmp_path / "rules.bin"
+    binary.write_bytes(b"\xff\xfe\x00")
+    assert cli.main(["faults-set", str(binary)]) == 1
+    assert capsys.readouterr().err.startswith(f"cannot read {binary}: ")
+
+
+@pytest.mark.contract("CLI-CLIENT")
+def test_cli_embed_shows_an_answer_that_is_not_an_embedding_and_exits_1(server, capsys):
+    # A 200 from something that is not the simulator: shown as it came, not a traceback.
+    assert cli.main(["--base-url", server, "embed", "some text"]) == 1
+    shown = capsys.readouterr()
+    assert json.loads(shown.out)["method"] == "POST"
+    assert shown.err == "the answer is not an embeddings response\n"

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from app.config import ConfigError, load_config
-from tests.conftest import base_config
+from tests.conftest import API_HEADERS, base_config
 
 
 def write_config(tmp_path, document) -> str:
@@ -254,3 +254,52 @@ def test_root_embeddings_deployment_without_any_deployment_is_rejected(tmp_path)
     document["semantic_cache"] = {"enabled": False, "embeddings_deployment": "text-embedding-demo"}
     with pytest.raises(ConfigError, match="text-embedding-demo"):
         load_config(write_config(tmp_path, document))
+
+
+@pytest.mark.contract("CONFIG-VALIDATION")
+@pytest.mark.parametrize(
+    ("field", "value", "problem"),
+    [
+        ("latency_ms", True, "latency_ms must be an integer from 0 to 600000"),
+        ("latency_ms", 600_001, "latency_ms must be an integer from 0 to 600000"),
+        ("latency_ms", 10**400, "latency_ms must be an integer from 0 to 600000"),
+        ("dimensions", True, "dimensions must be an integer between 8 and 4096"),
+        ("tokens_per_minute", 10**12 + 1, "tokens_per_minute must be at most 1000000000000"),
+        ("requests_per_minute", 10**400, "requests_per_minute must be at most 1000000000000"),
+    ],
+)
+def test_a_deployment_number_is_a_whole_number_the_simulator_can_count_with(tmp_path, field, value, problem):
+    # A value past a float's range was taken, and then every request to the deployment failed.
+    document = base_config()
+    document["deployments"][0][field] = value
+    with pytest.raises(ConfigError, match=problem):
+        load_config(write_config(tmp_path, document))
+
+
+@pytest.mark.contract("CONFIG-VALIDATION")
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("score_threshold", True),
+        ("score_threshold", 10**400),
+        ("ttl_seconds", True),
+        ("max_entries", True),
+    ],
+)
+def test_a_cache_number_is_not_a_boolean_or_past_its_range(tmp_path, field, value):
+    document = base_config()
+    document["semantic_cache"][field] = value
+    with pytest.raises(ConfigError, match=f"semantic_cache.{field} must be"):
+        load_config(write_config(tmp_path, document))
+
+
+def test_the_largest_numbers_a_deployment_takes_are_served(make_client):
+    document = base_config()
+    document["deployments"][1].update(
+        {"tokens_per_minute": 10**12, "requests_per_minute": 10**12, "latency_ms": 0, "content_filter": None}
+    )
+    client = make_client(document)
+    path = "/openai/deployments/gpt-nofilter/chat/completions?api-version=2024-10-21"
+    reply = client.post(path, headers=API_HEADERS, json={"messages": [{"role": "user", "content": "hi"}]})
+    assert reply.status_code == 200
+    assert reply.headers["x-ratelimit-limit-requests"] == str(10**12)

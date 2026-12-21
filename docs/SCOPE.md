@@ -196,7 +196,9 @@ observation, with no new HTTP surface or hosted-agent capability.
   and, through a project only, `/openai/v1/conversations` (create, read, update, delete, and item
   list, add, read, delete) holds items that a request with `conversation`
   reads and appends to. The earlier turns are in the prompt, so `input_tokens`
-  grows, but the echo still answers only the last message. In memory only
+  grows, but the echo still answers only the last message. An item sent with
+  an ID the conversation already holds is stored under a new one, so `after`
+  and a delete each name one item (not checked against live). In memory only
 - Reasoning effort (`reasoning.effort` on Responses, `reasoning_effort` on
   chat). No model thinks: each effort spends a fixed number of reasoning
   tokens before the answer, counted in usage and towards the output limit, and

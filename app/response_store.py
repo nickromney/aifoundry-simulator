@@ -231,6 +231,24 @@ class _Conversation:
     entries: Entries
     # The messages of ``entries`` as a context, replaced (never changed) on every append or delete.
     context: Context
+    # The ID of every item in ``entries``: no two share one, so a cursor or a delete names one item.
+    ids: set[str]
+
+
+def _distinct(entries: Entries, taken: set[str]) -> Entries:
+    """``entries``, each with an ID not in ``taken`` and not met earlier here; their IDs join ``taken``.
+
+    A caller names its own function calls and sends reasoning items back, so
+    an ID can arrive twice. The second gets a new one: a list read by
+    ``after`` could not get past two items of one ID.
+    """
+    distinct: Entries = []
+    for item, message in entries:
+        if item["id"] in taken:
+            item = {**item, "id": f"item_{uuid.uuid4().hex[:24]}"}
+        taken.add(item["id"])
+        distinct.append((item, message))
+    return distinct
 
 
 def _said(entries: Entries) -> list[dict[str, Any]]:
@@ -260,9 +278,11 @@ class ConversationStore:
             "created_at": int(time.time()),
             "metadata": dict(metadata),
         }
+        ids: set[str] = set()
+        entries = _distinct(entries, ids)
         with self._lock:
             self._conversations[resource["id"]] = _Conversation(
-                resource=resource, entries=list(entries), context=EMPTY.extend(_said(entries))
+                resource=resource, entries=entries, context=EMPTY.extend(_said(entries)), ids=ids
             )
         return _copy(resource)
 
@@ -290,7 +310,7 @@ class ConversationStore:
             return None if found is None else page_of(found.entries, _listed, limit=limit, order=order, after=after)
 
     def item(self, conversation_id: str, item_id: str) -> dict[str, Any] | None:
-        """A copy of the oldest item with this ID, or None when it or the conversation is missing."""
+        """A copy of the item with this ID, or None when it or the conversation is missing."""
         with self._lock:
             found = self._conversations.get(conversation_id)
             entries = () if found is None else found.entries
@@ -302,14 +322,16 @@ class ConversationStore:
             found = self._conversations.get(conversation_id)
             return None if found is None else found.context
 
-    def append(self, conversation_id: str, entries: Entries) -> bool:
+    def append(self, conversation_id: str, entries: Entries) -> Entries | None:
+        """The entries as the conversation now holds them, or None when there is no such conversation."""
         with self._lock:
             found = self._conversations.get(conversation_id)
             if found is None:
-                return False
+                return None
+            entries = _distinct(entries, found.ids)
             found.entries.extend(entries)
             found.context = found.context.extend(_said(entries))
-            return True
+            return entries
 
     def delete_item(self, conversation_id: str, item_id: str) -> dict[str, Any] | None:
         """The conversation after the delete, or None when it or the item is missing."""
@@ -321,6 +343,7 @@ class ConversationStore:
             if len(kept) == len(found.entries):
                 return None
             found.entries = kept
+            found.ids.discard(item_id)
             # A fork: the responses that read the old context keep it.
             found.context = EMPTY.extend(_said(kept))
             return _copy(found.resource)

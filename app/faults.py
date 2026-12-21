@@ -227,6 +227,11 @@ class FaultRules:
             self._fired = {}
             return removed
 
+    def naming(self, deployment: str) -> list[str]:
+        """The names of the rules that select ``deployment``, in rule order."""
+        with self._lock:
+            return [rule.name for rule in self._rules if rule.deployment == deployment]
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return {
