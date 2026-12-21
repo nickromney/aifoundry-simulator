@@ -363,6 +363,13 @@ def test_blocklist_item_guards(client):
         f"{M}/blocklists/demo-blocklist/items/a", json={"text": "(", "is_regex": True}, headers=ADMIN_HEADERS
     )
     assert bad_regex.status_code == 422
+    # A repeat count or a nesting the compiler cannot hold is not an re.error, and is refused as one.
+    for text in ("a{99999999999}", "(" * 3000 + ")" * 3000):
+        beyond = client.put(
+            f"{M}/blocklists/demo-blocklist/items/a", json={"text": text, "is_regex": True}, headers=ADMIN_HEADERS
+        )
+        assert beyond.status_code == 422
+        assert "invalid regular expression: " in beyond.json()["error"]["message"]
     assert client.put(f"{M}/blocklists/demo-blocklist/items/a", json={}, headers=ADMIN_HEADERS).status_code == 422
     bad_description = client.put(f"{M}/blocklists/demo-blocklist", json={"description": 3}, headers=ADMIN_HEADERS)
     assert bad_description.status_code == 422

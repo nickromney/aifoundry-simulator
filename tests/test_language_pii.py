@@ -139,6 +139,31 @@ def test_person_trigger_marks_every_occurrence(client):
     json.loads(document["redactedText"])
 
 
+@pytest.mark.contract("LANG-PII-ANALYZE")
+@pytest.mark.parametrize("escape", ["\\n", "\\t", "\\\\", "\\u00e9", '\\"'])
+def test_an_entity_never_takes_part_of_a_json_escape(client, escape):
+    text = '{"content":"hello' + escape + 'jane@contoso.com"}'
+    document = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body(text)).json()["results"]["documents"][0]
+    assert [entity["text"] for entity in document["entities"]] == ["jane@contoso.com"]
+    assert document["redactedText"] == '{"content":"hello' + escape + '****************"}'
+    assert json.loads(document["redactedText"]) == {"content": json.loads(text)["content"][:-16] + "*" * 16}
+
+
+@pytest.mark.contract("LANG-PII-TRIGGERS")
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ('{"c":"a\\nb nb [simulate:pii=Person:nb]"}', 2),  # not the "nb" of the line break
+        ('{"c":"\\u00e9 e9 [simulate:pii=Person:e9]"}', 2),  # nor the digits of an escaped character
+        ('{"c":"a\\\\nb [simulate:pii=Person:nb]"}', 2),  # but an escaped backslash ends before it
+    ],
+)
+def test_a_trigger_value_is_not_found_inside_a_json_escape(client, text, found):
+    document = client.post(PII_PATH, headers=LANGUAGE_HEADERS, json=pii_body(text)).json()["results"]["documents"][0]
+    assert len(document["entities"]) == found
+    assert json.loads(document["redactedText"]).keys() == {"c"}
+
+
 @pytest.mark.contract("LANG-PII-TRIGGERS")
 def test_triggers_follow_simulation_trigger_switch(make_client):
     document = base_config()
@@ -738,12 +763,13 @@ def test_the_route_answers_mixed_documents_as_it_did(client, monkeypatch, index_
 
 
 def _detect_scanning_every_pattern(text, categories=None, *, simulation_triggers=True):
-    """detect as it was when every pattern scanned every text: verbatim."""
-    from app.pii import _DETECTORS, _PRIORITY, CONFIDENCE, PiiEntity, _trigger_candidates
+    """detect as it was when every pattern scanned every text: verbatim, but for the JSON escapes blanked since."""
+    from app.pii import _DETECTORS, _PRIORITY, CONFIDENCE, PiiEntity, _trigger_candidates, _without_escapes
 
-    candidates = _trigger_candidates(text) if simulation_triggers else []
+    scanned = _without_escapes(text)
+    candidates = _trigger_candidates(text, scanned) if simulation_triggers else []
     for detector in _DETECTORS:
-        for match in detector.pattern.finditer(text):
+        for match in detector.pattern.finditer(scanned):
             value = match.group(0)
             if detector.validate is not None and not detector.validate(value):
                 continue

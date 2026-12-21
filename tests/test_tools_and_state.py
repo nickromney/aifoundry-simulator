@@ -466,6 +466,30 @@ def test_strict_schemas_keep_to_the_documented_size_limits(client):
 
 
 @pytest.mark.contract("AOAI-CHAT-STRUCTURED")
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda inner: {"type": "object", "properties": {"a": inner}},
+        lambda inner: {"type": "array", "items": inner},
+        lambda inner: {"anyOf": [inner]},
+    ],
+    ids=["properties", "items", "anyOf"],
+)
+def test_a_project_refuses_a_strict_format_nested_too_deeply_to_close(client, wrap):
+    schema = {"type": "string"}
+    for _ in range(1500):
+        schema = wrap(schema)
+    schema = {"type": "object", "properties": {"top": schema}}
+    text = {"format": {"type": "json_schema", "name": "s", "strict": True, "schema": schema}}
+    body = {"model": "gpt-demo", "input": "x", "text": text}
+    for base in (V1, PROJECT_V1):
+        refused = client.post(f"{base}/responses", headers=API_HEADERS, json=body)
+        assert refused.status_code == 400, base
+        assert refused.json()["error"]["code"] == "invalid_json_schema"
+    assert "the schema is nested more than 64 levels deep." in refused.json()["error"]["message"]
+
+
+@pytest.mark.contract("AOAI-CHAT-STRUCTURED")
 def test_strict_must_be_a_boolean(client):
     schema = closed({"a": {"type": "string"}})
     for refused in (

@@ -71,6 +71,8 @@ def test_put_items_upserts_by_id_and_allocates_missing_ids(store):
     [
         ([ItemDraft(text="a", item_id="x"), ItemDraft(text="b", item_id="x")], reasons.DUPLICATE_ITEM_ID),
         ([ItemDraft(text="(", is_regex=True)], reasons.INVALID_REGEX),
+        # A repeat count too large for the compiler, which is an OverflowError and not an re.error.
+        ([ItemDraft(text="a{99999999999}", is_regex=True)], reasons.INVALID_REGEX),
     ],
 )
 def test_put_items_refusals_that_apply_with_or_without_limits(store, drafts, reason):

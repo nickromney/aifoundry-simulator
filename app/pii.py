@@ -21,7 +21,8 @@ character; ``text_elements`` says which rules are kept (docs/PII.md).
 Redaction follows the documented policy kinds: ``characterMask`` keeps the
 text the same length and only replaces entity characters (so a JSON body
 stays valid JSON), ``entityMask`` substitutes ``[CATEGORY-N]`` and
-``noMask`` returns the text as it was.
+``noMask`` returns the text as it was. For the same reason no entity is
+found in a JSON escape such as ``\\n`` (``_without_escapes``).
 """
 
 from __future__ import annotations
@@ -175,6 +176,8 @@ _DETECTORS: tuple[_Detector, ...] = (
 # ``[simulate:pii=Person:Jane Doe]``. The value cannot contain ``"`` or
 # ``\`` so a characterMask redaction never breaks a surrounding JSON string.
 _TRIGGER_RE = re.compile(r"\[simulate:pii=([A-Za-z]+):([^\]\"\\]+)\]")
+# A JSON escape, read left to right so that ``\\`` is one and an ``n`` after it is text.
+_ESCAPE_RE = re.compile(r'\\(?:u[0-9A-Fa-f]{4}|["\\/bfnrt])')
 
 
 @dataclass(frozen=True)
@@ -292,14 +295,25 @@ def entity_payloads(
     return payloads
 
 
-def _trigger_candidates(text: str) -> list[PiiEntity]:
+def _without_escapes(text: str) -> str:
+    """``text`` with each JSON escape blanked, at the same length, so that no entity is found in one.
+
+    The ``n`` of ``\\n`` is not the first letter of the word after it, and
+    masking it would leave a string that is no longer JSON.
+    """
+    if "\\" not in text:
+        return text
+    return _ESCAPE_RE.sub(lambda escape: "\0" * len(escape.group()), text)
+
+
+def _trigger_candidates(text: str, scanned: str) -> list[PiiEntity]:
     candidates: list[PiiEntity] = []
     for trigger in _TRIGGER_RE.finditer(text):
         category = canonical_category(trigger.group(1))
         value = trigger.group(2).strip()
         if category is None or not value:
             continue
-        for occurrence in re.finditer(re.escape(value), text):
+        for occurrence in re.finditer(re.escape(value), scanned):
             candidates.append(PiiEntity(value, category, occurrence.start(), len(value), CONFIDENCE["Person"]))
     return candidates
 
@@ -312,7 +326,8 @@ def detect(text: str, categories: set[str] | None = None, *, simulation_triggers
     overlap, the earliest wins, then the longest, then the category order in
     ``CATEGORIES``.
     """
-    candidates: list[PiiEntity] = _trigger_candidates(text) if simulation_triggers else []
+    scanned = _without_escapes(text)
+    candidates: list[PiiEntity] = _trigger_candidates(text, scanned) if simulation_triggers else []
     passed: dict[Callable[[str], bool], bool] = {}
     for detector in _DETECTORS:
         if categories is not None and detector.category not in categories:
@@ -323,7 +338,7 @@ def detect(text: str, categories: set[str] | None = None, *, simulation_triggers
             passed[needs] = needs(text)
         if not passed[needs]:
             continue
-        for match in detector.pattern.finditer(text):
+        for match in detector.pattern.finditer(scanned):
             value = match.group(0)
             if detector.validate is not None and not detector.validate(value):
                 continue

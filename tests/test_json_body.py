@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from app import json_body
 from tests.conftest import ADMIN_HEADERS, API_HEADERS, CHAT_PATH
 
 
@@ -38,3 +39,32 @@ def test_a_whole_emoji_written_as_escapes_is_read(client):
     content = b'{"messages": [{"role": "user", "content": "\\ud83d\\ude00"}]}'
     answered = client.post(CHAT_PATH, headers=API_HEADERS, content=content)
     assert answered.status_code == 200 and "\U0001f600" in answered.json()["choices"][0]["message"]["content"]
+
+
+_SAYS = '{"messages": [{"role": "user", "content": "%s"}]}'
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        (_SAYS % "\\ud83d").encode(),
+        (_SAYS % "\ud83d").encode("utf-8", "surrogatepass"),  # ED A0 BD, which a lenient encoder writes
+        (_SAYS % "\\ud83d").encode("utf-16"),
+        (_SAYS % "\ud83d").encode("utf-16", "surrogatepass"),
+        (_SAYS % "\\ud83d").encode("utf-32"),
+    ],
+    ids=["escape", "bytes", "utf16-escape", "utf16-unit", "utf32-escape"],
+)
+def test_half_an_emoji_is_refused_however_the_body_carries_it(client, content):
+    with pytest.raises(ValueError):
+        json_body.parse(content)
+    for path in (CHAT_PATH, "/openai/v1/responses"):
+        assert client.post(path, headers=API_HEADERS, content=content).status_code == 400, path
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "utf-32"])
+def test_text_that_only_resembles_half_a_pair_is_read(client, encoding):
+    # Korean begins with the byte a surrogate's UTF-8 form does, and UTF-16 writes an emoji as a whole pair.
+    content = (_SAYS % "\ud55c\U0001f600").encode(encoding)
+    answered = client.post(CHAT_PATH, headers=API_HEADERS, content=content)
+    assert answered.status_code == 200 and "\ud55c\U0001f600" in answered.json()["choices"][0]["message"]["content"]

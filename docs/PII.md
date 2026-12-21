@@ -124,6 +124,13 @@ Detection is deterministic and labelled `adapted` in the contract matrix:
 
 Where matches overlap, the earliest wins, then the longest.
 
+No entity is found in a JSON escape (`\n`, `\t`, `\"`, `\\`, `\/`, `\b`, `\f`, `\r`
+or `\uXXXX`): in `hello\njane@contoso.com` the address is `jane@contoso.com`,
+and a trigger's value is not found in the `nb` of `a\nb`. Masking part of an
+escape would leave a document that is no longer JSON. The text is not parsed,
+so the same holds in plain text: `C:\temp\bob@contoso.com` gives
+`ob@contoso.com`.
+
 ### Simulation trigger
 
 A name cannot be found by regex, so force it:
