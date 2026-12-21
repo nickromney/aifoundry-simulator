@@ -358,6 +358,7 @@ services:
 ### Auth
 
 Data-plane requests authenticate with a key from `auth.api_keys`
+(printable ASCII, as a header carries it)
 (`api-key`, `Authorization: Bearer <key>`, or `Ocp-Apim-Subscription-Key`
 on Language). For keyless managed identity auth, enable `auth.entra`: a
 bearer JWT from a trusted issuer is validated (RS256, issuer, audience,

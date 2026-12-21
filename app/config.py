@@ -9,6 +9,7 @@ container start instead of a later request.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
@@ -50,6 +51,10 @@ DEFAULT_LEXICONS: dict[str, dict[int, tuple[str, ...]]] = {
         6: ("massacre",),
     },
 }
+
+# The standard library's own regex parser, which has no public name (``sre_parse`` is deprecated).
+# Read to judge a blocklist pattern's shape; ``re.compile`` has already parsed the same text with it.
+_regex_parser: Any = importlib.import_module("re._parser")
 
 
 # Built-in Azure roles whose data actions cover each surface. Inference roles
@@ -142,10 +147,68 @@ def blocklist_pattern(text: str) -> re.Pattern[str]:
     while matching (``app.content_safety.match_blocklists``).
     """
     try:
-        return re.compile(text, re.IGNORECASE)
+        pattern = re.compile(text, re.IGNORECASE)
+        if _repeats_a_repeat(_regex_parser.parse(text, re.IGNORECASE)):
+            raise re.error("it repeats a repeat, as '(a+)+' does, and such a search can take time without limit")
+        return pattern
     except (OverflowError, RecursionError) as exc:
         # A repeat count or a nesting too large for the compiler is not an re.error to Python.
         raise re.error(str(exc)) from exc
+
+
+# ``re`` searches with no time limit, and one shape of pattern needs one: a repeat of a repeat with
+# nothing fixed between the rounds, where the same text can be shared out between them in a number
+# of ways that doubles with each character. That shape is refused when the item is written. It is
+# not every slow pattern ("(a|a)+$" is another), only the one that is written by accident.
+_REPEATS = (_regex_parser.MAX_REPEAT, _regex_parser.MIN_REPEAT)
+# An outer repeat of fewer rounds than this is bounded work: "(a+){2}" shares its text out n ways.
+_MANY_ROUNDS = 16
+
+
+def _may_be_empty(op: Any, argument: Any) -> bool:
+    if op in _REPEATS or op is _regex_parser.POSSESSIVE_REPEAT:
+        return argument[0] == 0
+    if op is _regex_parser.SUBPATTERN:
+        return all(_may_be_empty(*item) for item in argument[3])
+    return op is _regex_parser.AT
+
+
+def _open_repeat(op: Any, argument: Any) -> bool:
+    if op is _regex_parser.SUBPATTERN:
+        return _is_an_open_repeat(argument[3])
+    return op in _REPEATS and argument[1] >= _MANY_ROUNDS
+
+
+def _is_an_open_repeat(items: Any) -> bool:
+    """Whether ``items`` is one repeat of many rounds and nothing else that must match."""
+    needed = [item for item in items if not _may_be_empty(*item)]
+    if not needed:
+        return any(_open_repeat(*item) for item in items)
+    return len(needed) == 1 and _open_repeat(*needed[0])
+
+
+def _repeats_a_repeat(items: Any) -> bool:
+    for op, argument in items:
+        if op in _REPEATS:
+            if argument[1] >= _MANY_ROUNDS and _is_an_open_repeat(argument[2]):
+                return True
+            inner: Any = [argument[2]]
+        elif op is _regex_parser.SUBPATTERN:
+            inner = [argument[3]]
+        elif op is _regex_parser.BRANCH:
+            inner = argument[1]
+        elif op in (_regex_parser.ASSERT, _regex_parser.ASSERT_NOT):
+            inner = [argument[1]]
+        elif op is _regex_parser.GROUPREF_EXISTS:
+            inner = [argument[1], argument[2] or []]
+        elif op in (_regex_parser.POSSESSIVE_REPEAT, _regex_parser.ATOMIC_GROUP):
+            # Neither gives back what it took, so nothing is shared out again. What is inside still may be.
+            inner = [argument[2] if op is _regex_parser.POSSESSIVE_REPEAT else argument]
+        else:
+            continue
+        if any(_repeats_a_repeat(part) for part in inner):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -483,6 +546,9 @@ def _parse_lexicons(raw: Any) -> dict[str, dict[int, tuple[str, ...]]]:
     return lexicons
 
 
+_PRESENTABLE_KEY = re.compile(r"[!-~](?:[ -~]*[!-~])?")
+
+
 def _string_list(raw: Any, label: str, *, allow_empty: bool = True) -> tuple[str, ...]:
     _require(
         isinstance(raw, list) and all(isinstance(item, str) and item for item in raw),
@@ -569,6 +635,12 @@ def _parse_auth(raw: Any) -> AuthSettings:
     _require(isinstance(raw, dict), "auth must be an object")
     api_keys = _string_list(raw.get("api_keys", []), "auth.api_keys")
     admin_keys = _string_list(raw.get("admin_keys", []), "auth.admin_keys")
+    for label, keys in (("auth.api_keys", api_keys), ("auth.admin_keys", admin_keys)):
+        # A key arrives in a header, which carries nothing else: any other key would load and never match.
+        _require(
+            all(_PRESENTABLE_KEY.fullmatch(key) for key in keys),
+            f"{label} must hold keys of printable ASCII that do not start or end with a space",
+        )
     allow_anonymous = raw.get("allow_anonymous", False)
     _require(isinstance(allow_anonymous, bool), "auth.allow_anonymous must be a boolean")
     disable_local_auth = raw.get("disable_local_auth", False)

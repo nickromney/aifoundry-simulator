@@ -142,3 +142,36 @@ def test_cli_embed_shows_an_answer_that_is_not_an_embedding_and_exits_1(server, 
     shown = capsys.readouterr()
     assert json.loads(shown.out)["method"] == "POST"
     assert shown.err == "the answer is not an embeddings response\n"
+
+
+def test_the_timeout_bounds_the_whole_request_and_not_each_read():
+    # It was the wait for each piece: a server sending a byte at a time, each inside it, was read to the end.
+    import socket
+    import time
+
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def drip() -> None:
+        connection, _ = listener.accept()
+        with connection:
+            connection.recv(65536)
+            connection.sendall(b"HTTP/1.1 200 OK\r\ncontent-length: 40\r\n\r\n")
+            try:
+                for _ in range(40):
+                    connection.sendall(b"x")
+                    time.sleep(0.1)
+            except OSError:
+                pass
+
+    threading.Thread(target=drip, daemon=True).start()
+    started = time.perf_counter()
+    with pytest.raises(http_client.TransportError, match="timed out"):
+        http_client.send("GET", f"http://127.0.0.1:{listener.getsockname()[1]}/", timeout=0.5)
+    assert time.perf_counter() - started < 1.5
+    listener.close()
+
+
+def test_a_worker_that_fails_is_the_transport_error_it_was(server):
+    assert http_client.send("GET", f"{server}/x", timeout=5).status_code == 200
+    with pytest.raises(http_client.TransportError, match="only http and https"):
+        http_client.send("GET", "file:///etc/hosts", timeout=5)

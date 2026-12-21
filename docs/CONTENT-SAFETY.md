@@ -243,7 +243,11 @@ keeps `tool_calls` beside `finish_reason: "content_filter"`. Azure's schema also
 Config-defined blocklists support exact terms and regex items, are matched
 by both the standalone `text:analyze` surface (`blocklistNames`,
 `haltOnBlocklistHit`) and integrated policies, and are manageable at
-runtime through the Azure CRUD surface:
+runtime through the Azure CRUD surface. A regex item that repeats a repeat
+with nothing fixed between the rounds, as `(a+)+` does, is refused as an
+invalid regex: Python searches with no time limit, and that shape can take
+time without limit. `(\d+\.)+` and `(foo|bar)+` are taken. This is the
+simulator's rule, not one recorded from Azure:
 
 ```bash
 curl -s -X PATCH "http://localhost:8020/contentsafety/text/blocklists/my-list?api-version=2024-09-01" \

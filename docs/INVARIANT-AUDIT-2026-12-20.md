@@ -34,23 +34,23 @@ kept as they were run.
 | 3 | Every schema walk is depth-bounded | project Responses, strict schema nested 1,500 deep | 500, where the account answers 400 | Fixed, PR 50 |
 | 4 | A bad regex item is refused | blocklist item `a{99999999999}` | 500 on both blocklist routes | Fixed, PR 50 |
 | 5 | The output filter only blocks a message (`app/responses.py`) | output-only regex matching the empty string, with a forced tool call | 500 on Responses | Fixed, PR 50 |
-| 6 | A structured answer is bounded by the depth cap (`app/tools.py`) | strict schema, arrays with `minItems: 8` nested 6 deep, 367 bytes | 2.8 MB reply; each level multiplies by 8 | Fixed, not yet committed: an answer stops at 10,000 values |
-| 7 | Tool-call `arguments` is JSON | `[simulate:tool_call=f:{"a":NaN}]` | `arguments` is `{"a":NaN}` | Fixed, not yet committed |
-| 8 | The tool trigger takes its own JSON | two triggers in one message, or a later `}]` | the greedy match widens and the arguments are silently rebuilt from the schema | Fixed, not yet committed |
-| 9 | The tool trigger regex is linear | `[simulate:tool_call=a:{` repeated 16,000 times | 1.5 s; four times per doubling | Fixed, not yet committed |
-| 10 | Blocklist regexes are searched in bounded time | item `(a+)+$`, then text `aaaa…!` | time doubles per character | Open |
-| 11 | The 5,120 text-element limit bounds the work per document (`app/pii.py`) | one base character with 80,000 combining marks, 200 triggers | 21 s, 15 MB reply | Open |
-| 12 | `completion_tokens` is at most `max_tokens` | `max_tokens: 1`, a forced call to a long-named tool | `completion_tokens: 9` | Fixed, not yet committed |
-| 13 | Following `last_id` ends | a conversation with four items sharing one ID, `limit=2` | `has_more` forever | Fixed, not yet committed: a repeated ID is given a new one |
-| 14 | Deleting one item ID removes one item | the same conversation | all four go | Fixed, not yet committed: as row 13 |
-| 15 | An identical prompt is a cache hit | `score_threshold: 0.0`, the same prompt twice | 1 of 5 missed; the score header also reads `-0.000000` | Fixed, not yet committed |
+| 6 | A structured answer is bounded by the depth cap (`app/tools.py`) | strict schema, arrays with `minItems: 8` nested 6 deep, 367 bytes | 2.8 MB reply; each level multiplies by 8 | Fixed: an answer stops at 10,000 values |
+| 7 | Tool-call `arguments` is JSON | `[simulate:tool_call=f:{"a":NaN}]` | `arguments` is `{"a":NaN}` | Fixed |
+| 8 | The tool trigger takes its own JSON | two triggers in one message, or a later `}]` | the greedy match widens and the arguments are silently rebuilt from the schema | Fixed |
+| 9 | The tool trigger regex is linear | `[simulate:tool_call=a:{` repeated 16,000 times | 1.5 s; four times per doubling | Fixed |
+| 10 | Blocklist regexes are searched in bounded time | item `(a+)+$`, then text `aaaa…!` | time doubles per character | Part fixed: a repeat of a repeat is refused when the item is written. Other slow patterns, such as `(a|a)+$`, are still taken |
+| 11 | The 5,120 text-element limit bounds the work per document (`app/pii.py`) | one base character with 80,000 combining marks, 200 triggers | 21 s, 15 MB reply | Fixed: a trigger is read once and only on text-element boundaries |
+| 12 | `completion_tokens` is at most `max_tokens` | `max_tokens: 1`, a forced call to a long-named tool | `completion_tokens: 9` | Fixed |
+| 13 | Following `last_id` ends | a conversation with four items sharing one ID, `limit=2` | `has_more` forever | Fixed: a repeated ID is given a new one |
+| 14 | Deleting one item ID removes one item | the same conversation | all four go | Fixed: as row 13 |
+| 15 | An identical prompt is a cache hit | `score_threshold: 0.0`, the same prompt twice | 1 of 5 missed; the score header also reads `-0.000000` | Fixed |
 | 16 | A strict schema that is accepted gets an answer that fits it | a `$ref` to a `$ref`, an escaped pointer, a pointer into a list, a `required` name with no property, nine nested objects | `null` or a missing property | Part fixed: `$ref` chains, escapes and list indexes. Open: a `required` name with no property (a test pins the answer) and nine nested objects (the depth cap is 8) |
-| 17 | A wire entity has a length of at least 1 | `"e\u0301 x [simulate:pii=Person:\u0301]"` with text elements | length 0 | Open |
-| 18 | Masking is a fixed point | `a@b.coa@b.coa@b.co.a@b.co` | a second pass finds `.a@b.co` | Open |
-| 19 | A blocklist cannot vanish between the check and the write | `removeBlocklistItems` with the blocklist deleted while the body is read | 500; `addOrUpdate` answers 404 | Fixed, not yet committed |
-| 20 | A literal blocklist item matches text that contains it | item `ΑΣ`, text `ΑΣΑ` | no match: `lower()` writes a final sigma for one and not the other | Fixed, not yet committed |
-| 21 | Tools are identified by name | two tools named `f` | `required` calls the first, a named choice the last | Fixed, not yet committed |
-| 22 | Every request that reaches a runner leaves a record (`app/request_log.py`) | any 500 above | `recorded` is unchanged | Fixed, not yet committed |
+| 17 | A wire entity has a length of at least 1 | `"e\u0301 x [simulate:pii=Person:\u0301]"` with text elements | length 0 | Fixed: as row 11 |
+| 18 | Masking is a fixed point | `a@b.coa@b.coa@b.co.a@b.co` | a second pass finds `.a@b.co` | Not a defect: the mask changes what stands before `.a@b.co`, and nothing promises that a second pass finds nothing |
+| 19 | A blocklist cannot vanish between the check and the write | `removeBlocklistItems` with the blocklist deleted while the body is read | 500; `addOrUpdate` answers 404 | Fixed |
+| 20 | A literal blocklist item matches text that contains it | item `ΑΣ`, text `ΑΣΑ` | no match: `lower()` writes a final sigma for one and not the other | Fixed |
+| 21 | Tools are identified by name | two tools named `f` | `required` calls the first, a named choice the last | Fixed |
+| 22 | Every request that reaches a runner leaves a record (`app/request_log.py`) | any 500 above | `recorded` is unchanged | Fixed |
 
 Rows 1 to 5 were fixed first because each was a 500 or a broken body from an
 ordinary request. Rows 6 and 9 to 11 are denial of service by a key holder.
@@ -59,12 +59,12 @@ ordinary request. Rows 6 and 9 to 11 are denial of service by a key holder.
 
 | # | Invariant | Counterexample | Result | Status |
 | --- | --- | --- | --- | --- |
-| 23 | Any limit the config accepts can be admitted against | `requests_per_minute` or `latency_ms` of 10^400 | PUT 201, then every request to the deployment is 500 | Fixed, not yet committed: limits up to 10^12, `latency_ms` up to 600,000 |
-| 24 | A config refusal is a `ConfigError` | `semantic_cache.score_threshold` of 10^400 | `OverflowError`: 500 on the PUT, a traceback at start | Fixed, not yet committed |
-| 25 | An integer field is not a boolean | `latency_ms: true`, `ttl_seconds: true`, `max_entries: true` | accepted and read back as `true`; the rate-limit fields refuse it | Fixed, not yet committed |
+| 23 | Any limit the config accepts can be admitted against | `requests_per_minute` or `latency_ms` of 10^400 | PUT 201, then every request to the deployment is 500 | Fixed: limits up to 10^12, `latency_ms` up to 600,000 |
+| 24 | A config refusal is a `ConfigError` | `semantic_cache.score_threshold` of 10^400 | `OverflowError`: 500 on the PUT, a traceback at start | Fixed |
+| 25 | An integer field is not a boolean | `latency_ms: true`, `ttl_seconds: true`, `max_entries: true` | accepted and read back as `true`; the rate-limit fields refuse it | Fixed |
 | 26 | Owed requests never exceed the limit by more than one | 10 requests at 60 a minute, then PUT 6 a minute | 10 owed against 6 | Intended: `docs/RATE-LIMITS.md` says a lowered limit applies to what is already owed |
-| 27 | Every fault rule names a loaded deployment | delete a deployment a rule names | 204; PUT of the same rule set is then 422 | Fixed, not yet committed: the delete is a 409 |
-| 28 | An override that passes `isdigit()` is a number | `FOUNDRY_LATENCY_MS=²` | every request is 500; `app/query.py` guards against this | Fixed, not yet committed |
+| 27 | Every fault rule names a loaded deployment | delete a deployment a rule names | 204; PUT of the same rule set is then 422 | Fixed: the delete is a 409 |
+| 28 | An override that passes `isdigit()` is a number | `FOUNDRY_LATENCY_MS=²` | every request is 500; `app/query.py` guards against this | Fixed |
 | 29 | Waiting `Retry-After` is enough | 6 a minute: six at t=0, one at t=1, refused at t=1 with 9 | refused again at exactly t=10 | Left: only an exact fake clock sees it, and either fix changes a recorded header or the burst size |
 | 30 | `embed_text` maps only empty input to the fixed vector | `?`, `!!`, `你好` | all equal the empty text's vector | Left: a reference test pins the vectors, and the cache's `user: ` prefix hides it |
 
@@ -80,16 +80,16 @@ credential got only 401, 404 or the redirect in row 31.
 
 | # | Invariant | Counterexample | Result | Status |
 | --- | --- | --- | --- | --- |
-| 31 | A project request stays on the project | `GET /api/projects/p/openai/v1/models/` | 307 to `/openai/v1/models`, before authentication | Fixed, not yet committed |
-| 32 | A route matches only its path | `GET /openai/v1/models%0A` | 200; the newline reaches path parameters | Fixed, not yet committed |
-| 33 | A version that is not a date is unserved (`app/errors.py`) | `api-version=2024-1٠-21` | 200 | Fixed, not yet committed |
-| 34 | Reset returns to what the config file describes | overwrite a `public_key_file`, then reset | the old key is still trusted until a restart | Fixed, not yet committed |
-| 35 | A bad JWKS document is a 401 | a private JWK under the token's `kid`, or `[` repeated 300,000 times | 500 | Fixed, not yet committed |
+| 31 | A project request stays on the project | `GET /api/projects/p/openai/v1/models/` | 307 to `/openai/v1/models`, before authentication | Fixed |
+| 32 | A route matches only its path | `GET /openai/v1/models%0A` | 200; the newline reaches path parameters | Fixed |
+| 33 | A version that is not a date is unserved (`app/errors.py`) | `api-version=2024-1٠-21` | 200 | Fixed |
+| 34 | Reset returns to what the config file describes | overwrite a `public_key_file`, then reset | the old key is still trusted until a restart | Fixed |
+| 35 | A bad JWKS document is a 401 | a private JWK under the token's `kid`, or `[` repeated 300,000 times | 500 | Fixed |
 | 36 | A configured URL is the only host contacted (`app/http_client.py`) | `http_proxy` set | the request goes to the proxy | Intended: the docstring now says a proxy the environment names is used |
-| 37 | `http_client.send` raises only `TransportError` | `http://[::1` | `ValueError` | Fixed, not yet committed |
-| 38 | The timeout bounds a request | a server sending 6 bytes at 0.7 s intervals, timeout 1.0 | returned after 4.2 s | Open |
-| 39 | The CLI exits 1 with a message | `faults-set` on a missing file; `embed` on a 200 that is not JSON | traceback | Fixed, not yet committed |
-| 40 | Every configured key can be presented | `api_keys: ["ключ-€"]` | 401: headers are latin-1 | Open |
+| 37 | `http_client.send` raises only `TransportError` | `http://[::1` | `ValueError` | Fixed |
+| 38 | The timeout bounds a request | a server sending 6 bytes at 0.7 s intervals, timeout 1.0 | returned after 4.2 s | Fixed: the timeout is for the whole request |
+| 39 | The CLI exits 1 with a message | `faults-set` on a missing file; `embed` on a 200 that is not JSON | traceback | Fixed |
+| 40 | Every configured key can be presented | `api_keys: ["ключ-€"]` | 401: headers are latin-1 | Fixed: such a key is refused when the config is loaded |
 
 ## Broken only when a class is called directly
 

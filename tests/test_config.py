@@ -303,3 +303,72 @@ def test_the_largest_numbers_a_deployment_takes_are_served(make_client):
     reply = client.post(path, headers=API_HEADERS, json={"messages": [{"role": "user", "content": "hi"}]})
     assert reply.status_code == 200
     assert reply.headers["x-ratelimit-limit-requests"] == str(10**12)
+
+
+@pytest.mark.contract("CONFIG-VALIDATION")
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(a+)+$",
+        "(a*)*b",
+        "(?:a+)*!",
+        "((a+))+$",
+        r"(\w+\s?)+$",
+        r"(\.?\d+)+$",
+        "(a+?)+$",
+        "(a+){20,}$",
+        "x(?:y|(z+)+)w",
+        "(?=(a+)+b)a",
+        "(^a+$)+b",
+    ],
+)
+def test_a_regex_item_that_repeats_a_repeat_is_refused(tmp_path, pattern):
+    # ``re`` has no time limit, and "(a+)+$" doubles its work with every "a" before a "!".
+    document = base_config()
+    document["blocklists"][0]["items"][0] = {"text": pattern, "is_regex": True}
+    with pytest.raises(ConfigError, match="repeats a repeat"):
+        load_config(write_config(tmp_path, document))
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "a+b+c*",
+        r"(\d+\.)+\d+",
+        r"(\d{1,3}\.){3}\d{1,3}",
+        "(foo|bar)+",
+        "(a+|b)+c",
+        "(a+)?b",
+        "(a+){2}b",
+        "(a{2})+b",
+        "(a+)++b",
+        "(?>a+)+b",
+        r"internal-codename-\w+",
+        r"(ab+c)+",
+    ],
+)
+def test_a_regex_item_whose_repeats_cannot_trade_places_is_taken(pattern):
+    from app.config import blocklist_pattern
+
+    assert blocklist_pattern(pattern).pattern == pattern
+
+
+@pytest.mark.contract("CONFIG-VALIDATION")
+@pytest.mark.parametrize("field", ["api_keys", "admin_keys"])
+@pytest.mark.parametrize("key", ["ключ-€", "key\n", " key", "key ", "k\tey", "caf\u00e9", "\x7f"])
+def test_a_key_no_header_can_carry_is_refused(tmp_path, field, key):
+    # A header is ASCII without control characters, trimmed at both ends: such a key was loaded and never matched.
+    document = base_config()
+    document["auth"][field] = [key]
+    with pytest.raises(ConfigError, match=f"auth.{field} must hold keys of printable ASCII"):
+        load_config(write_config(tmp_path, document))
+
+
+def test_a_key_of_any_printable_ascii_is_taken_and_presented(make_client):
+    key = "a key ~!@#$%^&*()_+{}|:\"<>?`-=[]\\;',./ 9"
+    document = base_config()
+    document["auth"]["api_keys"] = [key]
+    client = make_client(document)
+    path = "/openai/deployments/gpt-demo/chat/completions?api-version=2024-10-21"
+    body = {"messages": [{"role": "user", "content": "hi"}]}
+    assert client.post(path, headers={"api-key": key}, json=body).status_code == 200
