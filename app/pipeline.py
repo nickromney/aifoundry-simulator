@@ -147,130 +147,158 @@ def _valid_tool_calls(calls: Any) -> bool:
     return True
 
 
+def _refuse_messages(messages: Any, model: _ChatModel) -> None:
+    if isinstance(messages, list) and messages:
+        return
+    problem = "'messages' is required and must be a non-empty array."
+    if messages is None:
+        raise refusals.invalid(problem, "messages")
+    if isinstance(messages, list):
+        raise refusals.no_messages(problem, model.publisher)
+    raise refusals.messages_not_a_list(messages, problem, model.publisher)
+
+
+def _check_role(index: int, message: Any, *, model_inference: bool, model: _ChatModel) -> str:
+    field = f"messages.{index}"
+    if not isinstance(message, dict):
+        raise refusals.invalid(f"{field} must be an object.", field)
+    role = message.get("role")
+    if role == "function" and model.openai:
+        # Live lists it among the roles it takes.
+        raise refusals.unsupported(f"{field}.role", role)
+    if not isinstance(role, str) or role not in _MESSAGE_ROLES:
+        problem = f"{field}.role must be one of {sorted(_MESSAGE_ROLES)}."
+        raise refusals.unknown_role(index, role, problem, model.publisher)
+    if model_inference and role == "tool":
+        raise refusals.unsupported("messages.role", role)
+    if model_inference and "tool_calls" in message:
+        raise refusals.unsupported("messages.tool_calls", message["tool_calls"])
+    if role == "tool" and (not isinstance(message.get("tool_call_id"), str) or not message["tool_call_id"]):
+        raise refusals.invalid(f"{field}.tool_call_id is required for a tool message.", f"{field}.tool_call_id")
+    return role
+
+
+def _only_called_a_tool(message: dict[str, Any], role: str, field: str) -> bool:
+    """Whether an assistant turn carries tool calls and no text; refuses tool calls anywhere else."""
+    if "tool_calls" not in message:
+        return False
+    if role != "assistant" or not _valid_tool_calls(message["tool_calls"]):
+        raise refusals.invalid(
+            f"{field}.tool_calls must be a non-empty array of function calls on an assistant message.",
+            f"{field}.tool_calls",
+        )
+    return message.get("content") is None
+
+
 def _validate_messages(messages: Any, *, model_inference: bool, model: _ChatModel) -> list[dict[str, Any]]:
-    if not isinstance(messages, list) or not messages:
-        problem = "'messages' is required and must be a non-empty array."
-        if messages is None:
-            raise refusals.invalid(problem, "messages")
-        if isinstance(messages, list):
-            raise refusals.no_messages(problem, model.publisher)
-        raise refusals.messages_not_a_list(messages, problem, model.publisher)
-    validated: list[dict[str, Any]] = []
+    _refuse_messages(messages, model)
     for index, message in enumerate(messages):
         field = f"messages.{index}"
-        if not isinstance(message, dict):
-            raise refusals.invalid(f"{field} must be an object.", field)
-        role = message.get("role")
-        if role == "function" and model.openai:
-            # Live lists it among the roles it takes.
-            raise refusals.unsupported(f"{field}.role", role)
-        if not isinstance(role, str) or role not in _MESSAGE_ROLES:
-            problem = f"{field}.role must be one of {sorted(_MESSAGE_ROLES)}."
-            raise refusals.unknown_role(index, role, problem, model.publisher)
-        if model_inference and role == "tool":
-            raise refusals.unsupported("messages.role", role)
-        if model_inference and "tool_calls" in message:
-            raise refusals.unsupported("messages.tool_calls", message["tool_calls"])
-        if role == "tool" and (not isinstance(message.get("tool_call_id"), str) or not message["tool_call_id"]):
-            raise refusals.invalid(f"{field}.tool_call_id is required for a tool message.", f"{field}.tool_call_id")
-        if "tool_calls" in message:
-            if role != "assistant" or not _valid_tool_calls(message["tool_calls"]):
-                raise refusals.invalid(
-                    f"{field}.tool_calls must be a non-empty array of function calls on an assistant message.",
-                    f"{field}.tool_calls",
-                )
-            if message.get("content") is None:
-                # An assistant turn that only called a tool has no text.
-                validated.append(message)
-                continue
+        role = _check_role(index, message, model_inference=model_inference, model=model)
+        if _only_called_a_tool(message, role, field):
+            continue
         try:
             _message_text(message, field=field)
         except Refusal:
             if model_inference:
                 raise refusals.unsupported(field, message.get("content")) from None
             raise
-        validated.append(message)
-    return validated
+    return list(messages)
+
+
+_CHAT_FIELDS = frozenset(
+    {
+        "messages",
+        "max_completion_tokens",
+        "max_tokens",
+        "model",
+        "n",
+        "parallel_tool_calls",
+        "presence_penalty",
+        "frequency_penalty",
+        "reasoning_effort",
+        "response_format",
+        "seed",
+        "service_tier",
+        "stop",
+        "stream",
+        "stream_options",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_p",
+        "user",
+    }
+)
+
+
+def _supported_fields(body: dict[str, Any], *, model_inference: bool, model: _ChatModel) -> dict[str, Any]:
+    """The body without the fields Phi's server ignored; refuses any other field the route does not take."""
+    supported = _MODEL_INFERENCE_CHAT_FIELDS if model_inference else _CHAT_FIELDS
+    for field in body:
+        if field in supported:
+            continue
+        if model_inference and model.publisher is Publisher.PHI and field not in _PHI_MAY_READ:
+            continue
+        raise _field_refused(field, body[field], model)
+    return {field: value for field, value in body.items() if field in supported}
+
+
+def _check_sampling(body: dict[str, Any], *, model_inference: bool, model: _ChatModel) -> None:
+    if body.get("max_tokens") is not None and body.get("max_completion_tokens") is not None:
+        raise refusals.invalid("Only one of 'max_tokens' or 'max_completion_tokens' may be provided.", "max_tokens")
+    validator = wire.non_negative_integer if model_inference else wire.positive_integer
+    for field in ("max_tokens", "max_completion_tokens"):
+        validator(body.get(field), field)
+    n = body.get("n", 1)
+    if isinstance(n, bool) or not isinstance(n, int) or n != 1:
+        raise refusals.unsupported("n", n)
+    # Azure OpenAI and Phi took a temperature up to 2, and Mistral up to 1.
+    hottest = 1.0 if model.publisher is Publisher.MISTRAL else 2.0
+    for field, low, high in (
+        ("temperature", 0.0, hottest),
+        ("top_p", 0.0, 1.0),
+        ("presence_penalty", -2.0, 2.0),
+        ("frequency_penalty", -2.0, 2.0),
+    ):
+        wire.validate_range(body.get(field), field, low, high, publisher=model.publisher)
+    if "seed" in body and (isinstance(body["seed"], bool) or not isinstance(body["seed"], int)):
+        raise refusals.invalid("'seed' must be an integer.", "seed")
+    if "user" in body and not isinstance(body["user"], str):
+        raise refusals.invalid("'user' must be a string.", "user")
+
+
+def _valid_stop(stop: Any) -> bool:
+    if isinstance(stop, str):
+        return bool(stop)
+    return isinstance(stop, list) and 1 <= len(stop) <= 4 and all(isinstance(item, str) and item for item in stop)
+
+
+def _check_stream_options(stream_options: Any, stream: bool) -> None:
+    if stream_options is None:
+        return
+    if not isinstance(stream_options, dict) or set(stream_options) - {"include_usage"}:
+        raise refusals.invalid("'stream_options' only supports 'include_usage'.", "stream_options")
+    if not isinstance(stream_options.get("include_usage"), bool):
+        raise refusals.invalid("'stream_options.include_usage' must be a boolean.", "stream_options")
+    if not stream:
+        raise refusals.invalid("'stream_options' requires 'stream': true.", "stream_options")
 
 
 def _validate_chat_body(
     body: dict[str, Any], *, model_inference: bool, model: _ChatModel = _ChatModel()
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The body and its messages, checked. A field Phi does not know is taken off: its server ignored it."""
-    supported = (
-        _MODEL_INFERENCE_CHAT_FIELDS
-        if model_inference
-        else {
-            "messages",
-            "max_completion_tokens",
-            "max_tokens",
-            "model",
-            "n",
-            "parallel_tool_calls",
-            "presence_penalty",
-            "frequency_penalty",
-            "reasoning_effort",
-            "response_format",
-            "seed",
-            "service_tier",
-            "stop",
-            "stream",
-            "stream_options",
-            "temperature",
-            "tool_choice",
-            "tools",
-            "top_p",
-            "user",
-        }
-    )
-    for field in body:
-        if field not in supported:
-            if model_inference and model.publisher is Publisher.PHI and field not in _PHI_MAY_READ:
-                continue
-            raise _field_refused(field, body[field], model)
-    body = {field: value for field, value in body.items() if field in supported}
+    body = _supported_fields(body, model_inference=model_inference, model=model)
     messages = _validate_messages(body.get("messages"), model_inference=model_inference, model=model)
-    max_tokens = body.get("max_tokens")
-    max_completion_tokens = body.get("max_completion_tokens")
-    if max_tokens is not None and max_completion_tokens is not None:
-        raise refusals.invalid("Only one of 'max_tokens' or 'max_completion_tokens' may be provided.", "max_tokens")
-    for field in ("max_tokens", "max_completion_tokens"):
-        validator = wire.non_negative_integer if model_inference else wire.positive_integer
-        validator(body.get(field), field)
-    n = body.get("n", 1)
-    if isinstance(n, bool) or not isinstance(n, int) or n != 1:
-        raise refusals.unsupported("n", n)
-    for field in ("temperature", "top_p"):
-        # Azure OpenAI and Phi took a temperature up to 2, and Mistral up to 1.
-        high = 2.0 if field == "temperature" and model.publisher is not Publisher.MISTRAL else 1.0
-        wire.validate_range(body.get(field), field, 0.0, high, publisher=model.publisher)
-    for field in ("presence_penalty", "frequency_penalty"):
-        wire.validate_range(body.get(field), field, -2.0, 2.0, publisher=model.publisher)
-    if "seed" in body and (isinstance(body["seed"], bool) or not isinstance(body["seed"], int)):
-        raise refusals.invalid("'seed' must be an integer.", "seed")
-    if "user" in body and not isinstance(body["user"], str):
-        raise refusals.invalid("'user' must be a string.", "user")
+    _check_sampling(body, model_inference=model_inference, model=model)
     stop = body.get("stop")
-    if stop is not None and not (
-        (isinstance(stop, str) and bool(stop))
-        or (
-            isinstance(stop, list)
-            and 1 <= len(stop) <= 4
-            and all(isinstance(item, str) and bool(item) for item in stop)
-        )
-    ):
+    if stop is not None and not _valid_stop(stop):
         raise refusals.invalid("'stop' must be a string or an array of up to four strings.", "stop")
     stream = _stream_flag(body, model)
     if "stream" in body:
         body["stream"] = stream
-    stream_options = body.get("stream_options")
-    if stream_options is not None:
-        if not isinstance(stream_options, dict) or set(stream_options) - {"include_usage"}:
-            raise refusals.invalid("'stream_options' only supports 'include_usage'.", "stream_options")
-        if not isinstance(stream_options.get("include_usage"), bool):
-            raise refusals.invalid("'stream_options.include_usage' must be a boolean.", "stream_options")
-        if not stream:
-            raise refusals.invalid("'stream_options' requires 'stream': true.", "stream_options")
+    _check_stream_options(body.get("stream_options"), stream)
     return body, messages
 
 
@@ -437,24 +465,44 @@ def _embeddings_input_limits(inputs: list[str], *, is_list: bool) -> tuple[str, 
     return None if empty is None else (f"Invalid 'input[{empty}]': input cannot be an empty string.", None)
 
 
-def _validate_embeddings_body(body: dict[str, Any], deployment: Deployment) -> tuple[list[str], int, str]:
-    """The inputs, dimensions and encoding of an embeddings request. Live took any field it does not know."""
-    raw_input = body.get("input")
+def _embeddings_inputs(raw_input: Any) -> list[str]:
     if raw_input == []:
         # Live answered this, and an empty string in a list, alike on all three routes, Model Inference included.
         raise refusals.azure_words("Invalid 'input': input cannot be an empty array.", metered=True)
     if isinstance(raw_input, str):
-        inputs = [raw_input]
-    elif isinstance(raw_input, list) and raw_input and all(isinstance(item, str) for item in raw_input):
-        inputs = raw_input
-    elif isinstance(raw_input, list) and raw_input:
+        return [raw_input]
+    if isinstance(raw_input, list) and all(isinstance(item, str) for item in raw_input):
+        return raw_input
+    if isinstance(raw_input, list):
         raise refusals.invalid(
             "Token array inputs are not supported by the simulator; send a string or an array of strings.", "input"
         )
-    elif raw_input is None:
+    if raw_input is None:
         raise refusals.invalid("'input' is required (string or array of strings).", "input")
-    else:
-        raise refusals.azure_words("Invalid 'input': expected a string or token array.", metered=True)
+    raise refusals.azure_words("Invalid 'input': expected a string or token array.", metered=True)
+
+
+def _embeddings_dimensions(body: dict[str, Any], deployment: Deployment) -> int:
+    if "dimensions" not in body:
+        return deployment.dimensions
+    requested = body["dimensions"]
+    if isinstance(requested, bool) or not isinstance(requested, int):
+        raise refusals.azure_words(f"{requested!r} is not of type 'integer' - 'dimensions'", metered=True)
+    if requested < 1:
+        words = f"Invalid value for 'dimensions' = {requested}. Must be greater than 0."
+        raise refusals.azure_words(words, metered=True)
+    if requested > deployment.dimensions:
+        # Not recorded.
+        raise refusals.invalid(
+            f"'dimensions' must be between 1 and {deployment.dimensions} for this deployment.", "dimensions"
+        )
+    return requested
+
+
+def _validate_embeddings_body(body: dict[str, Any], deployment: Deployment) -> tuple[list[str], int, str]:
+    """The inputs, dimensions and encoding of an embeddings request. Live took any field it does not know."""
+    raw_input = body.get("input")
+    inputs = _embeddings_inputs(raw_input)
     refused = _embeddings_input_limits(inputs, is_list=isinstance(raw_input, list))
     if refused is not None:
         # Live sent the rate headers with the refusal of an empty string. Too many inputs was not recorded.
@@ -468,20 +516,7 @@ def _validate_embeddings_body(body: dict[str, Any], deployment: Deployment) -> t
             f"Invalid value for 'encoding_format' = {encoding_format}. Supported values: ['float', 'base64'].",
             metered=True,
         )
-    dimensions = deployment.dimensions
-    if "dimensions" in body:
-        requested = body["dimensions"]
-        if isinstance(requested, bool) or not isinstance(requested, int):
-            raise refusals.azure_words(f"{requested!r} is not of type 'integer' - 'dimensions'", metered=True)
-        if requested < 1:
-            words = f"Invalid value for 'dimensions' = {requested}. Must be greater than 0."
-            raise refusals.azure_words(words, metered=True)
-        if requested > deployment.dimensions:
-            # Not recorded.
-            raise refusals.invalid(
-                f"'dimensions' must be between 1 and {deployment.dimensions} for this deployment.", "dimensions"
-            )
-        dimensions = requested
+    dimensions = _embeddings_dimensions(body, deployment)
     if "user" in body and not isinstance(body["user"], str):
         raise refusals.invalid("'user' must be a string.", "user")
     return inputs, dimensions, encoding_format
