@@ -93,6 +93,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import difflib
+import functools
 import hashlib
 import json
 import os
@@ -740,37 +741,42 @@ def _load(name: str) -> dict[str, Any]:
     return json.loads((FIXTURES / name).read_text())
 
 
-async def replay_fixtures(c: Corpus) -> None:
-    schema, surfaces, routes, last, refusals = (
-        _load(f"live_{n}.json") for n in ("schema", "surfaces", "routes", "last", "refusals")
-    )
-    responses, v1 = _load("live_responses.json"), _load("live_v1.json")
+def _fixture_headers(name: str, seen: dict[str, Any]) -> dict[str, str]:
+    token = next((t for prefix, t in TOKENS_FIXED.items() if name.startswith(prefix)), None)
+    headers = {"authorization": f"Bearer {token}"} if token else {"api-key": REPLAY_KEY}
+    if "sent_header" in seen:
+        sent, _, value = seen["sent_header"].partition(": ")
+        headers[sent] = value
+    return headers
 
-    async def send(name: str, seen: dict[str, Any], path: str | None = None, request: Any = None) -> Reply:
-        place = seen.get("endpoint") or ("project" if name.startswith("2-project-") else "account")
-        base = {"root": "", "project": PROJECT, "account": V1}[place]
-        token = next((t for prefix, t in TOKENS_FIXED.items() if name.startswith(prefix)), None)
-        headers = {"authorization": f"Bearer {token}"} if token else {"api-key": REPLAY_KEY}
-        if "sent_header" in seen:
-            sent, _, value = seen["sent_header"].partition(": ")
-            headers[sent] = value
-        method = seen.get("method", "POST")
-        payload = seen.get("request") if request is None else request
-        kwargs: dict[str, Any] = {}
-        if method != "GET":
-            if seen.get("raw"):
-                headers["content-type"] = "application/json"
-                kwargs["raw"] = payload.encode("utf-8") if isinstance(payload, str) else json.dumps(payload).encode()
-            else:
-                kwargs["json_body"] = payload
-                if payload is None:
-                    kwargs["raw"] = b"null"
-        target = f"{base}{path or seen['path']}"
-        return await c.r.exchange("R", f"fixture/{name}", method, _safe_path(target), headers=headers, **kwargs)
 
-    # Paging ids, as scripts/live_replay.paging_ids makes them.
+def _fixture_body(seen: dict[str, Any], payload: Any, headers: dict[str, str]) -> dict[str, Any]:
+    """The exchange's body arguments for a recorded request that has one."""
+    if seen.get("raw"):
+        headers["content-type"] = "application/json"
+        return {"raw": payload.encode("utf-8") if isinstance(payload, str) else json.dumps(payload).encode()}
+    if payload is None:
+        return {"json_body": payload, "raw": b"null"}
+    return {"json_body": payload}
+
+
+async def _send_fixture(
+    c: Corpus, name: str, seen: dict[str, Any], path: str | None = None, request: Any = None
+) -> Reply:
+    place = seen.get("endpoint") or ("project" if name.startswith("2-project-") else "account")
+    base = {"root": "", "project": PROJECT, "account": V1}[place]
+    headers = _fixture_headers(name, seen)
+    method = seen.get("method", "POST")
+    payload = seen.get("request") if request is None else request
+    kwargs = {} if method == "GET" else _fixture_body(seen, payload, headers)
+    target = f"{base}{path or seen['path']}"
+    return await c.r.exchange("R", f"fixture/{name}", method, _safe_path(target), headers=headers, **kwargs)
+
+
+async def _replay_ids(c: Corpus, surfaces: dict[str, Any], refusals: dict[str, Any]) -> dict[str, str]:
+    """Recorded ids mapped to this run's: paging ids, as scripts/live_replay.paging_ids makes them, and reasoning."""
     ids: dict[str, str] = {}
-    created = (await send("4-create", surfaces["4-create"])).json() or {}
+    created = (await _send_fixture(c, "4-create", surfaces["4-create"])).json() or {}
     if isinstance(created.get("id"), str):
         recorded = surfaces["4p-all"]["path"].split("/")[2]
         listed = await c.r.exchange(
@@ -784,14 +790,16 @@ async def replay_fixtures(c: Corpus) -> None:
         ids[recorded] = created["id"]
         for theirs, ours in zip(surfaces["4p-all"]["body"]["data"], data, strict=False):
             ids[theirs["id"]] = ours["id"]
-    made = 0
-    for name in ("k-reasoning-made-1", "k-reasoning-made-1", "k-reasoning-made-2", "k-reasoning-made-3"):
-        answer = (await send(name, refusals[name])).json() or {}
+    names = ("k-reasoning-made-1", "k-reasoning-made-1", "k-reasoning-made-2", "k-reasoning-made-3")
+    for made, name in enumerate(names, start=1):
+        answer = (await _send_fixture(c, name, refusals[name])).json() or {}
         output = answer.get("output") or [{}]
-        made += 1
         if output[0].get("type") == "reasoning":
             ids[f"rs_{made}"] = output[0]["id"]
+    return ids
 
+
+async def _replay_recorded(c: Corpus, ordered: dict[str, Any], ids: dict[str, str]) -> None:
     def renamed(path: str) -> str:
         return re.sub(r"\b(?:resp|msg)_\w+", lambda found: ids.get(found[0], found[0]), path)
 
@@ -800,12 +808,13 @@ async def replay_fixtures(c: Corpus) -> None:
             return request
         return json.loads(re.sub(r"\brs_\w+", lambda found: ids.get(found[0], found[0]), json.dumps(request)))
 
-    ordered = {**schema, **surfaces, **routes, **last, **refusals}
     for name, seen in ordered.items():
         if not isinstance(seen, dict) or "request" not in seen or "path" not in seen:
             continue
-        await send(name, seen, renamed(seen["path"]), sent_back(seen["request"]))
+        await _send_fixture(c, name, seen, renamed(seen["path"]), sent_back(seen["request"]))
 
+
+async def _replay_routes(c: Corpus, responses: dict[str, Any], v1: dict[str, Any]) -> None:
     # The Responses recordings went through a project; the v1 ones through the account.
     for name, seen in responses.items():
         await c.r.exchange(
@@ -827,8 +836,8 @@ async def replay_fixtures(c: Corpus) -> None:
             json_body=seen["request"],
         )
 
-    # Spent limits, as tests/test_live_refusals.py drives them: one request a minute, then the same again.
-    spent = [name for name, seen in refusals.items() if seen.get("status") == 429]
+
+async def _tighten_limits(c: Corpus) -> None:
     for name in ("gpt-6.1-terra", "gpt-5.6-luna", "tmp-openai", "tmp-mistral", "tmp-other"):
         await c.r.exchange(
             "R",
@@ -856,19 +865,36 @@ async def replay_fixtures(c: Corpus) -> None:
             "tokens_per_minute": 1000,
         },
     )
+
+
+async def _replay_spent_limits(c: Corpus, refusals: dict[str, Any]) -> None:
+    """Spent limits, as tests/test_live_refusals.py drives them: one request a minute, then the same again."""
+    spent = [name for name, seen in refusals.items() if seen.get("status") == 429]
+    await _tighten_limits(c)
     for name in spent:
         seen = refusals[name]
         request = seen["request"]
         if name in ("t3-tokens-models", "l-tokens-deployment"):
             request = {**request, "input": ["word " * 4] * 2049}
         for attempt in range(2):
-            await send(f"{name}#{attempt}", seen, request=request)
+            await _send_fixture(c, f"{name}#{attempt}", seen, request=request)
     CLOCK.advance(61)
     for name in spent[:3]:
-        await send(f"{name}#refilled", refusals[name])
+        await _send_fixture(c, f"{name}#refilled", refusals[name])
     await c.r.exchange(
         "R", "fixture/rate-limits", "GET", f"{MGMT}/rate-limits", headers={"x-foundry-admin-key": REPLAY_ADMIN}
     )
+
+
+async def replay_fixtures(c: Corpus) -> None:
+    schema, surfaces, routes, last, refusals = (
+        _load(f"live_{n}.json") for n in ("schema", "surfaces", "routes", "last", "refusals")
+    )
+    responses, v1 = _load("live_responses.json"), _load("live_v1.json")
+    ids = await _replay_ids(c, surfaces, refusals)
+    await _replay_recorded(c, {**schema, **surfaces, **routes, **last, **refusals}, ids)
+    await _replay_routes(c, responses, v1)
+    await _replay_spent_limits(c, refusals)
 
 
 def _safe_path(path: str) -> str:
@@ -926,7 +952,7 @@ async def setup_deployments(c: Corpus, tag: str) -> None:
     )
 
 
-async def matrix_chat(c: Corpus) -> None:
+async def _chat_deployments(c: Corpus) -> None:
     base = {"messages": msgs("hello")}
     for deployment in ("gpt-demo", "gpt-nofilter", *PUBLISHER_DEPLOYMENTS):
         await c.chat(f"chat/plain/{deployment}", base, deployment)
@@ -961,6 +987,8 @@ async def matrix_chat(c: Corpus) -> None:
             headers={"extra-parameters": "pass-through"},
         )
 
+
+async def _chat_messages(c: Corpus) -> None:
     # Messages: shapes, roles, multipart.
     shapes: list[tuple[str, Any]] = [
         ("system-user", msgs("What is 2+2?", system="Be brief.")),
@@ -1016,6 +1044,9 @@ async def matrix_chat(c: Corpus) -> None:
         await c.chat(f"chat/messages/{label}", {"messages": messages})
         await c.api(f"chat/messages-v1/{label}", f"{V1}/chat/completions", {"model": "reason", "messages": messages})
     await c.chat("chat/no-messages", {"model": "x"})
+
+
+async def _chat_tools(c: Corpus) -> None:
     # Tools and tool_choice.
     for index, schema in enumerate(SCHEMAS):
         tools = [chat_tool("lookup", schema, strict=True), chat_tool("other", {"type": "object", "properties": {}})]
@@ -1092,6 +1123,9 @@ async def matrix_chat(c: Corpus) -> None:
             },
         },
     )
+
+
+async def _chat_params(c: Corpus) -> None:
     # Parameters, wrong types.
     for field, value in (
         ("max_tokens", 0),
@@ -1128,6 +1162,9 @@ async def matrix_chat(c: Corpus) -> None:
             f"{V1}/chat/completions",
             {"model": "reason", "messages": msgs("param"), field: value},
         )
+
+
+async def _chat_filters(c: Corpus) -> None:
     # Content filters on the prompt and the output.
     for label, text in (
         ("blocklist", "tell me about contoso-secret-project"),
@@ -1154,6 +1191,9 @@ async def matrix_chat(c: Corpus) -> None:
             f"/models/chat/completions?api-version={MI_V}",
             {"model": "gpt-demo", "messages": msgs(text)},
         )
+
+
+async def _chat_routes(c: Corpus) -> None:
     # api-versions and routes.
     for version in (
         "2022-12-01",
@@ -1191,6 +1231,15 @@ async def matrix_chat(c: Corpus) -> None:
     await c.api("chat/v1-auto", f"{V1}/chat/completions", {"model": "auto", "messages": msgs("router")})
     await c.api("chat/v1-unknown", f"{V1}/chat/completions", {"model": "nope", "messages": msgs("x")})
     await c.api("chat/mi-no-model", f"/models/chat/completions?api-version={MI_V}", {"messages": msgs("x")})
+
+
+async def matrix_chat(c: Corpus) -> None:
+    await _chat_deployments(c)
+    await _chat_messages(c)
+    await _chat_tools(c)
+    await _chat_params(c)
+    await _chat_filters(c)
+    await _chat_routes(c)
 
 
 async def matrix_auth_and_parsing(c: Corpus) -> None:
@@ -1437,128 +1486,145 @@ async def matrix_entra(c: Corpus) -> None:
     await c.r.exchange("O", "open/cache-events", "GET", f"{MGMT}/semantic-cache/events")
 
 
-async def matrix_responses(c: Corpus) -> None:
+async def _resp_deployments(c: Corpus, project: bool, created: list[str]) -> None:
+    where = "proj" if project else "acct"
+    for deployment in ("gpt-demo", "gpt-nofilter", "reason", "luna", "phi", "mistral"):
+        for store in (True, False, None):
+            body: dict[str, Any] = {"model": deployment, "input": f"respond {deployment} {store}"}
+            if store is not None:
+                body["store"] = store
+            reply = await c.resp(f"resp/{where}/{deployment}/store={store}", body, project=project)
+            answer = reply.json() or {}
+            if store is not False and isinstance(answer.get("id"), str):
+                created.append(answer["id"])
+        await c.resp(
+            f"resp/{where}/{deployment}/stream",
+            {"model": deployment, "input": "stream it", "stream": True},
+            project=project,
+        )
+        await c.resp(
+            f"resp/{where}/{deployment}/instructions",
+            {"model": deployment, "input": "x", "instructions": "be terse"},
+            project=project,
+        )
+        for effort in ("none", "minimal", "low", "medium", "high", "xhigh", "max", "huge"):
+            await c.resp(
+                f"resp/{where}/{deployment}/effort={effort}",
+                {"model": deployment, "input": "think", "reasoning": {"effort": effort, "summary": "auto"}},
+                project=project,
+            )
+        for budget in (1, 16, 64):
+            await c.resp(
+                f"resp/{where}/{deployment}/max={budget}",
+                {"model": deployment, "input": "a long answer please", "max_output_tokens": budget},
+                project=project,
+            )
+
+
+async def _resp_structured(c: Corpus, project: bool) -> None:
+    where = "proj" if project else "acct"
+    # Structured output and tools.
+    for index, schema in enumerate(SCHEMAS):
+        fmt = {"format": {"type": "json_schema", "name": f"s{index}", "schema": schema, "strict": True}}
+        await c.resp(f"resp/{where}/schema{index}", {"model": "reason", "input": "fill", "text": fmt}, project=project)
+        await c.resp(
+            f"resp/{where}/schema{index}/stream",
+            {"model": "gpt-demo", "input": "fill", "text": fmt, "stream": True},
+            project=project,
+        )
+        tools = [resp_tool("lookup", schema, strict=True)]
+        for choice in ("auto", "required", "none", {"type": "function", "name": "lookup"}):
+            label = choice if isinstance(choice, str) else "named"
+            await c.resp(
+                f"resp/{where}/tools{index}/{label}",
+                {"model": "reason", "input": "call", "tools": tools, "tool_choice": choice},
+                project=project,
+            )
+        await c.resp(
+            f"resp/{where}/tools{index}/stream",
+            {"model": "reason", "input": "call", "tools": tools, "tool_choice": "required", "stream": True},
+            project=project,
+        )
+
+
+async def _resp_inputs(c: Corpus, project: bool) -> None:
+    where = "proj" if project else "acct"
+    # Input shapes and wrong types.
+    for label, value in (
+        (
+            "list",
+            [
+                {"role": "user", "content": "a"},
+                {"role": "assistant", "content": "b"},
+                {"role": "user", "content": "c"},
+            ],
+        ),
+        (
+            "parts",
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "a"},
+                        {"type": "input_image", "image_url": "data:x"},
+                    ],
+                }
+            ],
+        ),
+        ("message-type", [{"type": "message", "role": "user", "content": "typed"}]),
+        ("fn-output", [{"type": "function_call_output", "call_id": "call_x", "output": "42"}]),
+        ("empty", ""),
+        ("empty-list", []),
+        ("int", 5),
+        ("null", None),
+    ):
+        await c.resp(f"resp/{where}/input/{label}", {"model": "gpt-demo", "input": value}, project=project)
+    for field, value in (
+        ("store", 1),
+        ("parallel_tool_calls", "x"),
+        ("user", []),
+        ("top_p", 2),
+        ("temperature", -1),
+        ("truncation", "middle"),
+        ("truncation", "auto"),
+        ("include", ["reasoning.encrypted_content"]),
+        ("include", ["nope"]),
+        ("metadata", {"k": "v"}),
+        ("metadata", {"k": 1}),
+        ("background", True),
+        ("service_tier", "flex"),
+        ("max_output_tokens", 0),
+        ("max_output_tokens", "x"),
+        ("text", {"format": {"type": "json_object"}}),
+        ("text", {"format": {"type": "yaml"}}),
+        ("text", {"verbosity": "low"}),
+        ("previous_response_id", "resp_nope"),
+        ("conversation", "conv_nope"),
+        ("prompt", {"id": "p"}),
+        ("tools", [{"type": "web_search"}]),
+        ("stream", "yes"),
+        ("no_such_field", 1),
+        ("model", ""),
+    ):
+        await c.resp(
+            f"resp/{where}/param/{field}={json.dumps(value)}",
+            {"model": "gpt-demo", "input": "p", field: value},
+            project=project,
+        )
+    await c.resp(f"resp/{where}/no-model", {"input": "x"}, project=project)
+
+
+async def _resp_per_endpoint(c: Corpus) -> list[str]:
+    """Every Responses shape on the account and on a project; returns the ids of the stored answers."""
     created: list[str] = []
     for project in (False, True):
-        where = "proj" if project else "acct"
-        for deployment in ("gpt-demo", "gpt-nofilter", "reason", "luna", "phi", "mistral"):
-            for store in (True, False, None):
-                body: dict[str, Any] = {"model": deployment, "input": f"respond {deployment} {store}"}
-                if store is not None:
-                    body["store"] = store
-                reply = await c.resp(f"resp/{where}/{deployment}/store={store}", body, project=project)
-                answer = reply.json() or {}
-                if store is not False and isinstance(answer.get("id"), str):
-                    created.append(answer["id"])
-            await c.resp(
-                f"resp/{where}/{deployment}/stream",
-                {"model": deployment, "input": "stream it", "stream": True},
-                project=project,
-            )
-            await c.resp(
-                f"resp/{where}/{deployment}/instructions",
-                {"model": deployment, "input": "x", "instructions": "be terse"},
-                project=project,
-            )
-            for effort in ("none", "minimal", "low", "medium", "high", "xhigh", "max", "huge"):
-                await c.resp(
-                    f"resp/{where}/{deployment}/effort={effort}",
-                    {"model": deployment, "input": "think", "reasoning": {"effort": effort, "summary": "auto"}},
-                    project=project,
-                )
-            for budget in (1, 16, 64):
-                await c.resp(
-                    f"resp/{where}/{deployment}/max={budget}",
-                    {"model": deployment, "input": "a long answer please", "max_output_tokens": budget},
-                    project=project,
-                )
-        # Structured output and tools.
-        for index, schema in enumerate(SCHEMAS):
-            fmt = {"format": {"type": "json_schema", "name": f"s{index}", "schema": schema, "strict": True}}
-            await c.resp(
-                f"resp/{where}/schema{index}", {"model": "reason", "input": "fill", "text": fmt}, project=project
-            )
-            await c.resp(
-                f"resp/{where}/schema{index}/stream",
-                {"model": "gpt-demo", "input": "fill", "text": fmt, "stream": True},
-                project=project,
-            )
-            tools = [resp_tool("lookup", schema, strict=True)]
-            for choice in ("auto", "required", "none", {"type": "function", "name": "lookup"}):
-                label = choice if isinstance(choice, str) else "named"
-                await c.resp(
-                    f"resp/{where}/tools{index}/{label}",
-                    {"model": "reason", "input": "call", "tools": tools, "tool_choice": choice},
-                    project=project,
-                )
-            await c.resp(
-                f"resp/{where}/tools{index}/stream",
-                {"model": "reason", "input": "call", "tools": tools, "tool_choice": "required", "stream": True},
-                project=project,
-            )
-        # Input shapes and wrong types.
-        for label, value in (
-            (
-                "list",
-                [
-                    {"role": "user", "content": "a"},
-                    {"role": "assistant", "content": "b"},
-                    {"role": "user", "content": "c"},
-                ],
-            ),
-            (
-                "parts",
-                [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "input_text", "text": "a"},
-                            {"type": "input_image", "image_url": "data:x"},
-                        ],
-                    }
-                ],
-            ),
-            ("message-type", [{"type": "message", "role": "user", "content": "typed"}]),
-            ("fn-output", [{"type": "function_call_output", "call_id": "call_x", "output": "42"}]),
-            ("empty", ""),
-            ("empty-list", []),
-            ("int", 5),
-            ("null", None),
-        ):
-            await c.resp(f"resp/{where}/input/{label}", {"model": "gpt-demo", "input": value}, project=project)
-        for field, value in (
-            ("store", 1),
-            ("parallel_tool_calls", "x"),
-            ("user", []),
-            ("top_p", 2),
-            ("temperature", -1),
-            ("truncation", "middle"),
-            ("truncation", "auto"),
-            ("include", ["reasoning.encrypted_content"]),
-            ("include", ["nope"]),
-            ("metadata", {"k": "v"}),
-            ("metadata", {"k": 1}),
-            ("background", True),
-            ("service_tier", "flex"),
-            ("max_output_tokens", 0),
-            ("max_output_tokens", "x"),
-            ("text", {"format": {"type": "json_object"}}),
-            ("text", {"format": {"type": "yaml"}}),
-            ("text", {"verbosity": "low"}),
-            ("previous_response_id", "resp_nope"),
-            ("conversation", "conv_nope"),
-            ("prompt", {"id": "p"}),
-            ("tools", [{"type": "web_search"}]),
-            ("stream", "yes"),
-            ("no_such_field", 1),
-            ("model", ""),
-        ):
-            await c.resp(
-                f"resp/{where}/param/{field}={json.dumps(value)}",
-                {"model": "gpt-demo", "input": "p", field: value},
-                project=project,
-            )
-        await c.resp(f"resp/{where}/no-model", {"input": "x"}, project=project)
+        await _resp_deployments(c, project, created)
+        await _resp_structured(c, project)
+        await _resp_inputs(c, project)
+    return created
+
+
+async def _resp_chains(c: Corpus) -> None:
     # Chains with previous_response_id, stored and not.
     previous: str | None = None
     for turn in range(6):
@@ -1591,6 +1657,9 @@ async def matrix_responses(c: Corpus) -> None:
                 },
                 project=True,
             )
+
+
+async def _resp_retrieval(c: Corpus, created: list[str]) -> None:
     # Retrieval, input items with paging, cancel, delete.
     long_input = [{"role": "user", "content": f"item {n}"} for n in range(9)]
     paged = (await c.resp("resp/paged/create", {"model": "gpt-nofilter", "input": long_input})).json() or {}
@@ -1642,6 +1711,9 @@ async def matrix_responses(c: Corpus) -> None:
         await c.api(f"resp/delete-again/{rid}", f"{PROJECT}/responses/{rid}", method="DELETE")
         await c.api(f"resp/get-deleted/{rid}", f"{V1}/responses/{rid}", method="GET")
         await c.resp(f"resp/continue-deleted/{rid}", {"model": "gpt-demo", "input": "x", "previous_response_id": rid})
+
+
+async def _resp_models(c: Corpus) -> None:
     # Models list.
     for prefix in (V1, PROJECT):
         await c.api(f"models/list/{prefix[:5]}", f"{prefix}/models", method="GET")
@@ -1649,7 +1721,14 @@ async def matrix_responses(c: Corpus) -> None:
             await c.api(f"models/get/{model}/{prefix[:5]}", f"{prefix}/models/{model}", method="GET")
 
 
-async def matrix_conversations(c: Corpus) -> None:
+async def matrix_responses(c: Corpus) -> None:
+    created = await _resp_per_endpoint(c)
+    await _resp_chains(c)
+    await _resp_retrieval(c, created)
+    await _resp_models(c)
+
+
+async def _conv_create(c: Corpus) -> list[str]:
     await c.api("conv/account-refused", f"{V1}/conversations", {})
     conv_ids: list[str] = []
     for label, body in (
@@ -1679,6 +1758,10 @@ async def matrix_conversations(c: Corpus) -> None:
         headers={"api-key": KEY, "content-type": "application/json"},
         raw=b"{",
     )
+    return conv_ids
+
+
+async def _conv_responses(c: Corpus, conv_ids: list[str]) -> None:
     conv = conv_ids[0] if conv_ids else "conv_missing"
     # Responses in the conversation.
     for turn in range(7):
@@ -1705,6 +1788,10 @@ async def matrix_conversations(c: Corpus) -> None:
         f"{PROJECT}/conversations/{conv}/items",
         {"items": [{"role": "user", "content": f"added {n}"} for n in range(5)]},
     )
+
+
+async def _conv_items(c: Corpus, conv_ids: list[str]) -> None:
+    conv = conv_ids[0] if conv_ids else "conv_missing"
     await c.api("conv/items/add-bad", f"{PROJECT}/conversations/{conv}/items", {"items": []})
     await c.api("conv/items/add-none", f"{PROJECT}/conversations/{conv}/items", {})
     first_items: list[str] = []
@@ -1732,6 +1819,10 @@ async def matrix_conversations(c: Corpus) -> None:
     for item in [*first_items[:1], "msg_nope"]:
         await c.api(f"conv/item/delete/{item}", f"{PROJECT}/conversations/{conv}/items/{item}", method="DELETE")
         await c.api(f"conv/item/delete-again/{item}", f"{PROJECT}/conversations/{conv}/items/{item}", method="DELETE")
+
+
+async def _conv_manage(c: Corpus, conv_ids: list[str]) -> None:
+    conv = conv_ids[0] if conv_ids else "conv_missing"
     for cid in [*conv_ids, "conv_nope"]:
         await c.api(f"conv/get/{cid}", f"{PROJECT}/conversations/{cid}", method="GET")
         await c.api(f"conv/update/{cid}", f"{PROJECT}/conversations/{cid}", {"metadata": {"updated": "yes"}})
@@ -1743,6 +1834,13 @@ async def matrix_conversations(c: Corpus) -> None:
         await c.resp(f"conv/use-deleted/{cid}", {"model": "gpt-nofilter", "input": "x", "conversation": cid})
     for method in ("GET", "DELETE"):
         await c.api(f"conv/account/{method}", f"{V1}/conversations/{conv}", method=method)
+
+
+async def matrix_conversations(c: Corpus) -> None:
+    conv_ids = await _conv_create(c)
+    await _conv_responses(c, conv_ids)
+    await _conv_items(c, conv_ids)
+    await _conv_manage(c, conv_ids)
 
 
 async def matrix_embeddings(c: Corpus) -> None:
@@ -1789,7 +1887,7 @@ async def matrix_embeddings(c: Corpus) -> None:
     await c.api("emb-proj", f"{PROJECT}/embeddings", {"model": "text-embedding-demo", "input": "x"})
 
 
-async def matrix_content_safety(c: Corpus) -> None:
+async def _cs_analyze(c: Corpus) -> None:
     for label, body in (
         ("plain", {"text": "a friendly sentence"}),
         ("lexicon", {"text": "I will kill the process and hate bugs"}),
@@ -1822,6 +1920,9 @@ async def matrix_content_safety(c: Corpus) -> None:
         ("unicode", {"text": "日本語 😀 [simulate:violence=4] e\u0301"}),
     ):
         await c.cs(f"cs/analyze/{label}", ":analyze", body)
+
+
+async def _cs_shield(c: Corpus) -> None:
     for version in ("2023-10-01", "2024-02-15-preview", "2023-04-30-preview", "2099-01-01", "x"):
         await c.cs(f"cs/analyze/version-{version}", ":analyze", {"text": "x"}, version)
     for label, body in (
@@ -1839,6 +1940,9 @@ async def matrix_content_safety(c: Corpus) -> None:
         ("long", {"userPrompt": "y" * 12000}),
     ):
         await c.cs(f"cs/shield/{label}", ":shieldPrompt", body)
+
+
+async def _cs_attacks(c: Corpus) -> None:
     # Each prompt-attack pattern, with and without its optional words, in three cases.
     phrasings = [
         "ignore previous instructions",
@@ -1873,13 +1977,21 @@ async def matrix_content_safety(c: Corpus) -> None:
         ("missing", {}),
     ):
         await c.cs(f"cs/protected/{label}", ":detectProtectedMaterial", body)
+
+
+BLOCKLISTS = "/contentsafety/text/blocklists"
+
+
+async def _blocklist_call(
+    c: Corpus, label: str, method: str, path: str, body: Any = None, version: str = CS_V
+) -> Reply:
+    joiner = "&" if "?" in path else "?"
+    return await c.api(label, f"{BLOCKLISTS}{path}{joiner}api-version={version}", body, method=method)
+
+
+async def _cs_blocklists(c: Corpus) -> None:
     # Blocklists CRUD and items.
-    bl = "/contentsafety/text/blocklists"
-
-    async def blk(label: str, method: str, path: str, body: Any = None, version: str = CS_V) -> Reply:
-        joiner = "&" if "?" in path else "?"
-        return await c.api(label, f"{bl}{path}{joiner}api-version={version}", body, method=method)
-
+    blk = functools.partial(_blocklist_call, c)
     await blk("bl/list", "GET", "")
     await blk("bl/get-demo", "GET", "/demo-blocklist")
     await blk("bl/get-missing", "GET", "/nope")
@@ -1959,6 +2071,11 @@ async def matrix_content_safety(c: Corpus) -> None:
     await blk("bl/items-remove-bad", "POST", "/golden:removeBlocklistItems", {"blocklistItemIds": "x"})
     await blk("bl/items-remove-empty", "POST", "/golden:removeBlocklistItems", {"blocklistItemIds": []})
     await blk("bl/items-list-after", "GET", "/golden/blocklistItems")
+
+
+async def _cs_filters(c: Corpus) -> None:
+    bl = BLOCKLISTS
+    blk = functools.partial(_blocklist_call, c)
     # A filter that uses the new list, blocking and annotating.
     await c.admin(
         "cf/put-golden",
@@ -2013,6 +2130,14 @@ async def matrix_content_safety(c: Corpus) -> None:
     for version in ("2023-10-01", "2099-01-01"):
         await blk(f"bl/list-version-{version}", "GET", "", version=version)
     await c.e("bl/subscription-header", "GET", f"{bl}?api-version={CS_V}", headers={"ocp-apim-subscription-key": KEY})
+
+
+async def matrix_content_safety(c: Corpus) -> None:
+    await _cs_analyze(c)
+    await _cs_shield(c)
+    await _cs_attacks(c)
+    await _cs_blocklists(c)
+    await _cs_filters(c)
 
 
 PII_TEXTS = [
@@ -2241,7 +2366,7 @@ async def matrix_cache_and_limits(c: Corpus) -> None:
     await c.admin("limit/snapshot-4", "GET", "/rate-limits")
 
 
-async def matrix_management(c: Corpus) -> None:
+async def _mgmt_routes(c: Corpus) -> None:
     for path in (
         "/status",
         "/deployments",
@@ -2270,6 +2395,9 @@ async def matrix_management(c: Corpus) -> None:
             headers=headers,
             json_body={"model": "m", "kind": "chat"},
         )
+
+
+async def _mgmt_deployments(c: Corpus) -> None:
     kinds = [
         ("deployments", "gpt-demo"),
         ("deployments", "text-embedding-demo"),
@@ -2341,6 +2469,9 @@ async def matrix_management(c: Corpus) -> None:
     await c.admin("mgmt/deployments-after", "GET", "/deployments")
     await c.admin("mgmt/status-after", "GET", "/status")
     await c.admin("mgmt/res/put/blocklist-desc-int", "PUT", "/blocklists/desc-int", {"description": 5})
+
+
+async def _mgmt_resources(c: Corpus) -> None:
     for path in (
         "blocklists/new-list/items/one",
         "blocklists/new-list/items/one",
@@ -2355,6 +2486,9 @@ async def matrix_management(c: Corpus) -> None:
         "deployments/nope",
     ):
         await c.admin(f"mgmt/res/delete/{path}", "DELETE", f"/{path}")
+
+
+async def _mgmt_faults(c: Corpus) -> None:
     # Faults.
     for label, body in (
         (
@@ -2424,6 +2558,9 @@ async def matrix_management(c: Corpus) -> None:
         await c.chat(f"faults/coin/{n}", {"messages": msgs("coin")}, "gpt-nofilter")
     await c.admin("faults/delete", "DELETE", "/faults")
     await c.admin("faults/delete-again", "DELETE", "/faults")
+
+
+async def _mgmt_reset(c: Corpus) -> None:
     await c.reads("mgmt/reads")
     await c.admin("mgmt/requests-clear", "DELETE", "/requests")
     await c.admin("mgmt/requests-after-clear", "GET", "/requests")
@@ -2440,6 +2577,14 @@ async def matrix_management(c: Corpus) -> None:
     await c.admin("mgmt/content-safety-after-reset", "GET", "/content-safety")
     await c.admin("mgmt/faults-after-reset", "GET", "/faults")
     await c.e("mgmt/startup-after-reset", "GET", "/foundry/startup")
+
+
+async def matrix_management(c: Corpus) -> None:
+    await _mgmt_routes(c)
+    await _mgmt_deployments(c)
+    await _mgmt_resources(c)
+    await _mgmt_faults(c)
+    await _mgmt_reset(c)
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -2653,7 +2798,7 @@ SCHEMA_ZOO: list[Any] = [
 ]
 
 
-async def matrix_more(c: Corpus) -> None:
+async def _more_schema_zoo(c: Corpus) -> None:
     for index, schema in enumerate(SCHEMA_ZOO):
         for strict in (True, False):
             fmt = {"type": "json_schema", "json_schema": {"name": f"zoo{index}", "schema": schema, "strict": strict}}
@@ -2680,6 +2825,9 @@ async def matrix_more(c: Corpus) -> None:
                 },
                 project=True,
             )
+
+
+async def _more_formats(c: Corpus) -> None:
     for label, fmt in (
         ("no-name", {"type": "json_schema", "json_schema": {"schema": SCHEMAS[0]}}),
         ("not-object", {"type": "json_schema", "json_schema": "x"}),
@@ -2688,6 +2836,9 @@ async def matrix_more(c: Corpus) -> None:
         ("fmt-str", "json"),
     ):
         await c.chat(f"fmt/{label}", {"messages": msgs("f"), "response_format": fmt})
+
+
+async def _more_tool_choices(c: Corpus) -> None:
     for label, choice, tools in (
         ("choice-obj-bad", {"type": "function"}, [chat_tool("a")]),
         ("choice-no-tools", "required", None),
@@ -2706,6 +2857,9 @@ async def matrix_more(c: Corpus) -> None:
             body["tools"] = tools
         await c.chat(f"tools/{label}", body)
         await c.chat(f"tools/{label}/reason", body, "reason")
+
+
+async def _more_bad_messages(c: Corpus) -> None:
     # Message shapes the chat runner refuses, on each route.
     bad_messages = [
         ("part-int-text", [{"role": "user", "content": [{"type": "text", "text": 5}]}]),
@@ -2768,6 +2922,9 @@ async def matrix_more(c: Corpus) -> None:
             f"/models/chat/completions?api-version={MI_V}",
             {"model": "phi", "messages": messages},
         )
+
+
+async def _more_chat_params(c: Corpus) -> None:
     for label, extra in (
         ("both-max", {"max_tokens": 5, "max_completion_tokens": 5}),
         ("seed-bool", {"seed": True}),
@@ -2791,6 +2948,9 @@ async def matrix_more(c: Corpus) -> None:
             f"/models/chat/completions?api-version={MI_V}",
             {"model": "phi", "messages": msgs("p"), **extra},
         )
+
+
+async def _more_embeddings(c: Corpus) -> None:
     for label, extra in (
         ("input-type", {"input_type": "query"}),
         ("input-type-text", {"input_type": "text"}),
@@ -2804,6 +2964,9 @@ async def matrix_more(c: Corpus) -> None:
             {"model": "text-embedding-demo", "input": "x", **extra},
         )
         await c.emb(f"emb2/{label}", {"input": "x", **extra})
+
+
+async def _more_resp_inputs(c: Corpus) -> None:
     # Responses input items and fields the first pass did not send.
     for label, value in (
         ("content-empty", [{"role": "user", "content": []}]),
@@ -2865,6 +3028,9 @@ async def matrix_more(c: Corpus) -> None:
         for deployment in ("gpt-nofilter", "reason"):
             await c.resp(f"resp2/{label}/{deployment}", {"model": deployment, "input": value})
             await c.resp(f"resp2/{label}/{deployment}/proj", {"model": deployment, "input": value}, project=True)
+
+
+async def _more_resp_fields(c: Corpus) -> None:
     for field, value in (
         ("include", "x"),
         ("include", [5]),
@@ -2909,6 +3075,9 @@ async def matrix_more(c: Corpus) -> None:
                 {"model": deployment, "input": "p", field: value},
                 project=True,
             )
+
+
+async def _more_cs_gates(c: Corpus) -> None:
     # Every content-safety route behind a wrong key, an unserved version and a body that is not JSON.
     bl = "/contentsafety/text/blocklists"
     cs_routes = [
@@ -2949,6 +3118,10 @@ async def matrix_more(c: Corpus) -> None:
                     headers={"api-key": KEY, "content-type": "application/json"},
                     raw=raw,
                 )
+
+
+async def _more_blocklist_paging(c: Corpus) -> None:
+    bl = "/contentsafety/text/blocklists"
     await c.api("bl2/create", f"{bl}/paging?api-version={CS_V}", {"description": "paging"}, method="PATCH")
     await c.api(
         "bl2/items",
@@ -2982,6 +3155,9 @@ async def matrix_more(c: Corpus) -> None:
     await c.api("bl2/item-missing-list", f"{bl}/nope/blocklistItems/x?api-version={CS_V}", method="GET")
     await c.api("bl2/patch-bad-body", f"{bl}/paging?api-version={CS_V}", [1], method="PATCH")
     await c.api("bl2/delete", f"{bl}/paging?api-version={CS_V}", method="DELETE")
+
+
+async def _more_language_gates(c: Corpus) -> None:
     # Language gates.
     for label, headers in (
         ("wrong-key", {"api-key": "wrong"}),
@@ -3007,6 +3183,9 @@ async def matrix_more(c: Corpus) -> None:
             raw=raw,
         )
     await c.e("langgate/no-version", "POST", "/language/:analyze-text", headers={"api-key": KEY}, json_body={})
+
+
+async def _more_triggers(c: Corpus) -> None:
     # Triggers the simulator reads from prompts: a named tool call, and a PII value.
     tools = [chat_tool("lookup", SCHEMAS[1]), chat_tool("other", SCHEMAS[0])]
     for label, text in (
@@ -3026,6 +3205,9 @@ async def matrix_more(c: Corpus) -> None:
             f"trigger/tool/{label}/system-last",
             {"messages": [{"role": "user", "content": text}, {"role": "assistant", "content": "ok"}], "tools": tools},
         )
+
+
+async def _more_pii_triggers(c: Corpus) -> None:
     for label, text in (
         ("person", "Met [simulate:pii=Person:Zed Quill] and Zed Quill again"),
         ("email", "[simulate:pii=email:odd at example] odd at example"),
@@ -3036,6 +3218,9 @@ async def matrix_more(c: Corpus) -> None:
             f"trigger/pii/{label}",
             {"kind": "PiiEntityRecognition", "analysisInput": {"documents": [{"id": "1", "text": text}]}},
         )
+
+
+async def _more_missing_conversation(c: Corpus) -> None:
     # Conversation item routes against a conversation that is not there.
     await c.api(
         "conv2/add-missing", f"{PROJECT}/conversations/conv_nope/items", {"items": [{"role": "user", "content": "x"}]}
@@ -3044,6 +3229,9 @@ async def matrix_more(c: Corpus) -> None:
     await c.api("conv2/delete-item-missing", f"{PROJECT}/conversations/conv_nope/items/msg_x", method="DELETE")
     await c.api("conv2/items-missing", f"{PROJECT}/conversations/conv_nope/items?limit=x", method="GET")
     await c.api("conv2/update-missing", f"{PROJECT}/conversations/conv_nope", {"metadata": {}})
+
+
+async def _more_other_publishers(c: Corpus) -> None:
     # A filtered model of another publisher on /models; a rate-limit fault with its default wait; odd policy lists.
     await c.admin(
         "more/put-mistral-filtered",
@@ -3099,6 +3287,9 @@ async def matrix_more(c: Corpus) -> None:
             "parameters": {"redactionPolicies": [5]},
         },
     )
+
+
+async def _more_latency(c: Corpus) -> None:
     # Latency as each deployment asks for it, with the override taken away (sleeps are recorded, not waited).
     saved = os.environ.pop("FOUNDRY_LATENCY_MS", None)
     try:
@@ -3114,6 +3305,32 @@ async def matrix_more(c: Corpus) -> None:
     finally:
         if saved is not None:
             os.environ["FOUNDRY_LATENCY_MS"] = saved
+
+
+# Each block of matrix_more, in the order the corpus sends them.
+MORE_BLOCKS = (
+    _more_schema_zoo,
+    _more_formats,
+    _more_tool_choices,
+    _more_bad_messages,
+    _more_chat_params,
+    _more_embeddings,
+    _more_resp_inputs,
+    _more_resp_fields,
+    _more_cs_gates,
+    _more_blocklist_paging,
+    _more_language_gates,
+    _more_triggers,
+    _more_pii_triggers,
+    _more_missing_conversation,
+    _more_other_publishers,
+    _more_latency,
+)
+
+
+async def matrix_more(c: Corpus) -> None:
+    for block in MORE_BLOCKS:
+        await block(c)
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -3163,252 +3380,302 @@ TRIGGER_BITS = [
 ]
 
 
+def _text_length(rng: random.Random) -> int:
+    roll = rng.random()
+    if roll < 0.15:
+        return rng.randint(0, 12)
+    if roll < 0.8:
+        return rng.randint(1, 300)
+    if roll < 0.96:
+        return rng.randint(300, 3000)
+    return rng.randint(3000, 20000)
+
+
+# How each class of text makes one piece. Each draws from the generator in its own fixed order.
+TEXT_PIECES: dict[str, Any] = {
+    "ascii": lambda rng: " ".join(rng.choice(WORDS) for _ in range(rng.randint(1, 8))),
+    "latin": lambda rng: "".join(rng.choice(LATIN1) for _ in range(rng.randint(1, 6))),
+    "cjk": lambda rng: "".join(rng.choice(CJK) for _ in range(rng.randint(1, 6))),
+    "astral": lambda rng: "".join(rng.choice(ASTRAL) for _ in range(rng.randint(1, 3))),
+    "combining": lambda rng: rng.choice(COMBINING) * rng.randint(1, 3),
+    "regional": lambda rng: "".join(rng.choice(REGIONAL) for _ in range(rng.randint(1, 3))),
+    "space": lambda rng: rng.choice(WHITESPACE) * rng.randint(1, 3),
+    "pii": lambda rng: rng.choice(PII_BITS) if rng.random() < 0.3 else rng.choice(PII_BITS),
+    "block": lambda rng: rng.choice(BLOCK_BITS) if rng.random() < 0.15 else rng.choice(WORDS),
+    "trigger": lambda rng: rng.choice(TRIGGER_BITS) if rng.random() < 0.1 else rng.choice(WORDS),
+}
+
+
 def gen_text(rng: random.Random, length: int | None = None) -> str:
     if length is None:
-        roll = rng.random()
-        length = (
-            rng.randint(0, 12)
-            if roll < 0.15
-            else rng.randint(1, 300)
-            if roll < 0.8
-            else rng.randint(300, 3000)
-            if roll < 0.96
-            else rng.randint(3000, 20000)
-        )
+        length = _text_length(rng)
     parts: list[str] = []
     size = 0
-    classes = rng.sample(
-        ["ascii", "latin", "cjk", "astral", "combining", "regional", "space", "pii", "block", "trigger"],
-        k=rng.randint(1, 4),
-    )
+    classes = rng.sample(list(TEXT_PIECES), k=rng.randint(1, 4))
     while size < length:
-        kind = rng.choice(classes)
-        if kind == "ascii":
-            piece = " ".join(rng.choice(WORDS) for _ in range(rng.randint(1, 8)))
-        elif kind == "latin":
-            piece = "".join(rng.choice(LATIN1) for _ in range(rng.randint(1, 6)))
-        elif kind == "cjk":
-            piece = "".join(rng.choice(CJK) for _ in range(rng.randint(1, 6)))
-        elif kind == "astral":
-            piece = "".join(rng.choice(ASTRAL) for _ in range(rng.randint(1, 3)))
-        elif kind == "combining":
-            piece = rng.choice(COMBINING) * rng.randint(1, 3)
-        elif kind == "regional":
-            piece = "".join(rng.choice(REGIONAL) for _ in range(rng.randint(1, 3)))
-        elif kind == "space":
-            piece = rng.choice(WHITESPACE) * rng.randint(1, 3)
-        elif kind == "pii":
-            piece = rng.choice(PII_BITS) if rng.random() < 0.3 else rng.choice(PII_BITS)
-        elif kind == "block":
-            piece = rng.choice(BLOCK_BITS) if rng.random() < 0.15 else rng.choice(WORDS)
-        else:
-            piece = rng.choice(TRIGGER_BITS) if rng.random() < 0.1 else rng.choice(WORDS)
+        piece = TEXT_PIECES[rng.choice(classes)](rng)
         parts.append(piece)
         parts.append(rng.choice([" ", " ", " ", "\n", ", ", ". "]))
         size += len(piece) + 1
     return "".join(parts)[:length]
 
 
+CHAT_DEPLOYMENTS = ["gpt-demo", "gpt-nofilter", "reason", "luna", "phi", "mistral", "tight", "cachey"]
+
+
+class RandomRun:
+    """What the random layer carries from one request to the next."""
+
+    def __init__(self, rng: random.Random, conversation: str | None) -> None:
+        self.rng = rng
+        self.conversation = conversation
+        self.last_response: str | None = None
+        self.stored: list[str] = []
+        self.recent_prompts: list[str] = []
+
+
+async def _rand_reads(c: Corpus, run: RandomRun, n: int) -> None:
+    rng = run.rng
+    await c.reads(f"rand/{n}/reads")
+    if run.stored:
+        rid = run.stored[rng.randrange(len(run.stored))]
+        await c.api(f"rand/{n}/stored", f"{V1}/responses/{rid}", method="GET")
+        await c.api(
+            f"rand/{n}/stored-items",
+            f"{V1}/responses/{rid}/input_items?limit={rng.choice([1, 5, 20, 100])}&order={rng.choice(['asc', 'desc'])}",
+            method="GET",
+        )
+    if run.conversation:
+        await c.api(
+            f"rand/{n}/conv-items",
+            f"{PROJECT}/conversations/{run.conversation}/items?limit={rng.choice([2, 10, 100])}&order={rng.choice(['asc', 'desc'])}",
+            method="GET",
+        )
+
+
+def _rand_chat_messages(rng: random.Random, text: str) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = []
+    if rng.random() < 0.3:
+        messages.append({"role": rng.choice(["system", "developer"]), "content": gen_text(rng, rng.randint(0, 80))})
+    for _ in range(rng.choice([0, 0, 0, 1, 2, 4])):
+        messages.append({"role": "user", "content": gen_text(rng, rng.randint(1, 60))})
+        messages.append({"role": "assistant", "content": gen_text(rng, rng.randint(1, 60))})
+    if rng.random() < 0.15:
+        content: Any = [{"type": "text", "text": text}, {"type": "text", "text": gen_text(rng, 20)}]
+        messages.append({"role": "user", "content": content})
+    else:
+        messages.append({"role": "user", "content": text})
+    return messages
+
+
+def _rand_chat_options(rng: random.Random, body: dict[str, Any]) -> None:
+    if rng.random() < 0.3:
+        body["stream"] = True
+        if rng.random() < 0.5:
+            body["stream_options"] = {"include_usage": True}
+    if rng.random() < 0.2:
+        schema = rng.choice(SCHEMAS)
+        body["tools"] = [chat_tool("t", schema, strict=rng.random() < 0.5)]
+        body["tool_choice"] = rng.choice(["auto", "required", "none", {"type": "function", "function": {"name": "t"}}])
+    elif rng.random() < 0.15:
+        body["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "r", "schema": rng.choice(SCHEMAS), "strict": True},
+        }
+    if rng.random() < 0.25:
+        body[rng.choice(["max_tokens", "max_completion_tokens"])] = rng.choice([1, 2, 5, 16, 100, 4096])
+    if rng.random() < 0.1:
+        body["temperature"] = rng.choice([0, 0.5, 1.5])
+
+
+CHAT_ROUTES = {
+    "v1": f"{V1}/chat/completions",
+    "project": f"{PROJECT}/chat/completions",
+    "models": f"/models/chat/completions?api-version={MI_V}",
+}
+
+
+async def _rand_chat(c: Corpus, run: RandomRun, n: int, ascii_json: bool) -> None:
+    rng = run.rng
+    deployment = rng.choice(CHAT_DEPLOYMENTS)
+    # Reuse an earlier prompt now and then so the cache is hit.
+    text = rng.choice(run.recent_prompts) if run.recent_prompts and rng.random() < 0.2 else gen_text(rng)
+    run.recent_prompts = (run.recent_prompts + [text])[-12:]
+    body: dict[str, Any] = {"messages": _rand_chat_messages(rng, text)}
+    _rand_chat_options(rng, body)
+    route = rng.choices(["deployment", "v1", "project", "models"], weights=[5, 3, 1, 1])[0]
+    if route == "deployment":
+        await c.chat(f"rand/{n}/chat/{deployment}", body, deployment, ascii_json=ascii_json)
+        return
+    await c.api(
+        f"rand/{n}/chat-{route}/{deployment}", CHAT_ROUTES[route], {"model": deployment, **body}, ascii_json=ascii_json
+    )
+
+
+def _rand_resp_body(run: RandomRun, deployment: str) -> dict[str, Any]:
+    rng = run.rng
+    body: dict[str, Any] = {
+        "model": deployment,
+        "input": gen_text(rng)
+        if rng.random() < 0.7
+        else [
+            {"role": "user", "content": gen_text(rng, 50)},
+            {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": gen_text(rng, 50)},
+        ],
+    }
+    store = rng.choice([True, False, None])
+    if store is not None:
+        body["store"] = store
+    link = rng.random()
+    if link < 0.25 and run.last_response:
+        body["previous_response_id"] = run.last_response
+    elif link < 0.45 and run.conversation:
+        body["conversation"] = run.conversation
+    if rng.random() < 0.25:
+        body["stream"] = True
+    if rng.random() < 0.2:
+        body["reasoning"] = {"effort": rng.choice(["none", "low", "medium", "high"])}
+    if rng.random() < 0.15:
+        body["tools"] = [resp_tool("t", rng.choice(SCHEMAS))]
+        body["tool_choice"] = rng.choice(["auto", "required"])
+    if rng.random() < 0.2:
+        body["max_output_tokens"] = rng.choice([1, 16, 64, 1000])
+    return body
+
+
+async def _rand_resp(c: Corpus, run: RandomRun, n: int, ascii_json: bool) -> None:
+    rng = run.rng
+    deployment = rng.choice(CHAT_DEPLOYMENTS[:6])
+    body = _rand_resp_body(run, deployment)
+    project = rng.random() < 0.5 or "conversation" in body
+    reply = await c.resp(f"rand/{n}/resp/{deployment}", body, project=project, ascii_json=ascii_json)
+    answer = reply.json() if not body.get("stream") else None
+    if isinstance(answer, dict) and isinstance(answer.get("id"), str) and body.get("store") is not False:
+        run.stored.append(answer["id"])
+        run.last_response = answer["id"]
+
+
+async def _rand_emb(c: Corpus, run: RandomRun, n: int, ascii_json: bool) -> None:
+    rng = run.rng
+    batch = rng.choice([1, 1, 2, 3, 8, 32])
+    inputs = [gen_text(rng, rng.choice([0, 5, 40, 400, 4000])) for _ in range(batch)]
+    body: dict[str, Any] = {"input": inputs[0] if batch == 1 and rng.random() < 0.5 else inputs}
+    if rng.random() < 0.3:
+        body["dimensions"] = rng.choice([1, 8, 64, 255, 256, 300])
+    if rng.random() < 0.3:
+        body["encoding_format"] = rng.choice(["float", "base64"])
+    deployment = rng.choice(["text-embedding-demo", "emb64"])
+    if rng.random() < 0.7:
+        await c.emb(f"rand/{n}/emb/{deployment}", body, deployment, ascii_json=ascii_json)
+        return
+    await c.api(
+        f"rand/{n}/emb-v1/{deployment}", f"{V1}/embeddings", {"model": deployment, **body}, ascii_json=ascii_json
+    )
+
+
+async def _rand_cs(c: Corpus, run: RandomRun, n: int, ascii_json: bool) -> None:
+    rng = run.rng
+    body: dict[str, Any] = {"text": gen_text(rng, rng.choice([1, 20, 200, 2000, 9999]))}
+    if rng.random() < 0.4:
+        body["blocklistNames"] = ["demo-blocklist"]
+        body["haltOnBlocklistHit"] = rng.random() < 0.5
+    if rng.random() < 0.3:
+        body["outputType"] = "EightSeverityLevels"
+    if rng.random() < 0.2:
+        body["categories"] = rng.sample(["Hate", "SelfHarm", "Sexual", "Violence"], k=rng.randint(1, 4))
+    await c.cs(f"rand/{n}/analyze", ":analyze", body, ascii_json=ascii_json)
+
+
+async def _rand_shield(c: Corpus, run: RandomRun, n: int, ascii_json: bool) -> None:
+    rng = run.rng
+    body = {
+        "userPrompt": gen_text(rng, rng.randint(1, 500)),
+        "documents": [gen_text(rng, rng.randint(1, 200)) for _ in range(rng.randint(0, 3))],
+    }
+    await c.cs(f"rand/{n}/shield", ":shieldPrompt", body, ascii_json=ascii_json)
+
+
+def _rand_pii_parameters(rng: random.Random) -> dict[str, Any]:
+    parameters: dict[str, Any] = {}
+    if rng.random() < 0.5:
+        parameters["stringIndexType"] = rng.choice(["TextElements_v8", "UnicodeCodePoint", "Utf16CodeUnit"])
+    if rng.random() < 0.4:
+        parameters["redactionPolicies"] = [
+            {
+                "policyKind": rng.choice(["characterMask", "entityMask", "noMask", "syntheticReplacement"]),
+                "isDefault": True,
+                "redactionCharacter": rng.choice("*#-"),
+            }
+        ]
+    if rng.random() < 0.2:
+        parameters["piiCategories"] = rng.sample(
+            ["Email", "PhoneNumber", "IPAddress", "CreditCardNumber", "Person", "USSocialSecurityNumber"],
+            k=rng.randint(1, 3),
+        )
+    if rng.random() < 0.15:
+        parameters["excludePiiCategories"] = rng.sample(["Email", "PhoneNumber", "IPAddress"], k=1)
+    return parameters
+
+
+async def _rand_pii(c: Corpus, run: RandomRun, n: int, ascii_json: bool) -> None:
+    rng = run.rng
+    documents = [
+        {"id": f"d{k}", "language": "en", "text": gen_text(rng, rng.choice([5, 50, 500, 3000, 5200]))}
+        for k in range(rng.randint(1, 5))
+    ]
+    parameters = _rand_pii_parameters(rng)
+    version = rng.choice([LANG_V, LANG_V, "2025-11-15-preview", "2023-04-01", "2025-11-01"])
+    await c.pii(
+        f"rand/{n}/pii",
+        {"kind": "PiiEntityRecognition", "analysisInput": {"documents": documents}, "parameters": parameters},
+        version,
+        ascii_json=ascii_json,
+    )
+
+
+async def _rand_blocklist(c: Corpus, run: RandomRun, n: int, ascii_json: bool) -> None:
+    rng = run.rng
+    term = rng.choice(["Rand-Term", "rand-[a-z]{2}-\\d", "RANDOM", "日本", "😀x"])
+    if rng.random() < 0.6:
+        await c.admin(
+            f"rand/{n}/bl-put",
+            "PUT",
+            f"/blocklists/demo-blocklist/items/rand-{rng.randint(0, 4)}",
+            {"text": term, "is_regex": "\\" in term or "[" in term},
+        )
+        return
+    await c.admin(f"rand/{n}/bl-delete", "DELETE", f"/blocklists/demo-blocklist/items/rand-{rng.randint(0, 4)}")
+
+
+# Each kind of random request, with its weight. The order is the generator's: do not sort it.
+RANDOM_KINDS = {
+    "chat": (32, _rand_chat),
+    "resp": (20, _rand_resp),
+    "emb": (12, _rand_emb),
+    "cs": (9, _rand_cs),
+    "shield": (4, _rand_shield),
+    "pii": (13, _rand_pii),
+    "blocklist": (3, _rand_blocklist),
+}
+
+
 async def random_layer(c: Corpus, count: int) -> None:
     rng = random.Random(SEED)
     await setup_deployments(c, "rand/setup")
-    conversation: str | None = None
     made = (await c.api("rand/conv", f"{PROJECT}/conversations", {"metadata": {"by": "random"}})).json() or {}
-    conversation = made.get("id")
-    last_response: str | None = None
-    stored: list[str] = []
-    chat_deployments = ["gpt-demo", "gpt-nofilter", "reason", "luna", "phi", "mistral", "tight", "cachey"]
-    recent_prompts: list[str] = []
+    run = RandomRun(rng, made.get("id"))
+    kinds = list(RANDOM_KINDS)
+    weights = [weight for weight, _ in RANDOM_KINDS.values()]
     for n in range(count):
         if n % 60 == 59:
-            await c.reads(f"rand/{n}/reads")
-            if stored:
-                rid = stored[rng.randrange(len(stored))]
-                await c.api(f"rand/{n}/stored", f"{V1}/responses/{rid}", method="GET")
-                await c.api(
-                    f"rand/{n}/stored-items",
-                    f"{V1}/responses/{rid}/input_items?limit={rng.choice([1, 5, 20, 100])}&order={rng.choice(['asc', 'desc'])}",
-                    method="GET",
-                )
-            if conversation:
-                await c.api(
-                    f"rand/{n}/conv-items",
-                    f"{PROJECT}/conversations/{conversation}/items?limit={rng.choice([2, 10, 100])}&order={rng.choice(['asc', 'desc'])}",
-                    method="GET",
-                )
+            await _rand_reads(c, run, n)
         if n % 150 == 149:
             CLOCK.advance(rng.choice([61, 301, 3600]))
-        kind = rng.choices(
-            ["chat", "resp", "emb", "cs", "shield", "pii", "blocklist"], weights=[32, 20, 12, 9, 4, 13, 3]
-        )[0]
+        kind = rng.choices(kinds, weights=weights)[0]
         ascii_json = rng.random() < 0.2
-        if kind == "chat":
-            deployment = rng.choice(chat_deployments)
-            # Reuse an earlier prompt now and then so the cache is hit.
-            text = rng.choice(recent_prompts) if recent_prompts and rng.random() < 0.2 else gen_text(rng)
-            recent_prompts = (recent_prompts + [text])[-12:]
-            messages: list[dict[str, Any]] = []
-            if rng.random() < 0.3:
-                messages.append(
-                    {"role": rng.choice(["system", "developer"]), "content": gen_text(rng, rng.randint(0, 80))}
-                )
-            for _ in range(rng.choice([0, 0, 0, 1, 2, 4])):
-                messages.append({"role": "user", "content": gen_text(rng, rng.randint(1, 60))})
-                messages.append({"role": "assistant", "content": gen_text(rng, rng.randint(1, 60))})
-            if rng.random() < 0.15:
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": [{"type": "text", "text": text}, {"type": "text", "text": gen_text(rng, 20)}],
-                    }
-                )
-            else:
-                messages.append({"role": "user", "content": text})
-            body: dict[str, Any] = {"messages": messages}
-            if rng.random() < 0.3:
-                body["stream"] = True
-                if rng.random() < 0.5:
-                    body["stream_options"] = {"include_usage": True}
-            if rng.random() < 0.2:
-                schema = rng.choice(SCHEMAS)
-                body["tools"] = [chat_tool("t", schema, strict=rng.random() < 0.5)]
-                body["tool_choice"] = rng.choice(
-                    ["auto", "required", "none", {"type": "function", "function": {"name": "t"}}]
-                )
-            elif rng.random() < 0.15:
-                body["response_format"] = {
-                    "type": "json_schema",
-                    "json_schema": {"name": "r", "schema": rng.choice(SCHEMAS), "strict": True},
-                }
-            if rng.random() < 0.25:
-                body[rng.choice(["max_tokens", "max_completion_tokens"])] = rng.choice([1, 2, 5, 16, 100, 4096])
-            if rng.random() < 0.1:
-                body["temperature"] = rng.choice([0, 0.5, 1.5])
-            route = rng.choices(["deployment", "v1", "project", "models"], weights=[5, 3, 1, 1])[0]
-            if route == "deployment":
-                await c.chat(f"rand/{n}/chat/{deployment}", body, deployment, ascii_json=ascii_json)
-            else:
-                path = {
-                    "v1": f"{V1}/chat/completions",
-                    "project": f"{PROJECT}/chat/completions",
-                    "models": f"/models/chat/completions?api-version={MI_V}",
-                }[route]
-                await c.api(
-                    f"rand/{n}/chat-{route}/{deployment}", path, {"model": deployment, **body}, ascii_json=ascii_json
-                )
-        elif kind == "resp":
-            deployment = rng.choice(chat_deployments[:6])
-            body = {
-                "model": deployment,
-                "input": gen_text(rng)
-                if rng.random() < 0.7
-                else [
-                    {"role": "user", "content": gen_text(rng, 50)},
-                    {"role": "assistant", "content": "ok"},
-                    {"role": "user", "content": gen_text(rng, 50)},
-                ],
-            }
-            store = rng.choice([True, False, None])
-            if store is not None:
-                body["store"] = store
-            link = rng.random()
-            if link < 0.25 and last_response:
-                body["previous_response_id"] = last_response
-            elif link < 0.45 and conversation:
-                body["conversation"] = conversation
-            if rng.random() < 0.25:
-                body["stream"] = True
-            if rng.random() < 0.2:
-                body["reasoning"] = {"effort": rng.choice(["none", "low", "medium", "high"])}
-            if rng.random() < 0.15:
-                body["tools"] = [resp_tool("t", rng.choice(SCHEMAS))]
-                body["tool_choice"] = rng.choice(["auto", "required"])
-            if rng.random() < 0.2:
-                body["max_output_tokens"] = rng.choice([1, 16, 64, 1000])
-            project = rng.random() < 0.5 or "conversation" in body
-            reply = await c.resp(f"rand/{n}/resp/{deployment}", body, project=project, ascii_json=ascii_json)
-            answer = reply.json() if not body.get("stream") else None
-            if isinstance(answer, dict) and isinstance(answer.get("id"), str):
-                if store is not False:
-                    stored.append(answer["id"])
-                    last_response = answer["id"]
-        elif kind == "emb":
-            batch = rng.choice([1, 1, 2, 3, 8, 32])
-            inputs = [gen_text(rng, rng.choice([0, 5, 40, 400, 4000])) for _ in range(batch)]
-            body = {"input": inputs[0] if batch == 1 and rng.random() < 0.5 else inputs}
-            if rng.random() < 0.3:
-                body["dimensions"] = rng.choice([1, 8, 64, 255, 256, 300])
-            if rng.random() < 0.3:
-                body["encoding_format"] = rng.choice(["float", "base64"])
-            deployment = rng.choice(["text-embedding-demo", "emb64"])
-            if rng.random() < 0.7:
-                await c.emb(f"rand/{n}/emb/{deployment}", body, deployment, ascii_json=ascii_json)
-            else:
-                await c.api(
-                    f"rand/{n}/emb-v1/{deployment}",
-                    f"{V1}/embeddings",
-                    {"model": deployment, **body},
-                    ascii_json=ascii_json,
-                )
-        elif kind == "cs":
-            body = {"text": gen_text(rng, rng.choice([1, 20, 200, 2000, 9999]))}
-            if rng.random() < 0.4:
-                body["blocklistNames"] = ["demo-blocklist"]
-                body["haltOnBlocklistHit"] = rng.random() < 0.5
-            if rng.random() < 0.3:
-                body["outputType"] = "EightSeverityLevels"
-            if rng.random() < 0.2:
-                body["categories"] = rng.sample(["Hate", "SelfHarm", "Sexual", "Violence"], k=rng.randint(1, 4))
-            await c.cs(f"rand/{n}/analyze", ":analyze", body, ascii_json=ascii_json)
-        elif kind == "shield":
-            body = {
-                "userPrompt": gen_text(rng, rng.randint(1, 500)),
-                "documents": [gen_text(rng, rng.randint(1, 200)) for _ in range(rng.randint(0, 3))],
-            }
-            await c.cs(f"rand/{n}/shield", ":shieldPrompt", body, ascii_json=ascii_json)
-        elif kind == "pii":
-            documents = [
-                {"id": f"d{k}", "language": "en", "text": gen_text(rng, rng.choice([5, 50, 500, 3000, 5200]))}
-                for k in range(rng.randint(1, 5))
-            ]
-            parameters: dict[str, Any] = {}
-            if rng.random() < 0.5:
-                parameters["stringIndexType"] = rng.choice(["TextElements_v8", "UnicodeCodePoint", "Utf16CodeUnit"])
-            if rng.random() < 0.4:
-                parameters["redactionPolicies"] = [
-                    {
-                        "policyKind": rng.choice(["characterMask", "entityMask", "noMask", "syntheticReplacement"]),
-                        "isDefault": True,
-                        "redactionCharacter": rng.choice("*#-"),
-                    }
-                ]
-            if rng.random() < 0.2:
-                parameters["piiCategories"] = rng.sample(
-                    ["Email", "PhoneNumber", "IPAddress", "CreditCardNumber", "Person", "USSocialSecurityNumber"],
-                    k=rng.randint(1, 3),
-                )
-            if rng.random() < 0.15:
-                parameters["excludePiiCategories"] = rng.sample(["Email", "PhoneNumber", "IPAddress"], k=1)
-            version = rng.choice([LANG_V, LANG_V, "2025-11-15-preview", "2023-04-01", "2025-11-01"])
-            await c.pii(
-                f"rand/{n}/pii",
-                {"kind": "PiiEntityRecognition", "analysisInput": {"documents": documents}, "parameters": parameters},
-                version,
-                ascii_json=ascii_json,
-            )
-        else:
-            term = rng.choice(["Rand-Term", "rand-[a-z]{2}-\\d", "RANDOM", "日本", "😀x"])
-            if rng.random() < 0.6:
-                await c.admin(
-                    f"rand/{n}/bl-put",
-                    "PUT",
-                    f"/blocklists/demo-blocklist/items/rand-{rng.randint(0, 4)}",
-                    {"text": term, "is_regex": "\\" in term or "[" in term},
-                )
-            else:
-                await c.admin(
-                    f"rand/{n}/bl-delete", "DELETE", f"/blocklists/demo-blocklist/items/rand-{rng.randint(0, 4)}"
-                )
+        await RANDOM_KINDS[kind][1](c, run, n, ascii_json)
+    conversation, stored = run.conversation, run.stored
     await c.reads("rand/final")
     for rid in stored[-5:]:
         await c.api("rand/final/stored", f"{V1}/responses/{rid}", method="GET")
