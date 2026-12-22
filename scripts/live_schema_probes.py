@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -142,42 +143,57 @@ def probe(
 SURFACES = ("responses-format", "responses-tool", "chat-format", "chat-tool")
 
 
-def probes(model: str) -> dict[str, tuple[str, Json, bool]]:
-    """Every probe by name: its path, its body and whether it goes to the project endpoint."""
-    found: dict[str, tuple[str, Json, bool]] = {}
+Named = Iterator[tuple[str, tuple[str, Json]]]
 
-    def add(name: str, request: tuple[str, Json], *, project: bool = False) -> None:
-        found[name] = (*request, project)
 
+def _priority_and_rules(model: str) -> Named:
     for surface in SURFACES:
         for name, schema in PRIORITY.items():
-            add(f"1-{name}-{surface}", probe(surface, model, schema))
+            yield f"1-{name}-{surface}", probe(surface, model, schema)
         for name, schema in RULES.items():
-            add(f"2-{name}-{surface}", probe(surface, model, schema))
+            yield f"2-{name}-{surface}", probe(surface, model, schema)
+
+
+def _on_the_project(model: str) -> Named:
     for surface in SURFACES[:2]:
         for name, schema in (PRIORITY | {"open": RULES["open"]}).items():
-            add(f"2-project-{name}-{surface}", probe(surface, model, schema), project=True)
+            yield f"2-project-{name}-{surface}", probe(surface, model, schema)
+
+
+def _keywords_and_limits(model: str) -> Named:
     for name, schema in KEYWORDS.items():
-        add(f"3-{name}", probe("responses-format", model, schema))
+        yield f"3-{name}", probe("responses-format", model, schema)
     for name, schema in LIMITS.items():
-        add(f"4-{name}", probe("responses-format", model, schema))
+        yield f"4-{name}", probe("responses-format", model, schema)
+
+
+def _not_strict(model: str) -> Named:
     for surface in ("responses-tool", "chat-tool"):
         for name, schema in LOOSE.items():
-            add(f"5-{name}-{surface}", probe(surface, model, schema, strict=False))
-        add(f"5-strict-text-{surface}", probe(surface, model, closed({"v": TEXT}), strict="yes"))
-        add(f"5-strict-absent-{surface}", probe(surface, model, RULES["optional"], strict=None))
-        add(f"5-strict-parallel-{surface}", probe(surface, model, closed({"v": TEXT}), parallel_tool_calls=True))
+            yield f"5-{name}-{surface}", probe(surface, model, schema, strict=False)
+        yield f"5-strict-text-{surface}", probe(surface, model, closed({"v": TEXT}), strict="yes")
+        yield f"5-strict-absent-{surface}", probe(surface, model, RULES["optional"], strict=None)
+        yield f"5-strict-parallel-{surface}", probe(surface, model, closed({"v": TEXT}), parallel_tool_calls=True)
 
+
+def _budgets(model: str) -> Named:
     answer = closed({"title": TEXT, "steps": {"type": "array", "items": TEXT}, "summary": TEXT})
     for surface in SURFACES:
         for budget in (16, 40):
-            add(f"6-budget-{budget}-{surface}", probe(surface, model, answer, budget=budget))
-        add(f"6-budget-40-stream-{surface}", probe(surface, model, answer, budget=40, stream=True))
+            yield f"6-budget-{budget}-{surface}", probe(surface, model, answer, budget=budget)
+        yield f"6-budget-40-stream-{surface}", probe(surface, model, answer, budget=40, stream=True)
     thinking = {"responses-format": {"reasoning": {"effort": "high"}}, "chat-format": {"reasoning_effort": "high"}}
     for surface, effort in thinking.items():
-        add(f"6-budget-reasoning-{surface}", probe(surface, model, answer, budget=64, **effort))
-        add(f"6-budget-1-{surface}", probe(surface, model, answer, budget=1))
-    return found
+        yield f"6-budget-reasoning-{surface}", probe(surface, model, answer, budget=64, **effort)
+        yield f"6-budget-1-{surface}", probe(surface, model, answer, budget=1)
+
+
+GROUPS = (_priority_and_rules, _on_the_project, _keywords_and_limits, _not_strict, _budgets)
+
+
+def probes(model: str) -> dict[str, tuple[str, Json, bool]]:
+    """Every probe by name: its path, its body and whether it goes to the project endpoint."""
+    return {name: (path, body, group is _on_the_project) for group in GROUPS for name, (path, body) in group(model)}
 
 
 def main() -> int:

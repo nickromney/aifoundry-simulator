@@ -79,14 +79,11 @@ select = ["E", "W", "F", "I", "B", "C4", "UP", "C90"]
 ignore = ["E501"]
 
 [tool.ruff.lint.mccabe]
-# Held for app/. A function past it is split by concern, not given a noqa.
+# Held for app/ and scripts/. A function past it is split by concern, not given a noqa.
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
-# Probes and test helpers: long runs of cases rather than branching logic. The rest of scripts/ is held.
-"scripts/benchmark_foundry.py" = ["C901"]
-"scripts/live_schema_probes.py" = ["C901"]
-"scripts/live_surface_probes.py" = ["C901"]
+# Test helpers and recorded experiments: long runs of cases rather than branching logic.
 "tests/**" = ["C901"]
 "docs/**" = ["C901"]
 
