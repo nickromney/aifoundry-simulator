@@ -8,7 +8,7 @@ shot resets again). Point it at a simulator you started for the purpose. The
 default is http://localhost:8022, not the usual 8020; any other URL needs --yes.
 
     make screenshots    # starts a throwaway container on 8022, runs this, removes it
-    uv run --with playwright==1.65.3 scripts/screenshots.py http://localhost:9000 --yes
+    uv run --with playwright==1.66.0 scripts/screenshots.py http://localhost:9000 --yes
 
 Playwright is not a project dependency: it comes from `uv run --with`, and its
 browser must already be installed (make test-console-browser).

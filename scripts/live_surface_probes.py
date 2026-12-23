@@ -233,50 +233,64 @@ def follow(folder: Folder) -> None:
         folder.add(f"4q-{name}", f"{items}?{query}")
 
 
-def routes(folder: Folder, model: str, embedding: str) -> None:
-    """Versions each route takes, and paths and methods no route has."""
+ANALYZE = "/language/:analyze-text"
+MODELS_CHAT = "/models/chat/completions?api-version=2024-05-01-preview"
+
+
+def dated(*dates: str) -> dict[str, str]:
+    """A query for no version, two that are not versions, and each of ``dates``."""
     asked = {"none": "", "old": "?api-version=1999-01-01", "word": "?api-version=banana"}
+    return asked | {date: f"?api-version={date}" for date in dates}
 
-    def dated(*dates: str) -> dict[str, str]:
-        return asked | {date: f"?api-version={date}" for date in dates}
 
+def _scoped(model: str) -> str:
+    return f"/openai/deployments/{model}/chat/completions"
+
+
+def _models_routes(folder: Folder, model: str, embedding: str) -> None:
     ask = [{"role": "user", "content": "Return pong."}]
     small: Json = {"messages": ask, "max_completion_tokens": 16, "reasoning_effort": "none"}
     inference = {"model": model} | small
     for name, query in dated("2024-05-01-preview", "2025-04-01").items():
         folder.add(f"8-models-chat-{name}", f"/models/chat/completions{query}", inference, root=True)
         folder.add(f"8e-models-{name}", f"/models/embeddings{query}", {"model": embedding, "input": ["a"]}, root=True)
-    served = "/models/chat/completions?api-version=2024-05-01-preview"
-    folder.add("8-models-chat-temperature", served, inference | {"temperature": 0.2}, root=True)
-    folder.add("8-models-chat-max-tokens", served, {"model": model, "messages": ask, "max_tokens": 16}, root=True)
-    folder.add("8-models-chat-number", served, inference | {"model": 7}, root=True)
-    folder.add("8-models-chat-unknown", served, inference | {"model": "no-such-deployment"}, root=True)
-    scoped = f"/openai/deployments/{model}/chat/completions"
+    folder.add("8-models-chat-temperature", MODELS_CHAT, inference | {"temperature": 0.2}, root=True)
+    folder.add("8-models-chat-max-tokens", MODELS_CHAT, {"model": model, "messages": ask, "max_tokens": 16}, root=True)
+    folder.add("8-models-chat-number", MODELS_CHAT, inference | {"model": 7}, root=True)
+    folder.add("8-models-chat-unknown", MODELS_CHAT, inference | {"model": "no-such-deployment"}, root=True)
+
+
+def _chat_and_safety_versions(folder: Folder, model: str) -> None:
+    ask = [{"role": "user", "content": "Return pong."}]
+    small: Json = {"messages": ask, "max_completion_tokens": 16, "reasoning_effort": "none"}
     for date in ("2022-11-30", "2022-12-01", "2023-05-15", "2024-02-01", "2099-01-01", "banana"):
-        folder.add(f"8-chat-{date}", f"{scoped}?api-version={date}", small, root=True)
+        folder.add(f"8-chat-{date}", f"{_scoped(model)}?api-version={date}", small, root=True)
     for date in ("2023-04-30-preview", "2023-10-01", "2023-01-01", "2099-01-01", "banana"):
         folder.add(f"8-safety-{date}", f"{SAFETY}?api-version={date}", {"text": "Hello."}, root=True)
 
+
+def _language_versions(folder: Folder) -> None:
     document = {"id": "1", "language": "en", "text": "Write to a@example.com or call 555-0100."}
 
     def pii(parameters: Json) -> Json:
         documents = {"documents": [document]}
         return {"kind": "PiiEntityRecognition", "analysisInput": documents, "parameters": parameters}
 
-    analyze = "/language/:analyze-text"
     for name, query in dated("2022-05-01", "2023-04-01", "2025-11-01", "2025-11-15-preview", "2026-05-01").items():
-        folder.add(f"8-language-{name}", f"{analyze}{query}", pii({}), root=True)
+        folder.add(f"8-language-{name}", f"{ANALYZE}{query}", pii({}), root=True)
     masks = {"object": {"policyKind": "noMask"}, "list": [{"policyKind": "noMask"}]}
     for date in ("2025-11-01", "2026-05-01"):
         for name, policy in masks.items():
             body = pii({"redactionPolicies": policy})
-            folder.add(f"8-language-{date}-redaction-{name}", f"{analyze}?api-version={date}", body, root=True)
+            folder.add(f"8-language-{date}-redaction-{name}", f"{ANALYZE}?api-version={date}", body, root=True)
         for kind in ("noMask", "characterMask", "entityMask"):
             body = pii({"redactionPolicies": [{"policyKind": kind, "policyName": "main", "isDefault": True}]})
-            folder.add(f"8-language-{date}-default-{kind}", f"{analyze}?api-version={date}", body, root=True)
+            folder.add(f"8-language-{date}-default-{kind}", f"{ANALYZE}?api-version={date}", body, root=True)
     body = pii({"excludePiiCategories": ["Email"]})
-    folder.add("8-language-2025-11-01-exclude", f"{analyze}?api-version=2025-11-01", body, root=True)
+    folder.add("8-language-2025-11-01-exclude", f"{ANALYZE}?api-version=2025-11-01", body, root=True)
 
+
+def _nowhere(folder: Folder, model: str) -> None:
     unknown = {
         "top": "/nope",
         "openai": f"/openai/nope?api-version={OPENAI_VERSION}",
@@ -291,18 +305,30 @@ def routes(folder: Folder, model: str, embedding: str) -> None:
         folder.add(f"8-nowhere-{name}-get", path, root=True)
     folder.add("8-nowhere-project", "/nope", {}, project=True)
     folder.add("8-nowhere-project-get", "/nope", project=True)
+
+
+def _wrong_methods(folder: Folder, model: str) -> None:
     posts = {
-        "deployment": f"{scoped}?api-version={OPENAI_VERSION}",
+        "deployment": f"{_scoped(model)}?api-version={OPENAI_VERSION}",
         "v1": "/openai/v1/chat/completions",
         "responses": "/openai/v1/responses",
         "safety": f"{SAFETY}?api-version=2024-09-01",
-        "language": f"{analyze}?api-version=2026-05-01",
-        "models": served,
+        "language": f"{ANALYZE}?api-version=2026-05-01",
+        "models": MODELS_CHAT,
     }
     for name, path in posts.items():
         folder.add(f"8-method-get-{name}", path, root=True)
     # Not through a project: there a GET lists every stored response, whoever made it.
     folder.add("8-method-post-items", f"{RESPONSES}/resp_{'0' * 48}/input_items", {})
+
+
+def routes(folder: Folder, model: str, embedding: str) -> None:
+    """Versions each route takes, and paths and methods no route has."""
+    _models_routes(folder, model, embedding)
+    _chat_and_safety_versions(folder, model)
+    _language_versions(folder)
+    _nowhere(folder, model)
+    _wrong_methods(folder, model)
 
 
 def remainder(folder: Folder, model: str) -> None:
