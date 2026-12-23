@@ -3,7 +3,7 @@
 COMPOSE ?= docker compose
 UV_RUN ?= uv run
 # Not a project dependency: only the console's browser tests and the screenshots use it.
-PLAYWRIGHT ?= playwright==1.65.3
+PLAYWRIGHT ?= playwright==1.66.0
 
 FOUNDRY_PORT ?= 8020
 FOUNDRY_BASE_URL ?= http://127.0.0.1:$(FOUNDRY_PORT)
