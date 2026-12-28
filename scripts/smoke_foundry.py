@@ -212,14 +212,19 @@ def smoke_reasoning_model() -> None:
         created = http.put(path, headers=ADMIN_HEADERS, json={"model": "gpt-6.1-terra", "content_filter": None})
         require(created.status_code in (200, 201), f"expected a deployment, got {created.status_code}: {created.text}")
         try:
-            for model, expected in (("smoke-reasoning", 400), ("gpt-demo", 200)):
+            # The model is named on an answer and on no refusal.
+            for model, expected, named in (
+                ("smoke-reasoning", 400, None),
+                ("gpt-demo", 200, "gpt-4o-mini-2024-07-18"),
+            ):
                 answer = http.post(
                     "/openai/v1/responses",
                     headers=API_HEADERS,
                     json={"model": model, "input": "Return pong.", "temperature": 0.2},
                 )
                 require(answer.status_code == expected, f"{model}: expected {expected}, got {answer.status_code}")
-                require("x-ms-served-model" not in answer.headers, f"{model}: no served model expected here")
+                served = answer.headers.get("x-ms-served-model")
+                require(served == named, f"{model}: expected served model {named}, got {served}")
             asked = http.post(
                 "/openai/v1/responses",
                 headers=API_HEADERS,

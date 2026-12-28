@@ -114,6 +114,33 @@ def test_name_and_description_limits_apply_only_when_asked_for(store):
     assert created
 
 
+def test_a_refusal_names_the_blocklist_and_what_was_wrong(store):
+    """The surfaces put both in the message a caller reads."""
+    store.put("birds", "")
+    for reason, detail, draft in (
+        (reasons.TEXT_TOO_LONG, 128, ItemDraft(text="t" * 129)),
+        (reasons.ITEM_ID_TOO_LONG, 64, ItemDraft(text="t", item_id="i" * 65)),
+        (reasons.DESCRIPTION_TOO_LONG, 1024, ItemDraft(text="t", description="d" * 1025)),
+        (reasons.INVALID_REGEX, "missing ), unterminated subpattern at position 0", ItemDraft(text="(", is_regex=True)),
+    ):
+        refused = refusal(store.put_items, "birds", [draft], limits=AZURE_LIMITS)
+        assert (refused.reason, refused.name, refused.detail) == (reason, "birds", detail)
+        assert str(refused) == f"{reason}: birds"
+
+    twice = refusal(store.put_items, "birds", [ItemDraft(text="t", item_id="x")] * 2)
+    assert (twice.name, twice.detail) == ("birds", "x")
+    too_many = refusal(store.put_items, "birds", [ItemDraft(text="t")] * 101, limits=AZURE_LIMITS)
+    assert (too_many.name, too_many.detail) == ("birds", 100)
+    bad_name = refusal(store.put, "has space", "", limits=AZURE_LIMITS)
+    assert (bad_name.name, bad_name.detail) == ("has space", 64)
+    described = refusal(store.put, "birds", "d" * 1025, limits=AZURE_LIMITS)
+    assert (described.name, described.detail) == ("birds", 1024)
+
+    assert refusal(store.delete, "demo-blocklist").name == "demo-blocklist"
+    assert refusal(store.get, "missing").name == "missing"
+    assert refusal(store.get_item, "birds", "gone").name == "birds/gone"
+
+
 def test_removing_items(store):
     store.put("birds", "")
     store.put_items("birds", [ItemDraft(text="a", item_id="a"), ItemDraft(text="b", item_id="b")])
