@@ -243,7 +243,7 @@ def test_blocklist_items_are_paged_and_read_one_at_a_time(client):
     assert one.json() == {"blocklistItemId": "i3", "description": "", "text": "t3", "isRegex": False}
     for path in (f"{base}/blocklistItems/nope", "/contentsafety/text/blocklists/nope/blocklistItems/i3"):
         missing = client.get(f"{path}?{CS_VERSION}", headers=API_HEADERS)
-        assert (missing.status_code, missing.json()["error"]["code"]) == (404, "NotFound")
+        assert (missing.status_code, missing.json()["error"]["code"]) == (404, "ResourceNotFound")
     assert client.get(f"{base}/blocklistItems/i3?{CS_VERSION}").status_code == 401
     assert client.get(f"{base}/blocklistItems/i3", headers=API_HEADERS).status_code == 404
 
@@ -471,10 +471,10 @@ def test_blocklist_name_limits(client):
         )
 
     assert patch("a" * 64).status_code == 201
-    _assert_invalid(patch("a" * 65))
     assert patch("A.b_c~d-9").status_code == 201
-    _assert_invalid(patch("bad name"))
-    _assert_invalid(patch("bad%21name"))
+    for name in ("a" * 65, "bad name", "bad%21name"):
+        refused = patch(name)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (400, "InvalidResourceName"), name
 
 
 @pytest.mark.contract("CS-BLOCKLIST-LIMITS")
@@ -667,3 +667,28 @@ def test_a_literal_item_matches_where_greek_writes_its_last_letter_another_way(c
         True,
         False,
     ]
+
+
+@pytest.mark.contract("CS-BLOCKLIST-VALIDATION")
+def test_a_blocklist_refusal_has_the_code_microsoft_documents_for_it(client):
+    """https://learn.microsoft.com/en-us/azure/ai-services/content-safety/concepts/response-codes"""
+    lists = "/contentsafety/text/blocklists"
+    unknown = [
+        client.get(f"{lists}/nope?{CS_VERSION}", headers=API_HEADERS),
+        client.delete(f"{lists}/nope?{CS_VERSION}", headers=API_HEADERS),
+        client.post(ANALYZE_PATH, headers=API_HEADERS, json={"text": "hello", "blocklistNames": ["nope"]}),
+    ]
+    assert [(r.status_code, r.json()["error"]["code"]) for r in unknown] == [(404, "ResourceNotFound")] * 3
+    misnamed = client.patch(f"{lists}/not a name?{CS_VERSION}", headers=API_HEADERS, json={"description": ""})
+    assert (misnamed.status_code, misnamed.json()["error"]["code"]) == (400, "InvalidResourceName")
+
+
+@pytest.mark.contract("CS-BLOCKLIST-VALIDATION")
+def test_a_blocklist_name_in_the_body_must_be_a_string(client):
+    path = f"/contentsafety/text/blocklists/named?{CS_VERSION}"
+    for name in (7, None, ["named"]):
+        refused = client.patch(path, headers=API_HEADERS, json={"blocklistName": name, "description": "d"})
+        assert (refused.status_code, refused.json()["error"]["code"]) == (400, "InvalidRequestBody"), name
+    assert client.get(path, headers=API_HEADERS).status_code == 404
+    taken = client.patch(path, headers=API_HEADERS, json={"blocklistName": "named", "description": "d"})
+    assert taken.status_code == 201

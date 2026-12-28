@@ -1,0 +1,87 @@
+{
+  "repository": "https://github.com/Azure/azure-rest-api-specs",
+  "commit": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+  "committed": "2026-12-25",
+  "licence": {
+    "name": "MIT",
+    "path": "LICENSE",
+    "file": "LICENSE",
+    "sha256": "b37363bf2295aa0acde60ce78a60034a71a0955075fc01aa09cc23eadff44436"
+  },
+  "specs": [
+    {
+      "name": "azure-openai-2024-10-21",
+      "title": "Azure OpenAI, deployment routes",
+      "version": "2024-10-21",
+      "path": "specification/cognitiveservices/data-plane/OpenAIInference/stable/2024-10-21/inference.json",
+      "sha256": "8efc665c79a5a5e7d3137d9378da074d9956d042150a1d0a6ffc6ba95cc1bf47"
+    },
+    {
+      "name": "openai-v1",
+      "title": "Azure OpenAI v1, on an account",
+      "version": "v1",
+      "path": "specification/ai/data-plane/OpenAI.v1/azure-v1-v1-generated.json",
+      "sha256": "9fade08c5d30751828e67fecca63b3800567c802d1d6c4c91bba3d193843f7a8"
+    },
+    {
+      "name": "foundry-project-v1",
+      "title": "Microsoft Foundry v1, on a project",
+      "version": "v1",
+      "path": "specification/ai-foundry/data-plane/Foundry/openapi3/v1/microsoft-foundry-openapi3.json",
+      "sha256": "ae9e96e9fa94c1a085c6685ad50667f03f2411a278fa511a660a5fc0e9e6693b"
+    },
+    {
+      "name": "model-inference-2024-05-01-preview",
+      "title": "Azure AI Model Inference",
+      "version": "2024-05-01-preview",
+      "path": "specification/ai/data-plane/ModelInference/preview/2024-05-01-preview/openapi.json",
+      "sha256": "6a2cfd0ca1ff16b642e15903f32f5d9e770d73238b413e71ad542b3a9a1deddb"
+    },
+    {
+      "name": "content-safety-2024-09-01",
+      "title": "Azure AI Content Safety",
+      "version": "2024-09-01",
+      "path": "specification/cognitiveservices/data-plane/ContentSafety/stable/2024-09-01/contentsafety.json",
+      "sha256": "d4969093cba07c859e659d75ab8fa6a92ef0c083c8035278b1c4d3db5bf4e81c"
+    },
+    {
+      "name": "language-2026-05-01",
+      "title": "Azure AI Language, analyze text",
+      "version": "2026-05-01",
+      "path": "specification/cognitiveservices/data-plane/LanguageAnalyzeText/stable/2026-05-01/analyzetext.json",
+      "sha256": "3ccf8a2e43f190998cab4ecb86bb0c97f8993e5f1064f7cb827240fb010fc8c8"
+    }
+  ],
+  "pages": [
+    {
+      "name": "errors",
+      "url": "https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/troubleshoot-errors",
+      "dated": "2026-09-20",
+      "rules": "400 for an invalid payload or a blocked prompt, 401 for a bad key, 404 for an unknown deployment or api-version, 429"
+    },
+    {
+      "name": "quota",
+      "url": "https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/quota",
+      "dated": "2026-05-04",
+      "rules": "the x-ratelimit-* headers on every call, and retry-after-ms on a 429"
+    },
+    {
+      "name": "content-filter",
+      "url": "https://learn.microsoft.com/en-us/azure/foundry-classic/foundry-models/concepts/content-filter",
+      "dated": "2026-08-04",
+      "rules": "a blocked prompt is 400 with the code content_filter"
+    },
+    {
+      "name": "content-safety-codes",
+      "url": "https://learn.microsoft.com/en-us/azure/ai-services/content-safety/concepts/response-codes",
+      "dated": "2025-09-16",
+      "rules": "the error code Content Safety gives for each cause"
+    },
+    {
+      "name": "model-inference",
+      "url": "https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/modelinference/",
+      "dated": "2025-04-09",
+      "rules": "the 422 for parameters a model does not take"
+    }
+  ]
+}

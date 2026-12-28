@@ -32,10 +32,8 @@ from app.pii import (
     redact,
     text_elements,
 )
-from app.routing import RouteTable
+from app.routing import Refused, RouteTable
 from app.state import AppState
-
-router = RouteTable(prefix="/language", finish=functools.partial(wire.name_service, numbered=False))
 
 # The versions a live resource took on 15 December 2026. Azure has others, which were not tried.
 EARLY_API_VERSIONS = frozenset({"2022-05-01", "2023-04-01"})
@@ -51,35 +49,41 @@ def _state(request: Request) -> AppState:
     return request.app.state.foundry
 
 
-def _invalid(message: str, inner_code: str = "InvalidParameterValue") -> JSONResponse:
-    return errors.language_error(400, "InvalidRequest", message, inner_code=inner_code)
+def _invalid(message: str, inner_code: str = "InvalidParameterValue") -> Refused:
+    return Refused(errors.language_error(400, "InvalidRequest", message, inner_code=inner_code))
 
 
-async def _gates(request: Request) -> JSONResponse | None:
+async def _gate(request: Request) -> None:
+    """The route's first two checks: the caller's credential, then the api-version."""
     state = _state(request)
     failure = await authorize(request, state.config, state.jwks, "language", subscription_key_header=True)
     if failure is not None and failure.kind != "key":
-        return errors.language_error(401, failure.code, failure.message)
+        raise Refused(errors.language_error(401, failure.code, failure.message))
     if failure is not None:
-        return errors.language_error(
-            401,
-            "401",
-            "Access denied due to invalid subscription key or wrong API endpoint. Make sure to provide a valid "
-            "key in the 'Ocp-Apim-Subscription-Key' header (or 'api-key' / 'Authorization: Bearer').",
+        raise Refused(
+            errors.language_error(
+                401,
+                "401",
+                "Access denied due to invalid subscription key or wrong API endpoint. Make sure to provide a valid "
+                "key in the 'Ocp-Apim-Subscription-Key' header (or 'api-key' / 'Authorization: Bearer').",
+            )
         )
     if request.query_params.get("api-version") not in LANGUAGE_API_VERSIONS:
-        return errors.resource_not_found()
-    return None
+        raise Refused(errors.resource_not_found())
 
 
-def _refused(inner: str, message: str = "Invalid Request.") -> JSONResponse:
+# The handler runs behind the gate, and a check refuses by raising.
+router = RouteTable(prefix="/language", finish=functools.partial(wire.name_service, numbered=False), gate=_gate)
+
+
+def _refused(inner: str, message: str = "Invalid Request.") -> Refused:
     """A parameter refusal as live sent it: no x-ms-error-code, and an outer message of its own."""
     innererror = {"code": "InvalidParameterValue", "message": inner}
     error = {"code": "InvalidRequest", "message": message, "innererror": innererror}
-    return JSONResponse(status_code=400, content={"error": error})
+    return Refused(JSONResponse(status_code=400, content={"error": error}))
 
 
-def _refused_value(parameter: str) -> JSONResponse:
+def _refused_value(parameter: str) -> Refused:
     return _refused(
         f"Invalid value for parameter '{parameter}'. Check the API documentation for valid task parameters "
         "aka.ms/language-service",
@@ -91,33 +95,33 @@ def _known(names: list[str]) -> set[str]:
     return {found for name in names if (found := canonical_category(name.strip())) is not None}
 
 
-def _parse_policies(raw: Any) -> list[RedactionPolicy] | JSONResponse:
+def _parse_policies(raw: Any) -> list[RedactionPolicy]:
     if raw is None:
         return [RedactionPolicy(is_default=True)]
     if isinstance(raw, dict):
-        return _refused_value("redactionPolicies.policyKind")
+        raise _refused_value("redactionPolicies.policyKind")
     if not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
-        return _invalid("'redactionPolicies' must be a list of objects.")
+        raise _invalid("'redactionPolicies' must be a list of objects.")
     policies: list[RedactionPolicy] = []
     for item in raw:
         kind = item.get("policyKind", "characterMask")
         if kind not in POLICY_KINDS:
-            return _invalid(f"Unsupported policyKind '{kind}'. The simulator supports {', '.join(POLICY_KINDS)}.")
+            raise _invalid(f"Unsupported policyKind '{kind}'. The simulator supports {', '.join(POLICY_KINDS)}.")
         character = item.get("redactionCharacter", "*")
         if not isinstance(character, str) or character not in REDACTION_CHARACTERS:
-            return _invalid(f"'redactionCharacter' must be one of {' '.join(sorted(REDACTION_CHARACTERS))}.")
+            raise _invalid(f"'redactionCharacter' must be one of {' '.join(sorted(REDACTION_CHARACTERS))}.")
         entity_types_raw = item.get("entityTypes")
         entity_types: frozenset[str] | None = None
         if entity_types_raw is not None:
             if not isinstance(entity_types_raw, list) or not all(isinstance(e, str) for e in entity_types_raw):
-                return _invalid("'entityTypes' must be a list of strings.")
+                raise _invalid("'entityTypes' must be a list of strings.")
             resolved = {canonical_category(name) for name in entity_types_raw}
             entity_types = frozenset(name for name in resolved if name is not None)
         policies.append(
             RedactionPolicy(kind, character, entity_types=entity_types, is_default=item.get("isDefault") is True)
         )
     if sum(policy.is_default for policy in policies) != 1:
-        return _refused("Must specify one default redaction policy.")
+        raise _refused("Must specify one default redaction policy.")
     return policies
 
 
@@ -142,83 +146,75 @@ def _string_list(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-def _included(parameters: dict[str, Any]) -> set[str] | None | JSONResponse:
+def _included(parameters: dict[str, Any]) -> set[str] | None:
     """The categories asked for, or None for all of them."""
     pii_categories = parameters.get("piiCategories")
     if pii_categories is None:
         return None
     if not _string_list(pii_categories):
-        return _invalid("'piiCategories' must be a list of strings.")
+        raise _invalid("'piiCategories' must be a list of strings.")
     # A name the service does not know was ignored live, here and in the exclusions: no error, no entity.
     return _known(pii_categories)
 
 
-def _excluded(parameters: dict[str, Any], version: str, categories: set[str] | None) -> set[str] | None | JSONResponse:
+def _excluded(parameters: dict[str, Any], version: str, categories: set[str] | None) -> set[str] | None:
     excluded = parameters.get("excludePiiCategories")
     # The early versions have no exclusions: live ignored one and masked the entity.
     if excluded is None or version in EARLY_API_VERSIONS:
         return categories
     if not _string_list(excluded):
-        return _invalid("'excludePiiCategories' must be a list of strings.")
+        raise _invalid("'excludePiiCategories' must be a list of strings.")
     # An exclusion wins over an inclusion, and is applied before overlaps are resolved and before redaction.
     return (set(CATEGORIES) if categories is None else categories) - _known(excluded)
 
 
-def _parse_parameters(body: dict[str, Any], version: str) -> _Parameters | JSONResponse:
+def _parse_parameters(body: dict[str, Any], version: str) -> _Parameters:
     parameters = body.get("parameters", {})
     if not isinstance(parameters, dict):
-        return _invalid("'parameters' must be an object.")
+        raise _invalid("'parameters' must be an object.")
     model_version = parameters.get("modelVersion", "latest")
     if model_version not in ("latest", MODEL_VERSION):
-        return _invalid(f"Unsupported modelVersion '{model_version}'. Use 'latest' or '{MODEL_VERSION}'.")
+        raise _invalid(f"Unsupported modelVersion '{model_version}'. Use 'latest' or '{MODEL_VERSION}'.")
     categories = _included(parameters)
-    if isinstance(categories, JSONResponse):
-        return categories
     string_index_type = parameters.get("stringIndexType", DEFAULT_STRING_INDEX_TYPE)
     if not isinstance(string_index_type, str) or string_index_type not in STRING_INDEX_TYPES:
-        return _refused_value("stringIndexType")
+        raise _refused_value("stringIndexType")
     categories = _excluded(parameters, version, categories)
-    if isinstance(categories, JSONResponse):
-        return categories
     policies = _parse_policies(parameters.get("redactionPolicies"))
-    if isinstance(policies, JSONResponse):
-        return policies
     if version in POLICIES_IGNORED:
         policies = [RedactionPolicy(is_default=True)]
     return _Parameters(categories, string_index_type, policies)
 
 
-def _check_document(document: Any, seen_ids: set[str]) -> JSONResponse | None:
+def _check_document(document: Any, seen_ids: set[str]) -> None:
     if not isinstance(document, dict):
-        return _invalid("Each document must be an object.", "InvalidDocument")
+        raise _invalid("Each document must be an object.", "InvalidDocument")
     document_id = document.get("id")
     if not isinstance(document_id, str) or document_id == "":
-        return _invalid("Each document must have a non-empty string 'id'.", "InvalidDocument")
+        raise _invalid("Each document must have a non-empty string 'id'.", "InvalidDocument")
     if document_id in seen_ids:
-        return _invalid("Request contains duplicated document ids. Make sure each document has a unique id.")
+        raise _invalid("Request contains duplicated document ids. Make sure each document has a unique id.")
     seen_ids.add(document_id)
     if not isinstance(document.get("text"), str):
-        return _invalid(f"Document '{document_id}' must have a string 'text'.", "InvalidDocument")
+        raise _invalid(f"Document '{document_id}' must have a string 'text'.", "InvalidDocument")
     language = document.get("language")
     if language is not None and not isinstance(language, str):
-        return _invalid(f"Document '{document_id}' 'language' must be a string.", "InvalidDocument")
-    return None
+        raise _invalid(f"Document '{document_id}' 'language' must be a string.", "InvalidDocument")
 
 
-def _parse_documents(body: dict[str, Any]) -> list[dict[str, Any]] | JSONResponse:
+def _parse_documents(body: dict[str, Any]) -> list[dict[str, Any]]:
     analysis_input = body.get("analysisInput")
     documents = analysis_input.get("documents") if isinstance(analysis_input, dict) else None
     if not isinstance(documents, list) or not documents:
-        return _invalid("'analysisInput.documents' must be a non-empty list.", "MissingInputDocuments")
+        raise _invalid("'analysisInput.documents' must be a non-empty list.", "MissingInputDocuments")
     if len(documents) > MAX_DOCUMENTS:
-        return _invalid(
+        raise _invalid(
             f"Batch request contains too many records. Max {MAX_DOCUMENTS} records are permitted.",
             "InvalidDocumentBatch",
         )
     seen_ids: set[str] = set()
     for document in documents:
-        if (refused := _check_document(document, seen_ids)) is not None:
-            return refused
+        _check_document(document, seen_ids)
     return documents
 
 
@@ -233,32 +229,24 @@ def _document_problem(text: str) -> str | None:
     return None
 
 
-async def _read_body(request: Request) -> dict[str, Any] | JSONResponse:
+async def _read_body(request: Request) -> dict[str, Any]:
     try:
         body = await json_body.read(request)
     except Exception:
-        return _invalid("Request body must be valid JSON.", "InvalidRequestBodyFormat")
+        raise _invalid("Request body must be valid JSON.", "InvalidRequestBodyFormat") from None
     if not isinstance(body, dict):
-        return _invalid("Request body must be a JSON object.", "InvalidRequestBodyFormat")
+        raise _invalid("Request body must be a JSON object.", "InvalidRequestBodyFormat")
     if body.get("kind") != "PiiEntityRecognition":
-        return _invalid(f"Unsupported kind '{body.get('kind')}'. The simulator implements only 'PiiEntityRecognition'.")
+        raise _invalid(f"Unsupported kind '{body.get('kind')}'. The simulator implements only 'PiiEntityRecognition'.")
     return body
 
 
 @router.post("/:analyze-text")
 async def analyze_text(request: Request) -> Response:
-    if (gate := await _gates(request)) is not None:
-        return gate
     body = await _read_body(request)
-    if isinstance(body, JSONResponse):
-        return body
     version = request.query_params["api-version"]
     parameters = _parse_parameters(body, version)
-    if isinstance(parameters, JSONResponse):
-        return parameters
     documents = _parse_documents(body)
-    if isinstance(documents, JSONResponse):
-        return documents
 
     typed = version not in EARLY_API_VERSIONS
     masked = version not in POLICIES_IGNORED

@@ -300,6 +300,11 @@ The complete supported/adapted/deferred boundary is kept in
 [docs/SCOPE.md](docs/SCOPE.md) and locked by
 [contracts/contract_matrix.yml](contracts/contract_matrix.yml).
 
+[CONFORMANCE.md](CONFORMANCE.md) is the evidence: every operation in Microsoft's
+published API specifications, marked conformant, deviating or not implemented,
+with the rule behind each deviation. `make conformance` regenerates it, and the
+gate fails if the simulator no longer matches it.
+
 ## Surfaces
 
 An Azure URL keeps its path and query string here: replace
@@ -440,6 +445,7 @@ Docker, [gitleaks](https://github.com/gitleaks/gitleaks) and
 | `make test-console` | Uses the [console](docs/CONSOLE.md) in headless Chromium against its own simulator: refreshes, the playground, every form, and each page at desktop and phone width |
 | `make lint` | Runs [ruff](https://docs.astral.sh/ruff/) (format and lint checks), [ty](https://docs.astral.sh/ty/), shellcheck and yamllint |
 | `make local-ci` | Runs gitleaks, then `lint`, `test`, `test-console`, `compose-config`, `provider-check` and `verify-test` |
+| `make conformance` | Sends requests built from Microsoft's [vendored API specifications](contracts/azure/README.md), judges every reply against them and rewrites [CONFORMANCE.md](CONFORMANCE.md). Takes seconds, offline; `make test` runs the same suite |
 | `make journey` | Runs the [worked example](docs/JOURNEY.md) against its own simulator on port 8040 (`JOURNEY_PORT`), which stays up until `make journey-down`. Needs Docker; not part of `local-ci` |
 | `make replay` | Builds the image, starts it on a free port and checks that it answers the recorded live requests as Azure did. Needs Docker; not part of `local-ci` |
 | `make scan` | Builds the image and scans it and the Dockerfile with [Trivy](https://trivy.dev); fails on a HIGH or CRITICAL vulnerability that has a fix, a secret in the image or a Dockerfile misconfiguration. Writes the full report and a CycloneDX SBOM to `.run/scan/`. Needs Trivy and network access; not part of `local-ci` |
@@ -481,6 +487,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and
 - APIM pairing: [examples/apim-integration](examples/apim-integration/README.md)
 - Architecture decisions: [docs/adr](docs/adr/)
 - Azure vocabulary map: [docs/FOUNDRY-TERM-MAP.md](docs/FOUNDRY-TERM-MAP.md)
+- Conformance to Microsoft's published contracts: [CONFORMANCE.md](CONFORMANCE.md)
 - Content safety guide: [docs/CONTENT-SAFETY.md](docs/CONTENT-SAFETY.md)
 - Faults and reset: [docs/FAULTS-AND-RESET.md](docs/FAULTS-AND-RESET.md)
 - Measured performance and repeatable profiling: [docs/FOUNDRY-PERFORMANCE.md](docs/FOUNDRY-PERFORMANCE.md)

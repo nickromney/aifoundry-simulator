@@ -266,3 +266,16 @@ def test_items_sent_with_one_id_are_listed_to_the_end_and_deleted_one_at_a_time(
     assert client.delete(f"{path}/fc_same", headers=API_HEADERS).status_code == 200
     left = client.get(path, params={"order": "asc"}, headers=API_HEADERS).json()["data"]
     assert [item["call_id"] for item in left] == ["call_1", "call_2", "call_3"]
+
+
+@pytest.mark.contract("V1-CONVERSATIONS")
+def test_a_message_the_caller_sent_is_listed_as_completed(client):
+    """As the contract requires of a conversation's items, and as live listed a response's (live_surfaces.json 4p-all)."""
+    message = {"type": "message", "role": "user", "content": "hello"}
+    made = client.post(f"{PROJECT_V1}/conversations", headers=API_HEADERS, json={"items": [message]}).json()
+    answered = client.post(
+        f"{V1}/responses", headers=API_HEADERS, json={"model": "gpt-demo", "input": [message]}
+    ).json()
+    lists = (f"{PROJECT_V1}/conversations/{made['id']}/items", f"{V1}/responses/{answered['id']}/input_items")
+    for path in lists:
+        assert [item["status"] for item in client.get(path, headers=API_HEADERS).json()["data"]] == ["completed"], path

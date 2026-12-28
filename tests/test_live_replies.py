@@ -46,9 +46,7 @@ NOT_SIMULATED = {
     *(f".{name}" for name in "access_programs agent_reference prompt_cache_retention tool_usage".split()),
     ".output.response_id",
     ".output.phase",
-    ".output.content.logprobs",
     ".obfuscation",
-    ".usage.input_tokens_details.cache_write_tokens",
     ".content_filters.content_filter_raw",
     ".content_filters.content_filter_offsets",
     ".error.content_filters.content_filter_offsets",
@@ -672,3 +670,20 @@ def test_the_capture_parser_can_keep_ids_apart_and_the_framing(tmp_path):
     assert stable["framing"] == {"labels": ["response.created", "response.completed"], "done": 1}
     # The same id is the same pseudonym across captures; another id gets the next one.
     assert live_fixture.capture(tmp_path, "j", ids)["body"] == {"id": "resp_2", "previous": "resp_1"}
+
+
+def test_a_text_part_has_the_empty_logprobs_live_sends(client):
+    """The contract requires the field on a streamed part (OpenAI.OutputContentOutputTextContent)."""
+    path, body = f"{PROJECT}/openai/v1/responses", {"model": "gpt-demo", "input": "hello"}
+    reply = client.post(path, headers=API_HEADERS, json=body).json()
+    assert reply["output"][-1]["content"][0]["logprobs"] == []
+    events = sse_data_events(client.post(path, headers=API_HEADERS, json={**body, "stream": True}))
+    parts = [event["part"] for event in events if event["type"].startswith("response.content_part.")]
+    assert [part["logprobs"] for part in parts] == [[], []]
+
+
+def test_usage_counts_the_tokens_written_to_the_cache_as_live_does(client):
+    """The project's contract requires the field (OpenAI.ResponseUsageInputTokensDetails); nothing is cached here."""
+    body = {"model": "gpt-demo", "input": "hello"}
+    reply = client.post(f"{PROJECT}/openai/v1/responses", headers=API_HEADERS, json=body).json()
+    assert reply["usage"]["input_tokens_details"] == {"cache_write_tokens": 0, "cached_tokens": 0}

@@ -386,7 +386,7 @@ def responses_payload(
                 "id": f"msg_{uuid.uuid4().hex[:24]}",
                 "status": status,
                 "role": "assistant",
-                "content": [{"type": "output_text", "text": completion, "annotations": []}],
+                "content": [{"type": "output_text", "text": completion, "annotations": [], "logprobs": []}],
             }
         )
     output_tokens += reasoning_tokens
@@ -423,7 +423,7 @@ def responses_payload(
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": input_tokens + output_tokens,
-            "input_tokens_details": {"cached_tokens": 0},
+            "input_tokens_details": {"cache_write_tokens": 0, "cached_tokens": 0},
             "output_tokens_details": {"reasoning_tokens": reasoning_tokens},
         },
     }
@@ -437,7 +437,7 @@ def refuse_response(payload: dict[str, Any]) -> None:
             "id": f"msg_{uuid.uuid4().hex[:24]}",
             "status": "incomplete",
             "role": "assistant",
-            "content": [{"type": "output_text", "text": REFUSAL, "annotations": []}],
+            "content": [{"type": "output_text", "text": REFUSAL, "annotations": [], "logprobs": []}],
         }
     ]
     payload["output_text"] = REFUSAL
@@ -448,7 +448,7 @@ def refuse_response(payload: dict[str, Any]) -> None:
         "input_tokens": 0,
         "output_tokens": 0,
         "total_tokens": 0,
-        "input_tokens_details": {"cached_tokens": 0},
+        "input_tokens_details": {"cache_write_tokens": 0, "cached_tokens": 0},
         "output_tokens_details": {"reasoning_tokens": 0},
     }
 

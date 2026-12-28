@@ -34,6 +34,10 @@ It does not mean "my prompts, thresholds, quotas or filters work".
 | **Not checked** | No evidence either way in this repository |
 | **Choice** | The simulator's own design. Azure does not do this |
 
+[CONFORMANCE.md](../CONFORMANCE.md) holds every route to Microsoft's published API
+specifications, operation by operation. It shows where the simulator departs from
+the document, and where the live service was recorded departing from it too.
+
 ## Area by area
 
 | Area | Simulator | Live Azure | For your tests | How we know |

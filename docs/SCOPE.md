@@ -140,7 +140,7 @@ Labels follow the sibling APIM simulator's discipline, enforced by
     fails the load and the message lists the known ones
 - Names that arrive inside a request are checked when the request is served,
   not when config or management resources are written: `blocklistNames` in a
-  `text:analyze` body (404 `NotFound` for an unknown list), the deployment name
+  `text:analyze` body (404 `ResourceNotFound` for an unknown list), the deployment name
   in an `/openai/deployments/{name}/...` path (404 `DeploymentNotFound`, 400
   for a deployment of the wrong kind), `model` in `/openai/v1` bodies (404
   `DeploymentNotFound`, as live), and `model` in `/models` bodies (404

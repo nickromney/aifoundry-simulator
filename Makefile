@@ -26,7 +26,7 @@ ARCHIVE_BASE = rm -rf $(PERF_DIR)/base && mkdir -p $(PERF_DIR)/base && git archi
 
 # `make help` is generated from the ## comments, under the ##@ headings. Keep targets
 # sorted within each heading, and the verification skill last: its targets are in the include.
-.PHONY: benchmark benchmark-compare build compose-config diagrams down fmt fuzz golden-check help hooks journey journey-down lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show oracle-compare pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc replay restart scan screenshots smoke smoke-cache smoke-foundry smoke-safety test test-console test-console-browser up up-keyless
+.PHONY: benchmark benchmark-compare build compose-config conformance diagrams down fmt fuzz golden-check help hooks journey journey-down lint lint-check lint-shell lint-yaml local-ci logs mutation mutation-clean mutation-gate mutation-show oracle-compare pairing-down pairing-smoke pairing-up prereqs profile provider-check provider-contract provider-testacc replay restart scan screenshots smoke smoke-cache smoke-foundry smoke-safety test test-console test-console-browser up up-keyless
 
 ##@ Stack lifecycle
 
@@ -86,6 +86,9 @@ compose-config: ## Validate the compose files
 	$(COMPOSE) config --quiet
 	$(JOURNEY_COMPOSE) config --quiet
 	$(MAKE) -C examples/apim-integration config
+
+conformance: ## Hold the simulator to Microsoft's published contracts and rewrite CONFORMANCE.md
+	$(UV_RUN) --extra dev python -m scripts.conformance
 
 diagrams: ## Draw the README diagram (needs D2)
 	@set -e; for theme in light dark; do \
