@@ -80,7 +80,10 @@ token endpoint here.
 - Each trusted issuer sets exactly one of `jwks_uri` (fetched over HTTP,
   cached for `jwks_cache_ttl_seconds`, default 300) or `public_key_file`
   (a PEM RSA public key, for tests and standalone runs). An unknown `kid`
-  triggers one JWKS refetch for key rotation, then fails closed.
+  triggers one JWKS refetch for key rotation, at most once every 10 seconds
+  per `jwks_uri`, then fails closed. The limit covers only these extra
+  refetches: a missing or expired cache is always fetched, so with
+  `jwks_cache_ttl_seconds` at 0 every request fetches.
 - Tokens must be RS256, carry a trusted `iss`, an `aud` from `audiences`,
   and a valid `exp`/`nbf` (`clock_skew_seconds`, default 60).
 - Roles per surface:

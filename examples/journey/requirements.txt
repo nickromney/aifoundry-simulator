@@ -1,7 +1,7 @@
 # Pinned to the root uv.lock, with hashes. Only openai and what it needs.
 # Regenerate after the lock changes (the version is the one uv.lock holds for openai):
 #   uv export --extra dev --no-emit-project --no-hashes > /tmp/constraints.txt
-#   echo openai==3.61.0 | uv pip compile - --constraint /tmp/constraints.txt \
+#   echo openai==3.74.0 | uv pip compile - --constraint /tmp/constraints.txt \
 #     --generate-hashes --python-version 3.13 --no-header
 # The "# via" comments that uv adds are removed.
 annotated-types==0.8.0 \
@@ -128,9 +128,9 @@ jiter==0.19.0 \
     --hash=sha256:fcce75459e06cf811395581f6d256e2535d165ec4d223b809115a59b4ea6f398 \
     --hash=sha256:fdc0a6ddcc9228a0955b350509041c9321af91e928c918402d0212d5fd315355 \
     --hash=sha256:fe16c8e0caf7513c6b4e1c6466761b153aa16c4e18a84ddcf6dcf731b2bace1a
-openai==3.61.0 \
-    --hash=sha256:4a89e02f1076c46b95c8e8c7ab86626b9c4f4ab4fa326943c49d1f764947ada1 \
-    --hash=sha256:8a43220fd5c0325a2d1bd1dcfc5dd30898313cf6e889dfb57d5467fb000421d0
+openai==3.74.0 \
+    --hash=sha256:00a2ac64c0446979fde0b9700d79979c16321fb5686a83f30de0890f771de10f \
+    --hash=sha256:b85914fb983ca1954b69ebdbb97fe9a86900df9c199ea34921ad285d63ed4b53
 pydantic==2.14.4 \
     --hash=sha256:653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc \
     --hash=sha256:7c19f1d46f8accf55a4617a6116e1ade64840870f397b846a2c53fb9019414ba

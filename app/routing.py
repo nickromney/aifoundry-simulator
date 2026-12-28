@@ -11,7 +11,6 @@ route; the simulator never answered HEAD on its API, so it is taken off again.
 from __future__ import annotations
 
 import functools
-import re
 from collections.abc import Awaitable, Callable
 
 from starlette.requests import Request
@@ -34,10 +33,6 @@ class RouteTable:
             route = Route(self.prefix + path, self._finished(endpoint), methods=[method], name=name)
             assert route.methods is not None, "Route sets methods when it is given them"
             route.methods.discard("HEAD")
-            # Starlette ends the pattern with "$", which also matches before a final line break.
-            pattern = route.path_regex.pattern
-            assert pattern.endswith("$"), "Starlette anchors a route's pattern with $"
-            route.path_regex = re.compile(pattern[:-1] + r"\Z")
             self.routes.append(route)
             return endpoint
 

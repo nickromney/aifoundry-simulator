@@ -1,8 +1,8 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 ARG PYTHON_BUILD_IMAGE=dhi.io/python:3.13-debian13-dev
 ARG PYTHON_RUNTIME_IMAGE=dhi.io/python:3.13-debian13
 # The same digest-pinned uv as the root Dockerfile.
-FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 FROM ${PYTHON_BUILD_IMAGE} AS builder
 ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never

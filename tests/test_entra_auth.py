@@ -23,7 +23,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 from starlette.testclient import TestClient
 
-from app import http_client
+from app import auth, http_client
 from app.auth import INVALID_TOKEN_MESSAGE
 from app.config import ConfigError, load_config
 from tests.conftest import (
@@ -102,6 +102,23 @@ class JwksServer:
             raise http_client.TransportError("connection refused")
         body = json.dumps({"keys": [pair.jwk() for pair in self.keypairs]}).encode()
         return http_client.HttpResponse(self.status, Message(), body)
+
+
+class Clock:
+    """Stands in for ``app.auth``'s ``time``: it moves only when a test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch) -> Clock:
+    fake = Clock()
+    monkeypatch.setattr(auth, "time", fake)
+    return fake
 
 
 def entra_config(
@@ -300,7 +317,7 @@ def test_jwks_is_cached(entra_client, keys):
 
 
 @pytest.mark.contract("AOAI-ENTRA-AUTH")
-def test_unknown_kid_refetches_once_then_fails_closed(entra_client, keys):
+def test_unknown_kid_refetches_once_then_fails_closed(entra_client, keys, clock):
     server = JwksServer(keys)
     client = entra_client(server)
     assert client.post(CHAT_PATH, headers=bearer(keys.token()), json=chat_body("hello")).status_code == 200
@@ -312,7 +329,30 @@ def test_unknown_kid_refetches_once_then_fails_closed(entra_client, keys):
 
     rotated = Keypair("kid-two")
     server.keypairs.append(rotated)
+    clock.now += auth.UNKNOWN_KID_REFETCH_SECONDS
     assert client.post(CHAT_PATH, headers=bearer(rotated.token()), json=chat_body("hello")).status_code == 200
+    assert server.requests == 3
+
+
+@pytest.mark.contract("AOAI-ENTRA-AUTH")
+@pytest.mark.parametrize("issuer_down", [False, True])
+def test_made_up_kids_share_one_refetch_until_the_cooldown_ends(entra_client, keys, clock, issuer_down):
+    server = JwksServer(keys)
+    client = entra_client(server)
+    assert client.post(CHAT_PATH, headers=bearer(keys.token()), json=chat_body("hello")).status_code == 200
+    assert server.requests == 1
+
+    server.fail = issuer_down
+    for number in range(20):
+        made_up = bearer(keys.token(headers={"kid": f"made-up-{number}"}))
+        assert_invalid_token(client.post(CHAT_PATH, headers=made_up, json=chat_body("hello")))
+    assert server.requests == 2
+    # A key already held still verifies, and costs no fetch.
+    assert client.post(CHAT_PATH, headers=bearer(keys.token()), json=chat_body("hello")).status_code == 200
+    assert server.requests == 2
+
+    clock.now += auth.UNKNOWN_KID_REFETCH_SECONDS
+    assert_invalid_token(client.post(CHAT_PATH, headers=made_up, json=chat_body("hello")))
     assert server.requests == 3
 
 

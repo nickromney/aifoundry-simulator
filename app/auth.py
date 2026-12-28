@@ -47,6 +47,8 @@ Surface = Literal["inference", "content_safety", "language"]
 
 ALLOWED_ALGORITHMS = ("RS256",)
 JWKS_FETCH_TIMEOUT_SECONDS = 5.0
+# The kid is read before the signature is checked, so anyone can name one no issuer has.
+UNKNOWN_KID_REFETCH_SECONDS = 10.0
 
 # Azure OpenAI's wire message for a rejected Entra token. Microsoft Learn does
 # not publish this body; the text matches what the service returns in practice
@@ -87,6 +89,7 @@ class JwksCache:
 
     send: Callable[..., http_client.HttpResponse] = http_client.send
     _jwks: dict[str, tuple[float, dict[str, Any]]] = field(default_factory=dict)
+    _unknown_kid_refetch: dict[str, float] = field(default_factory=dict)
     _pem: dict[str, Any] = field(default_factory=dict)
     _locks: dict[str, asyncio.Lock] = field(default_factory=dict)
 
@@ -128,9 +131,12 @@ class JwksCache:
                 self._jwks[uri] = (now, await self._fetch(uri))
                 refetched = True
             keys = self._jwks[uri][1]
-            if kid not in keys and not refetched:
+            last = self._unknown_kid_refetch.get(uri)
+            cooling = last is not None and now - last < UNKNOWN_KID_REFETCH_SECONDS
+            if kid not in keys and not refetched and not cooling:
                 # Unknown kid on a fresh cache: the issuer may have rotated.
-                # Refetch exactly once, then fail closed.
+                # Refetch once per cooldown, whether or not the fetch succeeds, then fail closed.
+                self._unknown_kid_refetch[uri] = now
                 self._jwks[uri] = (time.monotonic(), await self._fetch(uri))
                 keys = self._jwks[uri][1]
             return keys.get(kid)
