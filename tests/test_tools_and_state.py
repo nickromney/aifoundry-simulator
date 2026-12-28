@@ -875,3 +875,24 @@ def test_a_call_cut_by_the_token_limit_reports_no_more_tokens_than_the_limit(cli
     tool = {"type": "function", "name": long_name, "parameters": {"type": "object", "properties": {}}}
     reply = respond(client, input="x", tools=[tool], tool_choice="required", max_output_tokens=16).json()
     assert (reply["status"], reply["usage"]["output_tokens"]) == ("incomplete", 16)
+
+
+@pytest.mark.contract("V1-CONVERSATIONS")
+def test_a_conversation_update_without_metadata_is_refused_and_keeps_what_it_had(client):
+    made = client.post(f"{PROJECT_V1}/conversations", headers=API_HEADERS, json={"metadata": {"team": "a"}}).json()
+    path = f"{PROJECT_V1}/conversations/{made['id']}"
+    refused = client.post(path, headers=API_HEADERS, json={})
+    assert (refused.status_code, refused.json()["error"]["param"]) == (400, "metadata")
+    assert client.get(path, headers=API_HEADERS).json()["metadata"] == {"team": "a"}
+    # The contract lets it be null, which clears it.
+    assert client.post(path, headers=API_HEADERS, json={"metadata": None}).json()["metadata"] == {}
+
+
+@pytest.mark.contract("V1-CONVERSATIONS")
+def test_a_conversations_safety_identifier_must_be_a_string(client):
+    def create(value):
+        return client.post(f"{PROJECT_V1}/conversations", headers=API_HEADERS, json={"safety_identifier": value})
+
+    for value in (7, ["user-1"], {"id": "user-1"}):
+        assert (create(value).status_code, create(value).json()["error"]["param"]) == (400, "safety_identifier"), value
+    assert create("user-1").status_code == create(None).status_code == 200

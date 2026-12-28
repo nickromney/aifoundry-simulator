@@ -449,6 +449,8 @@ def _conversation_missing(request: Request, conversation_id: str, *, items: bool
 async def v1_create_conversation(request: Request) -> Response:
     body = await _conversation_body(request)
     metadata = _metadata(body)
+    if not isinstance(body.get("safety_identifier"), str | None):
+        raise refusals.own_words("'safety_identifier' must be a string.", param="safety_identifier")
     entries = _conversation_entries(body, required=False)
     return JSONResponse(content=_state(request).conversations.create(metadata, entries))
 
@@ -468,7 +470,11 @@ async def v1_update_conversation(request: Request) -> Response:
     conversation_id = request.path_params["conversation_id"]
     body = await _conversation_body(request)
     metadata = _metadata(body)
-    resource = _state(request).conversations.set_metadata(conversation_id, metadata)
+    conversations = _state(request).conversations
+    # A missing conversation outranks a missing field.
+    if "metadata" not in body and conversations.get(conversation_id) is not None:
+        raise refusals.own_words("'metadata' is required (an object or null).", param="metadata")
+    resource = conversations.set_metadata(conversation_id, metadata)
     if resource is None:
         raise _conversation_missing(request, conversation_id)
     return JSONResponse(content=resource)

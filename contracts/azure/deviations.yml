@@ -1,0 +1,240 @@
+# Where the simulator departs from Microsoft's published contract, and why.
+#
+# A finding is a line the conformance suite prints. It is named here in full, or
+# by its start and a "*". Do not list one that a recording of the live service
+# explains: the suite finds those itself (scripts/conformance/recordings.py).
+#
+# kind: gap     = the simulator is wrong, or unproven, against the contract. priority 1 is the most worth mending
+#       limit   = not simulated. The simulator refuses it openly and does not answer something untrue
+#       doubt   = the contract is contradicted, by itself or by other evidence, so the simulator does not follow it
+#
+# tests/test_conformance.py fails on a finding that nothing explains, and on a
+# line here that no longer describes anything.
+deviations:
+  # --- Gaps, the most worth mending first
+
+  - id: content-filter-offsets
+    kind: gap
+    priority: 2
+    contracts: [openai-v1]
+    findings:
+      - "reply /content_filters/*: missing 'content_filter_offsets'"
+      - "stream response.completed /response/content_filters/*: missing 'content_filter_offsets'"
+    why: >-
+      the character ranges a verdict covers are required and are left out; the recorded service counts a prompt with its
+      hidden instructions, so an honest value needs a decision
+    source: "#/components/schemas/AzureContentFilterForResponsesAPI/required"
+
+  - id: model-inference-tools
+    kind: gap
+    priority: 2
+    contracts: [model-inference-2024-05-01-preview]
+    findings:
+      - "field 'tools': refused (422)"
+      - "field 'tool_choice': refused (422)"
+      - "field 'response_format': refused (422)"
+      - "reply status: 422 to a valid request"
+    why: tools and structured output work on every other chat route, and are refused on this one for a Mistral deployment
+    source: "#/definitions/ChatCompletionsOptions/properties"
+
+  - id: project-response-fields
+    kind: gap
+    priority: 2
+    contracts: [foundry-project-v1]
+    findings:
+      - "reply /: missing 'access_programs'"
+      - "reply /: missing 'agent_reference'"
+      - "stream response.created /response: missing 'access_programs'"
+      - "stream response.in_progress /response: missing 'access_programs'"
+      - "stream response.completed /response: missing 'access_programs'"
+    why: a project's response lacks two required fields that name account features the simulator does not have
+    source: "#/components/schemas/OpenAI.Response/required"
+
+  - id: project-response-extra-fields
+    kind: gap
+    priority: 3
+    contracts: [foundry-project-v1]
+    findings:
+      - "reply /: undocumented field 'store'"
+      - "reply /: undocumented field 'frequency_penalty'"
+      - "reply /: undocumented field 'presence_penalty'"
+    why: the account's fields are sent through a project too, where neither the contract nor the recorded JSON reply has them
+    source: "#/components/schemas/OpenAI.Response/properties"
+
+  - id: v1-version-refusal
+    kind: gap
+    priority: 2
+    contracts: [openai-v1]
+    findings: ["unserved api-version: status 400 where 404 is documented"]
+    why: a version the v1 surface does not serve gets a refusal of the simulator's own; no recording has one
+    source: https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/troubleshoot-errors
+
+  - id: project-response-deleted
+    kind: gap
+    priority: 2
+    contracts: [foundry-project-v1]
+    findings: ['reply /object: "response.deleted" is not a documented value']
+    why: a project's delete answers with the account's `response.deleted`, where its contract always has `response`
+    source: "#/components/schemas/DeleteResponseResult/properties/object"
+
+  - id: indirect-attack-verdict
+    kind: gap
+    priority: 3
+    contracts: [azure-openai-2024-10-21, openai-v1]
+    findings: ["reply /prompt_filter_results/*/content_filter_results: undocumented field 'indirect_attack'"]
+    why: >-
+      the verdict of the indirect attack filter is sent under a name neither chat schema has, and no recording shows it
+      in a reply
+    source: https://learn.microsoft.com/en-us/azure/foundry-classic/foundry-models/concepts/content-filter
+
+  # --- Not simulated, and refused
+
+  - id: chat-fields-not-simulated
+    kind: limit
+    contracts: [azure-openai-2024-10-21, openai-v1, foundry-project-v1]
+    operations:
+      - POST /deployments/{deployment-id}/chat/completions
+      - POST /chat/completions
+      - POST /openai/v1/chat/completions
+    findings:
+      - "field 'audio': refused (400)"
+      - "field 'data_sources': refused (400)"
+      - "field 'function_call': refused (400)"
+      - "field 'functions': refused (400)"
+      - "field 'logit_bias': refused (400)"
+      - "field 'logprobs': refused (400)"
+      - "field 'metadata': refused (400)"
+      - "field 'modalities': refused (400)"
+      - "field 'moderation': refused (400)"
+      - "field 'prediction': refused (400)"
+      - "field 'prompt_cache_key': refused (400)"
+      - "field 'prompt_cache_options': refused (400)"
+      - "field 'prompt_cache_retention': refused (400)"
+      - "field 'routing_config': refused (400)"
+      - "field 'safety_identifier': refused (400)"
+      - "field 'store': refused (400)"
+      - "field 'top_logprobs': refused (400)"
+      - "field 'user_security_context': refused (400)"
+      - "field 'verbosity': refused (400)"
+      - "field 'web_search_options': refused (400)"
+    why: documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)
+
+  - id: responses-fields-not-simulated
+    kind: limit
+    contracts: [openai-v1, foundry-project-v1]
+    operations: [POST /responses, POST /openai/v1/responses]
+    findings:
+      - "field 'access_programs': refused (400)"
+      - "field 'agent_reference': refused (400)"
+      - "field 'agent_session_id': refused (400)"
+      - "field 'background': refused (400)"
+      - "field 'background_options': refused (400)"
+      - "field 'context_management': refused (400)"
+      - "field 'image': refused (400)"
+      - "field 'max_tool_calls': refused (400)"
+      - "field 'moderation': refused (400)"
+      - "field 'prompt': refused (400)"
+      - "field 'prompt_cache_options': refused (400)"
+      - "field 'prompt_cache_retention': refused (400)"
+      - "field 'routing_config': refused (400)"
+      - "field 'stream_options': refused (400)"
+      - "field 'structured_inputs': refused (400)"
+      - "field 'top_logprobs': refused (400)"
+      - "field 'user_security_context': refused (400)"
+    why: documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)
+
+  - id: background-responses
+    kind: limit
+    contracts: [openai-v1, foundry-project-v1]
+    operations:
+      - POST /responses/{response_id}/cancel
+      - POST /openai/v1/responses/{response_id}/cancel
+    findings: ["reply status: 400 to a valid request"]
+    why: only a background response can be cancelled, and the simulator makes none, so every cancel is refused
+
+  - id: model-inference-modalities
+    kind: limit
+    contracts: [model-inference-2024-05-01-preview]
+    findings: ["field 'modalities': refused (422)"]
+    why: text only; the contract gives 422 for modalities a model does not have
+    source: "#/definitions/ChatCompletionsOptions/properties/modalities"
+
+  - id: embedding-input-type
+    kind: limit
+    contracts: [azure-openai-2024-10-21, model-inference-2024-05-01-preview]
+    findings: ["field 'input_type': refused (400)"]
+    why: documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)
+
+  # --- The contract is in doubt
+
+  - id: embedding-model-type
+    kind: doubt
+    contracts: [openai-v1]
+    operations: [POST /embeddings]
+    findings: ["wrong type for 'model': status 404 where 400 is documented"]
+    why: >-
+      a `model` that is not a string is an unknown deployment, as the service was recorded answering on the Model
+      Inference route (`live_surfaces.json 5e-model-number-inference`)
+    source: https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/troubleshoot-errors
+
+  - id: chat-stream-usage
+    kind: doubt
+    contracts: [azure-openai-2024-10-21]
+    findings: ["stream /: undocumented field 'usage'"]
+    why: >-
+      the request documents `stream_options.include_usage`, and the chunk schema has nowhere to put the usage; the
+      recorded v1 stream carries it on every chunk (`live_v1.json chat-stream`)
+    source: "#/components/schemas/createChatCompletionStreamResponse"
+
+  - id: model-inference-stream-fields
+    kind: doubt
+    contracts: [model-inference-2024-05-01-preview]
+    findings:
+      - "stream /: undocumented field 'system_fingerprint'"
+      - "stream /choices/*/delta: undocumented field 'refusal'"
+    why: an Azure OpenAI model streams these through the v1 route (`live_v1.json chat-stream`), and this route serves the same models
+    source: "#/definitions/StreamingChatCompletionsUpdate"
+
+  - id: model-inference-refusal-body
+    kind: doubt
+    contracts: [model-inference-2024-05-01-preview]
+    operations: [POST /chat/completions]
+    findings:
+      - "refusal /: missing 'error'"
+      - "refusal /: undocumented field 'code'"
+      - "refusal /: undocumented field 'message'"
+      - "refusal /: undocumented field 'param'"
+      - "refusal /: undocumented field 'status'"
+      - "refusal /: undocumented field 'type'"
+    why: >-
+      the document wraps every error in `error`, and Microsoft's REST reference for the same API shows a blocked prompt
+      without it; the simulator sends the reference's form for a Mistral deployment
+    source: https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/modelinference/
+
+  - id: project-item-lists
+    kind: doubt
+    contracts: [foundry-project-v1]
+    findings:
+      - "reply /: undocumented field 'object'"
+      - 'reply /data/*/type: "message" selects no documented subtype'
+      - 'reply /type: "message" selects no documented subtype'
+    why: >-
+      the document describes the same items two ways: `POST .../items` answers with `object` and items of type
+      `message`, and these reads have neither
+    source: "#/components/schemas/OpenAI.ConversationItemList"
+
+  - id: arguments-done-name
+    kind: doubt
+    contracts: [foundry-project-v1]
+    findings: ["stream response.function_call_arguments.done /: undocumented field 'name'"]
+    why: the account's document has the event with `name`, which the OpenAI client declares, and the project's has it without
+    source: "#/components/schemas/OpenAI.ResponseFunctionCallArgumentsDoneEvent"
+
+# Operations the simulator refuses because the service was recorded refusing them, whatever the contract lists.
+refused_as_recorded:
+  - contract: openai-v1
+    paths: /conversations
+    recording: live_last.json 9-conversation-create
+  - contract: foundry-project-v1
+    paths: /openai/v1/embeddings
+    recording: live_surfaces.json 5e-project

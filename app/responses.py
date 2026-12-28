@@ -108,6 +108,7 @@ def _input_entry(raw_item: Any, field: str) -> Entry:
     item = {
         "id": f"msg_{uuid.uuid4().hex[:24]}",
         "type": "message",
+        "status": "completed",
         "role": role,
         "content": [{"type": part_type, "text": text}],
     }
