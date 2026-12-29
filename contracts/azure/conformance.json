@@ -3,16 +3,16 @@
   "commit": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
   "totals": {
     "operations": 506,
-    "conformant": 8,
-    "deviations": 33,
+    "conformant": 6,
+    "deviations": 35,
     "not implemented": 465,
     "without a gap": 27,
-    "checks": 2649,
+    "checks": 2996,
     "deviation lines": {
       "gap": 32,
-      "limit": 69,
-      "doubt": 15,
-      "recorded": 218
+      "limit": 143,
+      "doubt": 25,
+      "recorded": 220
     }
   },
   "contracts": {
@@ -26,7 +26,7 @@
         "deviations": 2,
         "not implemented": 4,
         "without a gap": 1,
-        "checks": 299,
+        "checks": 307,
         "deviation lines": {
           "gap": 1,
           "limit": 7,
@@ -39,10 +39,10 @@
           "operation": "POST /deployments/{deployment-id}/chat/completions",
           "id": "ChatCompletions_Create",
           "status": "deviations",
-          "checks": 264,
+          "checks": 272,
           "areas": {
             "valid requests": 31,
-            "request fields": 81,
+            "request fields": 89,
             "invalid requests": 96,
             "credentials": 8,
             "names and versions": 12,
@@ -297,12 +297,12 @@
         "deviations": 9,
         "not implemented": 97,
         "without a gap": 0,
-        "checks": 934,
+        "checks": 1070,
         "deviation lines": {
           "gap": 13,
-          "limit": 23,
+          "limit": 39,
           "doubt": 1,
-          "recorded": 115
+          "recorded": 116
         }
       },
       "operations": [
@@ -310,10 +310,10 @@
           "operation": "POST /chat/completions",
           "id": "createChatCompletion",
           "status": "deviations",
-          "checks": 347,
+          "checks": 391,
           "areas": {
             "valid requests": 31,
-            "request fields": 115,
+            "request fields": 159,
             "invalid requests": 148,
             "credentials": 8,
             "names and versions": 8,
@@ -538,10 +538,10 @@
           "operation": "POST /embeddings",
           "id": "createEmbedding",
           "status": "deviations",
-          "checks": 78,
+          "checks": 82,
           "areas": {
             "valid requests": 6,
-            "request fields": 12,
+            "request fields": 16,
             "invalid requests": 32,
             "credentials": 8,
             "names and versions": 8,
@@ -630,6 +630,13 @@
               "kind": "recorded",
               "why": "the service was recorded doing the same (`live_v1.json embeddings-unknown`)",
               "citation": "openai-v1.json#/paths/~1embeddings/post/responses/default",
+              "entry": ""
+            },
+            {
+              "finding": "reply /data/*/embedding: string where the contract has array",
+              "kind": "recorded",
+              "why": "the service was recorded doing the same (`live_v1.json embeddings-again`)",
+              "citation": "openai-v1.json#/paths/~1embeddings/post/responses/200",
               "entry": ""
             }
           ]
@@ -720,10 +727,10 @@
           "operation": "POST /responses",
           "id": "createResponse",
           "status": "deviations",
-          "checks": 383,
+          "checks": 471,
           "areas": {
             "valid requests": 53,
-            "request fields": 130,
+            "request fields": 218,
             "invalid requests": 116,
             "credentials": 8,
             "names and versions": 8,
@@ -768,6 +775,13 @@
               "entry": "responses-fields-not-simulated"
             },
             {
+              "finding": "field 'include' as 'message.output_text.logprobs': refused (400)",
+              "kind": "limit",
+              "why": "there are no log probabilities to send (docs/FIDELITY.md)",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "include-logprobs"
+            },
+            {
               "finding": "field 'max_tool_calls': refused (400)",
               "kind": "limit",
               "why": "documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)",
@@ -789,11 +803,116 @@
               "entry": "responses-fields-not-simulated"
             },
             {
+              "finding": "field 'reasoning' as generate_summary 'auto': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as generate_summary 'concise': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as generate_summary 'detailed': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as summary 'auto': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as summary 'concise': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as summary 'detailed': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
               "finding": "field 'stream_options': refused (400)",
               "kind": "limit",
               "why": "documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)",
               "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
               "entry": "responses-fields-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'apply_patch': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'computer': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'custom': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'image_generation': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'local_shell': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'shell': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'tool_search': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'web_search': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'web_search_preview': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "openai-v1.json#/paths/~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
             },
             {
               "finding": "field 'top_logprobs': refused (400)",
@@ -1995,15 +2114,15 @@
       "source": "https://github.com/Azure/azure-rest-api-specs/blob/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/ai-foundry/data-plane/Foundry/openapi3/v1/microsoft-foundry-openapi3.json",
       "totals": {
         "operations": 374,
-        "conformant": 8,
-        "deviations": 8,
+        "conformant": 6,
+        "deviations": 10,
         "not implemented": 358,
         "without a gap": 13,
-        "checks": 812,
+        "checks": 982,
         "deviation lines": {
           "gap": 14,
-          "limit": 37,
-          "doubt": 5,
+          "limit": 90,
+          "doubt": 11,
           "recorded": 35
         }
       },
@@ -2012,10 +2131,10 @@
           "operation": "POST /openai/v1/chat/completions",
           "id": "Chat_createChatCompletion",
           "status": "deviations",
-          "checks": 243,
+          "checks": 288,
           "areas": {
             "valid requests": 13,
-            "request fields": 75,
+            "request fields": 120,
             "invalid requests": 126,
             "credentials": 6,
             "names and versions": 3,
@@ -2123,6 +2242,13 @@
               "entry": "chat-fields-not-simulated"
             },
             {
+              "finding": "field 'service_tier' as 'fast': refused (400)",
+              "kind": "limit",
+              "why": "documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1chat~1completions/post/requestBody",
+              "entry": "fast-service-tier"
+            },
+            {
               "finding": "field 'store': refused (400)",
               "kind": "limit",
               "why": "documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)",
@@ -2156,6 +2282,20 @@
               "why": "documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)",
               "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1chat~1completions/post/requestBody",
               "entry": "chat-fields-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning_effort' as 'max': refused (400)",
+              "kind": "doubt",
+              "why": "the service was recorded listing the efforts chat takes, and the list ends at `xhigh` (`live_v1.json chat-minimal`)",
+              "citation": "foundry-project-v1.json#/components/schemas/OpenAI.ReasoningEffort",
+              "entry": "chat-effort-max"
+            },
+            {
+              "finding": "field 'service_tier' as 'scale': refused (400)",
+              "kind": "doubt",
+              "why": "the service was recorded listing the tiers it takes, and these are not among them (`live_refusals.json r-service-tier-account`)",
+              "citation": "foundry-project-v1.json#/components/schemas/OpenAI.ServiceTier",
+              "entry": "project-service-tiers"
             },
             {
               "finding": "refusal /error/type: null where the contract has string",
@@ -2235,10 +2375,10 @@
           "operation": "POST /openai/v1/responses",
           "id": "createResponse",
           "status": "deviations",
-          "checks": 365,
+          "checks": 464,
           "areas": {
             "valid requests": 47,
-            "request fields": 124,
+            "request fields": 223,
             "invalid requests": 120,
             "credentials": 6,
             "names and versions": 3,
@@ -2353,6 +2493,13 @@
               "entry": "responses-fields-not-simulated"
             },
             {
+              "finding": "field 'include' as 'message.output_text.logprobs': refused (400)",
+              "kind": "limit",
+              "why": "there are no log probabilities to send (docs/FIDELITY.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "include-logprobs"
+            },
+            {
               "finding": "field 'max_tool_calls': refused (400)",
               "kind": "limit",
               "why": "documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)",
@@ -2388,11 +2535,81 @@
               "entry": "responses-fields-not-simulated"
             },
             {
+              "finding": "field 'reasoning' as context 'auto': refused (400)",
+              "kind": "limit",
+              "why": "these change what a real model returns, and nothing here could honour them; refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "project-reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as context 'current_turn': refused (400)",
+              "kind": "limit",
+              "why": "these change what a real model returns, and nothing here could honour them; refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "project-reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as generate_summary 'auto': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as generate_summary 'concise': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as generate_summary 'detailed': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as mode 'pro': refused (400)",
+              "kind": "limit",
+              "why": "these change what a real model returns, and nothing here could honour them; refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "project-reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as summary 'auto': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as summary 'concise': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
+              "finding": "field 'reasoning' as summary 'detailed': refused (400)",
+              "kind": "limit",
+              "why": "no model thinks, so there is nothing to summarise; refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "reasoning-options-not-simulated"
+            },
+            {
               "finding": "field 'routing_config': refused (400)",
               "kind": "limit",
               "why": "documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)",
               "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
               "entry": "responses-fields-not-simulated"
+            },
+            {
+              "finding": "field 'service_tier' as 'fast': refused (400)",
+              "kind": "limit",
+              "why": "documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "fast-service-tier"
             },
             {
               "finding": "field 'stream_options': refused (400)",
@@ -2409,6 +2626,111 @@
               "entry": "responses-fields-not-simulated"
             },
             {
+              "finding": "field 'tools' as type 'a2a_preview': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'apply_patch': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'code_interpreter': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'computer': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'custom': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'github_copilot_toolset_preview': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'image_generation': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'local_shell': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'microsoft_copilot_toolset_preview': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'programmatic_tool_calling': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'shell': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'tool_search': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'toolbox_search_preview': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'web_search': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
+              "finding": "field 'tools' as type 'web_search_preview': refused (400)",
+              "kind": "limit",
+              "why": "only function tools are simulated; every other type is refused as `parameter_not_supported` (docs/SCOPE.md)",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
+              "entry": "tool-types-not-simulated"
+            },
+            {
               "finding": "field 'top_logprobs': refused (400)",
               "kind": "limit",
               "why": "documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)",
@@ -2421,6 +2743,34 @@
               "why": "documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)",
               "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1responses/post/requestBody",
               "entry": "responses-fields-not-simulated"
+            },
+            {
+              "finding": "field 'include' as 'memory_search_call.results': refused (400)",
+              "kind": "doubt",
+              "why": "the service was recorded listing the values it takes, and this is not among them (`live_refusals.json f-include-nonsense`)",
+              "citation": "foundry-project-v1.json#/components/schemas/OpenAI.IncludeEnum",
+              "entry": "include-memory-search"
+            },
+            {
+              "finding": "field 'reasoning' as effort 'max': refused (400)",
+              "kind": "doubt",
+              "why": "a project was recorded refusing it, where an account took it (`live_responses.json effort-max`)",
+              "citation": "foundry-project-v1.json#/components/schemas/OpenAI.ReasoningEffort",
+              "entry": "project-effort-max"
+            },
+            {
+              "finding": "field 'service_tier' as 'scale': refused (400)",
+              "kind": "doubt",
+              "why": "the service was recorded listing the tiers it takes, and these are not among them (`live_refusals.json r-service-tier-account`)",
+              "citation": "foundry-project-v1.json#/components/schemas/OpenAI.ServiceTier",
+              "entry": "project-service-tiers"
+            },
+            {
+              "finding": "field 'service_tier' as 'ultrafast': refused (400)",
+              "kind": "doubt",
+              "why": "the service was recorded listing the tiers it takes, and these are not among them (`live_refusals.json r-service-tier-account`)",
+              "citation": "foundry-project-v1.json#/components/schemas/OpenAI.ServiceTier",
+              "entry": "project-service-tiers"
             },
             {
               "finding": "stream response.function_call_arguments.done /: undocumented field 'name'",
@@ -2740,15 +3090,23 @@
         {
           "operation": "POST /openai/v1/conversations",
           "id": "createConversation",
-          "status": "conformant",
-          "checks": 23,
+          "status": "deviations",
+          "checks": 24,
           "areas": {
             "valid requests": 2,
-            "request fields": 3,
+            "request fields": 4,
             "invalid requests": 12,
             "credentials": 6
           },
-          "deviations": []
+          "deviations": [
+            {
+              "finding": "field 'items' as type 'configuration_update': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            }
+          ]
         },
         {
           "operation": "GET /openai/v1/conversations/{conversation_id}",
@@ -2818,16 +3176,193 @@
         {
           "operation": "POST /openai/v1/conversations/{conversation_id}/items",
           "id": "createConversationItems",
-          "status": "conformant",
-          "checks": 22,
+          "status": "deviations",
+          "checks": 47,
           "areas": {
             "valid requests": 2,
+            "request fields": 25,
             "query options": 2,
             "invalid requests": 9,
             "credentials": 6,
             "names and versions": 3
           },
-          "deviations": []
+          "deviations": [
+            {
+              "finding": "field 'items' as type 'a2a_preview_call': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'a2a_preview_call_output': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'azure_ai_search_call': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'azure_ai_search_call_output': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'azure_function_call': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'azure_function_call_output': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'bing_custom_search_preview_call': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'bing_custom_search_preview_call_output': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'bing_grounding_call': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'bing_grounding_call_output': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'browser_automation_preview_call': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'browser_automation_preview_call_output': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'configuration_update': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'fabric_dataagent_preview_call': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'fabric_dataagent_preview_call_output': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'memory_command_preview_call': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'memory_command_preview_call_output': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'memory_search_call': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'oauth_consent_request': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'openapi_call': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'openapi_call_output': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'sharepoint_grounding_preview_call': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'sharepoint_grounding_preview_call_output': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'structured_outputs': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            },
+            {
+              "finding": "field 'items' as type 'workflow_action': refused (400)",
+              "kind": "limit",
+              "why": "only messages, function calls and their outputs, and reasoning are simulated; other items are refused as `parameter_not_supported`",
+              "citation": "foundry-project-v1.json#/paths/~1openai~1v1~1conversations~1{conversation_id}~1items/post/requestBody",
+              "entry": "conversation-item-types-not-simulated"
+            }
+          ]
         },
         {
           "operation": "GET /openai/v1/conversations/{conversation_id}/items/{item_id}",
@@ -4663,12 +5198,12 @@
         "deviations": 2,
         "not implemented": 2,
         "without a gap": 1,
-        "checks": 203,
+        "checks": 219,
         "deviation lines": {
           "gap": 4,
           "limit": 2,
-          "doubt": 8,
-          "recorded": 37
+          "doubt": 12,
+          "recorded": 38
         }
       },
       "operations": [
@@ -4676,10 +5211,10 @@
           "operation": "POST /chat/completions",
           "id": "GetChatCompletions",
           "status": "deviations",
-          "checks": 147,
+          "checks": 156,
           "areas": {
             "valid requests": 8,
-            "request fields": 41,
+            "request fields": 50,
             "invalid requests": 60,
             "credentials": 8,
             "names and versions": 9,
@@ -4987,10 +5522,10 @@
           "operation": "POST /embeddings",
           "id": "GetEmbeddings",
           "status": "deviations",
-          "checks": 56,
+          "checks": 63,
           "areas": {
             "valid requests": 4,
-            "request fields": 7,
+            "request fields": 14,
             "invalid requests": 28,
             "credentials": 8,
             "names and versions": 9
@@ -5002,6 +5537,34 @@
               "why": "documented, not simulated, and refused as `parameter_not_supported` (docs/SCOPE.md)",
               "citation": "model-inference-2024-05-01-preview.json#/paths/~1embeddings/post",
               "entry": "embedding-input-type"
+            },
+            {
+              "finding": "field 'encoding_format' as 'binary': refused (400)",
+              "kind": "doubt",
+              "why": "an Azure OpenAI embeddings model was recorded listing the only values it takes as `float` and `base64` (`live_refusals.json e-encoding-models`)",
+              "citation": "model-inference-2024-05-01-preview.json#/definitions/EmbeddingEncodingFormat",
+              "entry": "embedding-encodings"
+            },
+            {
+              "finding": "field 'encoding_format' as 'int8': refused (400)",
+              "kind": "doubt",
+              "why": "an Azure OpenAI embeddings model was recorded listing the only values it takes as `float` and `base64` (`live_refusals.json e-encoding-models`)",
+              "citation": "model-inference-2024-05-01-preview.json#/definitions/EmbeddingEncodingFormat",
+              "entry": "embedding-encodings"
+            },
+            {
+              "finding": "field 'encoding_format' as 'ubinary': refused (400)",
+              "kind": "doubt",
+              "why": "an Azure OpenAI embeddings model was recorded listing the only values it takes as `float` and `base64` (`live_refusals.json e-encoding-models`)",
+              "citation": "model-inference-2024-05-01-preview.json#/definitions/EmbeddingEncodingFormat",
+              "entry": "embedding-encodings"
+            },
+            {
+              "finding": "field 'encoding_format' as 'uint8': refused (400)",
+              "kind": "doubt",
+              "why": "an Azure OpenAI embeddings model was recorded listing the only values it takes as `float` and `base64` (`live_refusals.json e-encoding-models`)",
+              "citation": "model-inference-2024-05-01-preview.json#/definitions/EmbeddingEncodingFormat",
+              "entry": "embedding-encodings"
             },
             {
               "finding": "body that is not JSON: status 404 where 400 or 422 is documented",
@@ -5053,6 +5616,13 @@
               "entry": ""
             },
             {
+              "finding": "reply /data/*/embedding: string where the contract has array",
+              "kind": "recorded",
+              "why": "the service was recorded doing the same on `POST /embeddings` of openai-v1 (`live_v1.json embeddings-again`)",
+              "citation": "model-inference-2024-05-01-preview.json#/paths/~1embeddings/post/responses/200",
+              "entry": ""
+            },
+            {
               "finding": "wrong type for 'model': status 404 where 400 or 422 is documented",
               "kind": "recorded",
               "why": "the service was recorded doing the same (`live_surfaces.json 5e-model-number-inference`)",
@@ -5083,7 +5653,7 @@
         "deviations": 11,
         "not implemented": 1,
         "without a gap": 11,
-        "checks": 369,
+        "checks": 381,
         "deviation lines": {
           "gap": 0,
           "limit": 0,
@@ -5096,10 +5666,10 @@
           "operation": "POST /text:analyze",
           "id": "TextOperations_AnalyzeText",
           "status": "deviations",
-          "checks": 67,
+          "checks": 79,
           "areas": {
             "valid requests": 4,
-            "request fields": 12,
+            "request fields": 24,
             "invalid requests": 35,
             "credentials": 8,
             "names and versions": 8
@@ -5338,10 +5908,10 @@
         "deviations": 1,
         "not implemented": 3,
         "without a gap": 1,
-        "checks": 32,
+        "checks": 37,
         "deviation lines": {
           "gap": 0,
-          "limit": 0,
+          "limit": 5,
           "doubt": 0,
           "recorded": 1
         }
@@ -5351,15 +5921,51 @@
           "operation": "POST /:analyze-text",
           "id": "AnalyzeText",
           "status": "deviations",
-          "checks": 32,
+          "checks": 37,
           "areas": {
             "valid requests": 2,
+            "request fields": 5,
             "query options": 2,
             "invalid requests": 12,
             "credentials": 8,
             "names and versions": 8
           },
           "deviations": [
+            {
+              "finding": "field 'kind' as 'EntityLinking': refused (400)",
+              "kind": "limit",
+              "why": "only `PiiEntityRecognition` is simulated, and the refusal says so",
+              "citation": "language-2026-05-01.json#/paths/~1:analyze-text/post",
+              "entry": "language-kinds"
+            },
+            {
+              "finding": "field 'kind' as 'EntityRecognition': refused (400)",
+              "kind": "limit",
+              "why": "only `PiiEntityRecognition` is simulated, and the refusal says so",
+              "citation": "language-2026-05-01.json#/paths/~1:analyze-text/post",
+              "entry": "language-kinds"
+            },
+            {
+              "finding": "field 'kind' as 'KeyPhraseExtraction': refused (400)",
+              "kind": "limit",
+              "why": "only `PiiEntityRecognition` is simulated, and the refusal says so",
+              "citation": "language-2026-05-01.json#/paths/~1:analyze-text/post",
+              "entry": "language-kinds"
+            },
+            {
+              "finding": "field 'kind' as 'LanguageDetection': refused (400)",
+              "kind": "limit",
+              "why": "only `PiiEntityRecognition` is simulated, and the refusal says so",
+              "citation": "language-2026-05-01.json#/paths/~1:analyze-text/post",
+              "entry": "language-kinds"
+            },
+            {
+              "finding": "field 'kind' as 'SentimentAnalysis': refused (400)",
+              "kind": "limit",
+              "why": "only `PiiEntityRecognition` is simulated, and the refusal says so",
+              "citation": "language-2026-05-01.json#/paths/~1:analyze-text/post",
+              "entry": "language-kinds"
+            },
             {
               "finding": "refusal header: no 'x-ms-error-code'",
               "kind": "recorded",

@@ -14,14 +14,16 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
+from starlette.applications import Starlette
+from starlette.routing import Match
 from starlette.testclient import TestClient
 
 from scripts.conformance import operations
 from scripts.conformance.contract import Contract, Operation, Schema, contract
 from scripts.conformance.operations import CALLS, KEY, SURFACES, Call, Reply, Surface
-from scripts.conformance.samples import fitting, unfitting
+from scripts.conformance.samples import fitting, unfitting, variants
 
 ADMIN = {"X-Foundry-Admin-Key": "conformance-admin"}
 EVENT_STREAM = "text/event-stream"
@@ -238,11 +240,12 @@ def replies(subject: Subject, area: Area) -> None:
 
 
 def request_fields(subject: Subject, area: Area) -> None:
-    """Every documented field of the body, given a valid value, is taken."""
+    """Every documented field of the body, given a valid value, is taken, and so is every documented value of an enum."""
     if subject.request is None or subject.call.body is None:
         return
     for name, schema in sorted(subject.contract.properties(subject.request).items()):
         if name in subject.call.body:
+            enum_values(subject, area, name, schema, subject.call.body)
             continue
         value = operations.existing(subject.client, subject.key, name) or operations.value_for(subject.key, name)
         value = fitting(subject.contract, schema) if value is None else value
@@ -250,6 +253,21 @@ def request_fields(subject: Subject, area: Area) -> None:
         reply = subject.send(body)
         if reply.status_code >= 400:
             area.check(f"field '{name}': refused ({reply.status_code})")
+        else:
+            area.check()
+            subject.answered(area, reply)
+            enum_values(subject, area, name, schema, body)
+
+
+def enum_values(subject: Subject, area: Area, name: str, schema: Schema, body: dict[str, Any]) -> None:
+    """The values of each enum in one field that ``body`` does not send."""
+    for what, value in variants(subject.contract, schema, body[name]):
+        changed = {**body, name: value}
+        if subject.contract.problems(subject.request or {}, changed, sent=True):
+            continue
+        reply = subject.send(changed)
+        if reply.status_code >= 400:
+            area.check(f"field '{name}' as {what}: refused ({reply.status_code})")
         else:
             area.check()
             subject.answered(area, reply)
@@ -465,6 +483,19 @@ def probe(client: TestClient, name: str, key: str) -> int:
     surface = SURFACES[name]
     body = {} if method in ("POST", "PUT", "PATCH") else None
     return client.request(method, surface.prefix + path, params=surface.query, json=body).status_code
+
+
+def served(client: TestClient, name: str, key: str) -> bool:
+    """Whether one of the simulator's routes takes this operation, whatever it answers.
+
+    A probe cannot tell: its empty body and made-up names are refused by a route that is there, too.
+    """
+    method, _, path = key.partition(" ")
+    # The app drops a project's prefix before it routes a request.
+    paths = {SURFACES[name].prefix + path, path}
+    scopes = [{"type": "http", "method": method, "path": path, "headers": []} for path in paths]
+    routes = cast(Starlette, client.app).routes
+    return any(route.matches(scope)[0] is Match.FULL for route in routes for scope in scopes)
 
 
 def client_headers() -> dict[str, str]:

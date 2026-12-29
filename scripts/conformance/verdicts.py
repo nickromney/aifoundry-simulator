@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 
@@ -31,10 +32,16 @@ class Entry:
     source: str = ""
 
     def covers(self, name: str, key: str, finding: str) -> bool:
-        """A finding is named in full, or by its start and a ``*``."""
+        """A finding is named in full, by its start and a ``*``, or with ``'*'`` for any one quoted value."""
         if name not in self.contracts or (self.operations and key not in self.operations):
             return False
-        return any(finding == line or (line.endswith("*") and finding.startswith(line[:-1])) for line in self.findings)
+        return any(_names(line, finding) for line in self.findings)
+
+
+def _names(line: str, finding: str) -> bool:
+    if "'*'" in line:
+        return re.fullmatch("'[^']*'".join(map(re.escape, line.split("'*'"))), finding) is not None
+    return finding == line or (line.endswith("*") and finding.startswith(line[:-1]))
 
 
 @dataclass(frozen=True)
