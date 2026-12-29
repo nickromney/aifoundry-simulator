@@ -14,7 +14,7 @@ import json
 
 import pytest
 
-from scripts.conformance import recordings, report, suite, verdicts
+from scripts.conformance import recordings, report, samples, suite, verdicts
 from scripts.conformance.contract import AZURE, contract
 from scripts.conformance.operations import SURFACES
 from scripts.conformance.suite import Area
@@ -49,6 +49,36 @@ def test_an_operation_that_is_not_implemented_is_refused():
             if not 400 <= (status := suite.probe(client, name, key)) < 500
         }
     assert not answered
+
+
+@pytest.mark.contract("AZURE-PUBLISHED-CONTRACT-CONFORMANCE")
+def test_an_operation_the_simulator_serves_is_held_to_its_contract():
+    refused = [(note["contract"], note["paths"]) for note in verdicts.refused_as_recorded()]
+    with report.simulator() as client:
+        unlisted = [
+            f"{name} {key}"
+            for name, key in suite.not_implemented()
+            if suite.served(client, name, key)
+            and not any(name == contract_name and paths in key for contract_name, paths in refused)
+        ]
+        unserved = [f"{name} {key}" for name, key in suite.implemented() if not suite.served(client, name, key)]
+    assert not unlisted, "a route serves these: add them to CALLS in scripts/conformance/operations.py"
+    assert not unserved
+
+
+def test_every_enum_value_is_sent_at_any_depth():
+    document = contract("foundry-project-v1")
+    fields = document.properties(document.request(document.operations["POST /openai/v1/responses"]) or {})
+    efforts = dict(samples.variants(document, fields["reasoning"], {"effort": "low"}))
+    assert efforts["effort 'high'"] == {"effort": "high"} and "effort 'low'" not in efforts
+    kinds = dict(samples.variants(document, fields["include"], ["reasoning.encrypted_content"]))
+    assert kinds["'web_search_call.results'"] == ["web_search_call.results"]
+
+
+def test_an_explanation_for_any_value_keeps_the_rest_of_the_finding():
+    refused = "field 'tools' as type 'shell': refused"
+    found = {f"{refused} (400)", f"{refused} (500)"}
+    assert verdicts.unexplained("openai-v1", "POST /responses", found) == [f"{refused} (500)"]
 
 
 def test_every_explanation_still_describes_something():

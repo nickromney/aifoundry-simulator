@@ -673,7 +673,8 @@ def test_the_capture_parser_can_keep_ids_apart_and_the_framing(tmp_path):
 
 
 def test_a_text_part_has_the_empty_logprobs_live_sends(client):
-    """The contract requires the field on a streamed part (OpenAI.OutputContentOutputTextContent)."""
+    """Sent through a project, whose contract makes the field optional (OpenAI.OutputContentOutputTextContent); the
+    account's contract requires it."""
     path, body = f"{PROJECT}/openai/v1/responses", {"model": "gpt-demo", "input": "hello"}
     reply = client.post(path, headers=API_HEADERS, json=body).json()
     assert reply["output"][-1]["content"][0]["logprobs"] == []
